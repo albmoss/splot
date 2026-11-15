@@ -1,0 +1,151 @@
+import assert from "node:assert/strict";
+import { DatabaseSync } from "node:sqlite";
+import { test } from "node:test";
+import { DAY_MS, normalizeAgentMarkdown, TRASH_DAYS } from "../shared/text.ts";
+import type { NoteChange } from "../shared/types.ts";
+import { MAX_VERSIONS, SNAPSHOT_GAP_MS, Store, type Sql } from "../worker/store.ts";
+
+function makeStore(): Store {
+  const db = new DatabaseSync(":memory:");
+  const sql: Sql = {
+    all: <T>(query: string, ...params: unknown[]) => db.prepare(query).all(...(params as never[])) as T[],
+    run: (query, ...params) => {
+      db.prepare(query).run(...(params as never[]));
+    },
+    tx: (fn) => {
+      db.exec("BEGIN");
+      try {
+        const result = fn();
+        db.exec("COMMIT");
+        return result;
+      } catch (error) {
+        db.exec("ROLLBACK");
+        throw error;
+      }
+    },
+  };
+  return new Store(sql);
+}
+
+function change(id: string, body: string, updatedAt: number, baseRev: number): NoteChange {
+  return { id, body, pinned: false, createdAt: updatedAt, editedAt: updatedAt, updatedAt, deletedAt: null, baseRev };
+}
+
+const ID = "note-0001";
+
+test("newer edit wins and the overwritten concurrent version lands in history", () => {
+  const store = makeStore();
+  const t0 = 1_000_000;
+  const created = store.sync({ since: 0, changes: [change(ID, "Zakupy\nmleko", t0, 0)] }, "user", t0);
+  const rev = created.notes[0].rev;
+
+  store.sync({ since: rev, changes: [change(ID, "Zakupy\nmleko\nchleb", t0 + 5_000, rev)] }, "user", t0 + 5_000);
+  const res = store.sync({ since: rev, changes: [change(ID, "Zakupy\nmleko\njajka", t0 + 9_000, rev)] }, "user", t0 + 9_000);
+
+  assert.equal(res.notes.find((n) => n.id === ID)?.body, "Zakupy\nmleko\njajka");
+  const versions = store.listVersions(ID);
+  assert.equal(versions[0].reason, "conflict");
+  assert.equal(versions[0].body, "Zakupy\nmleko\nchleb");
+});
+
+test("an older offline edit loses but is kept in history and the response carries the winner", () => {
+  const store = makeStore();
+  const t0 = 2_000_000;
+  const created = store.sync({ since: 0, changes: [change(ID, "Plan", t0, 0)] }, "user", t0);
+  const rev = created.notes[0].rev;
+  const latest = store.sync({ since: rev, changes: [change(ID, "Plan B", t0 + 60_000, rev)] }, "user", t0 + 60_000);
+
+  const res = store.sync(
+    { since: latest.rev, changes: [change(ID, "Plan A offline", t0 + 30_000, rev)] },
+    "user",
+    t0 + 120_000,
+  );
+
+  assert.equal(res.notes.find((n) => n.id === ID)?.body, "Plan B");
+  assert.equal(store.listVersions(ID)[0].body, "Plan A offline");
+});
+
+test("continuous typing does not flood history; a gap creates one snapshot", () => {
+  const store = makeStore();
+  const t0 = 3_000_000;
+  let rev = store.sync({ since: 0, changes: [change(ID, "a", t0, 0)] }, "user", t0).rev;
+  for (let i = 1; i <= 20; i++) {
+    rev = store.sync({ since: rev, changes: [change(ID, "a".repeat(i + 1), t0 + i * 1_000, rev)] }, "user", t0 + i * 1_000).rev;
+  }
+  assert.equal(store.listVersions(ID).length, 0);
+
+  const later = t0 + SNAPSHOT_GAP_MS + 30_000;
+  store.sync({ since: rev, changes: [change(ID, "nowa treść", later, rev)] }, "user", later);
+  assert.equal(store.listVersions(ID).length, 1);
+  assert.equal(store.listVersions(ID)[0].body, "a".repeat(21));
+});
+
+test("purged notes propagate as tombstones and cannot be resurrected by a stale client", () => {
+  const store = makeStore();
+  const t0 = 4_000_000;
+  const rev = store.sync({ since: 0, changes: [{ ...change(ID, "stara", t0, 0), deletedAt: t0 }] }, "user", t0).rev;
+  assert.ok(store.purgeNote(ID));
+
+  const res = store.sync({ since: rev, changes: [change(ID, "stara", t0 + 1, rev)] }, "user", t0 + 10);
+  assert.deepEqual(res.purged, [ID]);
+  assert.equal(store.getNote(ID), null);
+});
+
+test("an edit based on the latest rev wins even when the device clock is behind", () => {
+  const store = makeStore();
+  const t0 = 5_000_000;
+  const rev = store.sync({ since: 0, changes: [change(ID, "Lista", t0, 0)] }, "user:a", t0).rev;
+  const res = store.sync({ since: rev, changes: [change(ID, "Lista\nmleko", t0 - 120_000, rev)] }, "user:b", t0 + 1_000);
+  assert.deepEqual(res.applied, [ID]);
+  assert.equal(store.getNote(ID)?.body, "Lista\nmleko");
+});
+
+test("a stale base rev from the same author still keeps the overwritten text in history", () => {
+  const store = makeStore();
+  const t0 = 6_000_000;
+  const rev = store.sync({ since: 0, changes: [change(ID, "v1", t0, 0)] }, "user", t0).rev;
+  store.sync({ since: rev, changes: [change(ID, "v2 z telefonu", t0 + 1_000, rev)] }, "user", t0 + 1_000);
+  store.sync({ since: rev, changes: [change(ID, "v2 z komputera", t0 + 2_000, rev)] }, "user", t0 + 2_000);
+  assert.equal(store.getNote(ID)?.body, "v2 z komputera");
+  assert.equal(store.listVersions(ID)[0].body, "v2 z telefonu");
+  assert.equal(store.listVersions(ID)[0].reason, "conflict");
+});
+
+test("a trash date far in the past cannot trigger an immediate purge", () => {
+  const store = makeStore();
+  const now = 400 * DAY_MS;
+  store.sync({ since: 0, changes: [{ ...change(ID, "notatka", now, 0), deletedAt: now - 90 * DAY_MS }] }, "user", now);
+  assert.equal(store.purgeExpired(now + DAY_MS), 0);
+  assert.equal(store.purgeExpired(now + (TRASH_DAYS + 1) * DAY_MS), 1);
+});
+
+test("history keeps only the newest versions per note", () => {
+  const store = makeStore();
+  const t0 = 7_000_000;
+  store.createNote("start", false, "agent:test", t0, ID);
+  for (let i = 1; i <= MAX_VERSIONS + 5; i++) {
+    store.updateNote(ID, { body: `wersja ${i}` }, i % 2 ? "agent:a" : "agent:b", t0 + i);
+  }
+  const versions = store.listVersions(ID);
+  assert.equal(versions.length, MAX_VERSIONS);
+  assert.equal(versions[0].body, `wersja ${MAX_VERSIONS + 4}`);
+});
+
+test("agent text with single newlines becomes separate lines, code and lists stay intact", () => {
+  assert.equal(normalizeAgentMarkdown("Tytuł\ndruga linia\ntrzecia"), "Tytuł\n\ndruga linia\n\ntrzecia");
+  assert.equal(normalizeAgentMarkdown("Zakupy\n- mleko\n- chleb"), "Zakupy\n- mleko\n- chleb");
+  assert.equal(normalizeAgentMarkdown("```\na\nb\n```"), "```\na\nb\n```");
+  assert.equal(normalizeAgentMarkdown("| a | b |\n| - | - |\n| 1 | 2 |"), "| a | b |\n| - | - |\n| 1 | 2 |");
+  assert.equal(normalizeAgentMarkdown("- lista\nzwykła linia\n> cytat\ntekst"), "- lista\n\nzwykła linia\n> cytat\n\ntekst");
+});
+
+test("a merging client's stale change is refused untouched and the current row comes back", () => {
+  const store = makeStore();
+  const t0 = 8_000_000;
+  const rev = store.sync({ since: 0, changes: [change(ID, "Zakupy", t0, 0)] }, "user:a", t0).rev;
+  store.updateNote(ID, { append: "masło" }, "agent:test", t0 + 1_000);
+  const res = store.sync({ since: rev, changes: [change(ID, "Zakupy na sobotę", t0 + 5_000, rev)], merge: true }, "user:a", t0 + 5_000);
+  assert.deepEqual(res.applied, []);
+  assert.equal(res.notes.find((n) => n.id === ID)?.body, "Zakupy\n\nmasło");
+  assert.equal(store.listVersions(ID).filter((v) => v.reason === "conflict").length, 0);
+});

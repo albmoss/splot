@@ -1,0 +1,352 @@
+import { DurableObject } from "cloudflare:workers";
+import { Hono, type Context, type MiddlewareHandler } from "hono";
+import { bodyLimit } from "hono/body-limit";
+import { deleteCookie, getCookie, setCookie } from "hono/cookie";
+import { DAY_MS, MAX_BODY, normalizeAgentMarkdown, noteSnippet, noteTitle } from "../shared/text.ts";
+import type { ApiTokenInfo, NoteRecord, SyncRequest, TokenScope } from "../shared/types.ts";
+import { passwordMatches, randomToken, sha256Hex } from "./crypto.ts";
+import { SESSION_TTL_MS, Store, type NotePatch, type Sql } from "./store.ts";
+
+const SESSION_COOKIE = "__Host-notatki_session";
+const MAX_LOGIN_FAILURES_PER_IP = 10;
+const MAX_LOGIN_FAILURES_TOTAL = 100;
+const AGENT_RATE_LIMIT = 120;
+const MAX_SYNC_CHANGES = 200;
+
+function sameOrigin(c: Context): boolean {
+  const site = c.req.header("Sec-Fetch-Site");
+  const origin = c.req.header("Origin");
+  if (site && site !== "same-origin") return false;
+  if (origin && origin !== new URL(c.req.url).origin) return false;
+  return true;
+}
+
+function clientIp(c: Context): string {
+  return c.req.header("CF-Connecting-IP") ?? "local";
+}
+
+type AppEnv = {
+  Bindings: Env;
+  Variables: { sessionHash: string; token: ApiTokenInfo };
+};
+
+function iso(ms: number | null): string | null {
+  return ms === null ? null : new Date(ms).toISOString();
+}
+
+function agentNote(note: NoteRecord, full: boolean) {
+  return {
+    id: note.id,
+    title: noteTitle(note.body),
+    ...(full ? { body: note.body } : { snippet: noteSnippet(note.body) }),
+    tags: note.tags,
+    pinned: note.pinned,
+    createdAt: iso(note.createdAt),
+    editedAt: iso(note.editedAt),
+    updatedAt: iso(note.updatedAt),
+    deletedAt: iso(note.deletedAt),
+    updatedBy: note.updatedBy,
+  };
+}
+
+async function readJson<T>(c: Context): Promise<T | null> {
+  try {
+    return (await c.req.json()) as T;
+  } catch {
+    return null;
+  }
+}
+
+export class Notebook extends DurableObject<Env> {
+  private store!: Store;
+  private readonly app = new Hono<AppEnv>();
+  private readonly rateWindows = new Map<string, { start: number; count: number }>();
+
+  constructor(ctx: DurableObjectState, env: Env) {
+    super(ctx, env);
+    const storage = ctx.storage;
+    const sql: Sql = {
+      all: <T>(query: string, ...params: unknown[]) =>
+        storage.sql.exec(query, ...(params as SqlStorageValue[])).toArray() as T[],
+      run: (query, ...params) => {
+        storage.sql.exec(query, ...(params as SqlStorageValue[])).toArray();
+      },
+      tx: (fn) => storage.transactionSync(fn),
+    };
+    ctx.blockConcurrencyWhile(async () => {
+      this.store = new Store(sql);
+      if ((await storage.getAlarm()) === null) await storage.setAlarm(Date.now() + 60_000);
+    });
+    ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
+    this.routes();
+  }
+
+  async fetch(request: Request): Promise<Response> {
+    return this.app.fetch(request, this.env);
+  }
+
+  async alarm() {
+    const purged = this.store.purgeExpired(Date.now());
+    if (purged > 0) this.broadcast();
+    await this.ctx.storage.setAlarm(Date.now() + DAY_MS);
+  }
+
+  async webSocketMessage() {}
+
+  async webSocketClose(ws: WebSocket, code: number) {
+    try {
+      ws.close(code === 1005 ? 1000 : code, "closing");
+    } catch {}
+  }
+
+  private broadcast() {
+    const message = JSON.stringify({ type: "rev", rev: this.store.currentRev() });
+    for (const ws of this.ctx.getWebSockets()) {
+      try {
+        ws.send(message);
+      } catch {}
+    }
+  }
+
+  private writeSessionCookie(c: Context, token: string) {
+    setCookie(c, SESSION_COOKIE, token, {
+      path: "/",
+      httpOnly: true,
+      secure: true,
+      sameSite: "Strict",
+      maxAge: Math.floor(SESSION_TTL_MS / 1000),
+    });
+  }
+
+  private requireSession: MiddlewareHandler<AppEnv> = async (c, next) => {
+    if (!sameOrigin(c)) return c.json({ error: "cross_site_request" }, 403);
+    const token = getCookie(c, SESSION_COOKIE);
+    if (!token) return c.json({ error: "unauthorized" }, 401);
+    const hash = await sha256Hex(token);
+    const state = this.store.checkSession(hash, Date.now());
+    if (state === "invalid") {
+      deleteCookie(c, SESSION_COOKIE, { path: "/", secure: true });
+      return c.json({ error: "unauthorized" }, 401);
+    }
+    if (state === "renewed") this.writeSessionCookie(c, token);
+    c.set("sessionHash", hash);
+    await next();
+  };
+
+  private requireToken: MiddlewareHandler<AppEnv> = async (c, next) => {
+    const header = c.req.header("Authorization") ?? "";
+    const match = /^Bearer\s+(\S+)$/i.exec(header);
+    if (!match) return c.json({ error: "missing_bearer_token" }, 401);
+    const now = Date.now();
+    const token = this.store.findToken(await sha256Hex(match[1]), now);
+    if (!token) return c.json({ error: "invalid_token" }, 401);
+    const window = this.rateWindows.get(token.id);
+    if (!window || now - window.start > 60_000) {
+      this.rateWindows.set(token.id, { start: now, count: 1 });
+    } else if (++window.count > AGENT_RATE_LIMIT) {
+      c.header("Retry-After", String(Math.ceil((window.start + 60_000 - now) / 1000)));
+      return c.json({ error: "rate_limited" }, 429);
+    }
+    if (c.req.method !== "GET" && token.scope !== "read_write") {
+      return c.json({ error: "read_only_token" }, 403);
+    }
+    c.set("token", token);
+    await next();
+  };
+
+  private routes() {
+    const app = this.app;
+
+    app.use("*", async (c, next) => {
+      await next();
+      if (c.res.status === 101) return;
+      c.header("Cache-Control", "no-store");
+      c.header("X-Content-Type-Options", "nosniff");
+      c.header("Referrer-Policy", "no-referrer");
+      c.header("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'");
+      c.header("Strict-Transport-Security", "max-age=31536000");
+    });
+    app.use("*", bodyLimit({ maxSize: 8 * 1024 * 1024, onError: (c) => c.json({ error: "payload_too_large" }, 413) }));
+
+    app.post("/api/login", async (c) => {
+      if (!sameOrigin(c)) return c.json({ error: "cross_site_request" }, 403);
+      const now = Date.now();
+      const ip = clientIp(c);
+      const expected = c.env.APP_PASSWORD;
+      if (!expected) return c.json({ error: "server_password_not_configured" }, 500);
+      const failures = this.store.loginFailures(ip, now);
+      if (failures.ip >= MAX_LOGIN_FAILURES_PER_IP || failures.total >= MAX_LOGIN_FAILURES_TOTAL) {
+        return c.json({ error: "too_many_attempts" }, 429);
+      }
+      const body = await readJson<{ password?: unknown }>(c);
+      const password = typeof body?.password === "string" ? body.password : "";
+      if (!(await passwordMatches(password, expected))) {
+        this.store.recordLoginFailure(ip, now);
+        return c.json({ error: "wrong_password" }, 401);
+      }
+      this.store.clearLoginFailures(ip);
+      const token = randomToken();
+      this.store.createSession(await sha256Hex(token), c.req.header("User-Agent") ?? "", now);
+      this.writeSessionCookie(c, token);
+      return c.json({ ok: true });
+    });
+
+    app.post("/api/logout", async (c) => {
+      if (!sameOrigin(c)) return c.json({ error: "cross_site_request" }, 403);
+      const token = getCookie(c, SESSION_COOKIE);
+      if (token) {
+        const hash = await sha256Hex(token);
+        this.store.deleteSession(hash);
+        for (const ws of this.ctx.getWebSockets(hash)) {
+          try {
+            ws.close(1000, "logout");
+          } catch {}
+        }
+      }
+      deleteCookie(c, SESSION_COOKIE, { path: "/", secure: true });
+      return c.json({ ok: true });
+    });
+
+    const session = new Hono<AppEnv>();
+    session.use("*", this.requireSession);
+
+    const device = (c: Context<AppEnv>) => `user:${c.get("sessionHash").slice(0, 8)}`;
+
+    session.get("/session", (c) => c.json({ ok: true }));
+
+    session.post("/sync", async (c) => {
+      const req = await readJson<SyncRequest>(c);
+      if (!req || !Array.isArray(req.changes)) return c.json({ error: "bad_request" }, 400);
+      if (req.changes.length > MAX_SYNC_CHANGES) return c.json({ error: "too_many_changes" }, 413);
+      const before = this.store.currentRev();
+      const res = this.store.sync(req, device(c), Date.now());
+      if (res.rev !== before) this.broadcast();
+      return c.json(res);
+    });
+
+    session.get("/ws", (c) => {
+      if (c.req.header("Upgrade")?.toLowerCase() !== "websocket") return c.json({ error: "expected_websocket" }, 426);
+      const { 0: client, 1: server } = new WebSocketPair();
+      this.ctx.acceptWebSocket(server, [c.get("sessionHash")]);
+      server.send(JSON.stringify({ type: "rev", rev: this.store.currentRev() }));
+      return new Response(null, { status: 101, webSocket: client });
+    });
+
+    session.get("/notes/:id/versions", (c) => c.json({ versions: this.store.listVersions(c.req.param("id")) }));
+
+    session.post("/notes/:id/versions/:versionId/restore", (c) => {
+      const note = this.store.restoreVersion(c.req.param("id"), Number(c.req.param("versionId")), device(c), Date.now());
+      if (!note) return c.json({ error: "not_found" }, 404);
+      this.broadcast();
+      return c.json({ note });
+    });
+
+    session.post("/notes/:id/purge", (c) => {
+      if (!this.store.purgeNote(c.req.param("id"))) return c.json({ error: "not_in_trash" }, 404);
+      this.broadcast();
+      return c.json({ ok: true });
+    });
+
+    session.post("/trash/empty", (c) => {
+      const count = this.store.emptyTrash();
+      if (count > 0) this.broadcast();
+      return c.json({ purged: count });
+    });
+
+    session.get("/tokens", (c) => c.json({ tokens: this.store.listTokens() }));
+
+    session.post("/tokens", async (c) => {
+      const body = await readJson<{ name?: unknown; scope?: unknown }>(c);
+      const name = typeof body?.name === "string" ? body.name.trim().slice(0, 60) : "";
+      if (!name) return c.json({ error: "name_required" }, 400);
+      if (body?.scope !== "read" && body?.scope !== "read_write") return c.json({ error: "invalid_scope" }, 400);
+      const scope: TokenScope = body.scope;
+      const secret = `nt_${randomToken()}`;
+      const info = this.store.createToken(crypto.randomUUID(), name, scope, await sha256Hex(secret), Date.now());
+      return c.json({ token: info, secret });
+    });
+
+    session.delete("/tokens/:id", (c) => {
+      if (!this.store.revokeToken(c.req.param("id"), Date.now())) return c.json({ error: "not_found" }, 404);
+      return c.json({ ok: true });
+    });
+
+    const agent = new Hono<AppEnv>();
+    agent.use("*", this.requireToken);
+    const author = (c: Context<AppEnv>) => `agent:${c.get("token").name}`;
+
+    agent.get("/notes", (c) => {
+      const limit = Number(c.req.query("limit") ?? 50);
+      const notes = this.store.listNotes({
+        q: c.req.query("q"),
+        tag: c.req.query("tag"),
+        trash: c.req.query("trash") === "1",
+        limit: Number.isFinite(limit) ? limit : 50,
+      });
+      const full = c.req.query("full") === "1";
+      return c.json({ notes: notes.map((n) => agentNote(n, full)) });
+    });
+
+    agent.get("/notes/:id", (c) => {
+      const note = this.store.getNote(c.req.param("id"));
+      return note ? c.json({ note: agentNote(note, true) }) : c.json({ error: "not_found" }, 404);
+    });
+
+    agent.post("/notes", async (c) => {
+      const body = await readJson<{ body?: unknown; pinned?: unknown }>(c);
+      if (typeof body?.body !== "string" || !body.body.trim()) return c.json({ error: "body_required" }, 400);
+      const text = normalizeAgentMarkdown(body.body);
+      if (text.length > MAX_BODY) return c.json({ error: "body_too_large", maxLength: MAX_BODY }, 413);
+      const note = this.store.createNote(text, body.pinned === true, author(c), Date.now(), crypto.randomUUID());
+      this.broadcast();
+      return c.json({ note: agentNote(note, true) }, 201);
+    });
+
+    const update = (c: Context<AppEnv>, patch: NotePatch) => {
+      const before = this.store.currentRev();
+      const result = this.store.updateNote(c.req.param("id") ?? "", patch, author(c), Date.now());
+      if (result === "not_found") return c.json({ error: "not_found" }, 404);
+      if (result === "too_large") return c.json({ error: "body_too_large", maxLength: MAX_BODY }, 413);
+      if (result === "in_trash") return c.json({ error: "note_in_trash" }, 409);
+      if (this.store.currentRev() !== before) this.broadcast();
+      return c.json({ note: agentNote(result, patch.deleted !== true) });
+    };
+
+    agent.patch("/notes/:id", async (c) => {
+      const body = await readJson<{ body?: unknown; append?: unknown; pinned?: unknown; deleted?: unknown }>(c);
+      if (!body) return c.json({ error: "bad_request" }, 400);
+      const patch: NotePatch = {
+        body: typeof body.body === "string" ? normalizeAgentMarkdown(body.body) : undefined,
+        append: typeof body.append === "string" && body.append.trim() ? normalizeAgentMarkdown(body.append) : undefined,
+        pinned: typeof body.pinned === "boolean" ? body.pinned : undefined,
+        deleted: typeof body.deleted === "boolean" ? body.deleted : undefined,
+      };
+      if (Object.values(patch).every((v) => v === undefined)) return c.json({ error: "nothing_to_update" }, 400);
+      return update(c, patch);
+    });
+
+    agent.delete("/notes/:id", (c) => update(c, { deleted: true }));
+
+    agent.get("/tags", (c) => c.json({ tags: this.store.listTags() }));
+
+    agent.get("/notes/:id/versions", (c) =>
+      c.json({
+        versions: this.store.listVersions(c.req.param("id")).map((v) => ({
+          id: v.id,
+          body: v.body,
+          savedAt: iso(v.savedAt),
+          reason: v.reason,
+          author: v.author,
+        })),
+      }),
+    );
+
+    app.route("/api/v1", agent);
+    app.route("/api", session);
+    app.notFound((c) => c.json({ error: "not_found" }, 404));
+    app.onError((err, c) => {
+      console.error(err);
+      return c.json({ error: "internal_error" }, 500);
+    });
+  }
+}

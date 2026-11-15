@@ -1,0 +1,99 @@
+export const TAG_RE = /(?<![\p{L}\p{N}_&/#])#([\p{L}\p{N}_-]*\p{L}[\p{L}\p{N}_-]*)/gu;
+
+export function extractTags(body: string): string[] {
+  const tags = new Set<string>();
+  for (const match of body.replace(/\\([_-])/g, "$1").matchAll(TAG_RE)) tags.add(match[1].toLowerCase());
+  return [...tags].sort((a, b) => a.localeCompare(b, "pl"));
+}
+
+const BLOCK_LINE = /^\s*([-*+]\s|\d+[.)]\s|>|\||#{1,6}\s|<|(=+|-+)\s*$)/;
+const LIST_OR_QUOTE = /^\s*([-*+]\s|\d+[.)]\s|>)/;
+
+export function normalizeAgentMarkdown(text: string): string {
+  const out: string[] = [];
+  let fence = false;
+  let previous: "plain" | "list" | "other" = "other";
+  for (const line of text.replace(/\r\n?/g, "\n").split("\n")) {
+    if (/^\s*(```|~~~)/.test(line)) {
+      fence = !fence;
+      previous = "other";
+      out.push(line);
+      continue;
+    }
+    if (fence) {
+      out.push(line);
+      continue;
+    }
+    const plain = line.trim() !== "" && !BLOCK_LINE.test(line) && !/^ {4}|^\t/.test(line);
+    const hardBreak = /( {2}|\\)$/.test(out[out.length - 1] ?? "");
+    if (plain && !hardBreak && (previous === "plain" || (previous === "list" && /^\S/.test(line)))) out.push("");
+    out.push(line);
+    previous = plain ? "plain" : LIST_OR_QUOTE.test(line) ? "list" : "other";
+  }
+  return out.join("\n");
+}
+
+function stripInline(line: string): string {
+  return line
+    .replace(/!\[([^[\]]*)\]\([^()]*\)/g, "$1")
+    .replace(/\[([^[\]]*)\]\([^()]*\)/g, "$1")
+    .replace(/(\*\*|__|~~|`)/g, "")
+    .replace(/(^|\s)[*_](\S[^*_]*\S|\S)[*_](?=\s|$)/g, "$1$2")
+    .replace(/&nbsp;|&#160;/g, " ")
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/<br\s*\/?>/gi, " ")
+    .replace(/\\([\\`*_{}[\]()#+\-.!>~|])/g, "$1")
+    .trim();
+}
+
+export function plainLines(body: string, max = Infinity): string[] {
+  const lines: string[] = [];
+  for (const raw of body.split("\n")) {
+    if (lines.length >= max) break;
+    const line = stripInline(
+      raw
+        .replace(/^\s*>\s?/, "")
+        .replace(/^\s*#{1,6}\s+/, "")
+        .replace(/^\s*[-*+]\s+\[[ xX]\]\s*/, "")
+        .replace(/^\s*[-*+]\s+/, "")
+        .replace(/^\s*\d+[.)]\s+/, "")
+        .replace(/^\s*(```|~~~).*$/, "")
+        .replace(/^\s*([-*_]\s*){3,}$/, ""),
+    );
+    if (line) lines.push(line);
+  }
+  return lines;
+}
+
+export function noteTitle(body: string): string {
+  return (plainLines(body, 1)[0] ?? "").slice(0, 200);
+}
+
+export function noteSnippet(body: string): string {
+  return (plainLines(body, 2)[1] ?? "").slice(0, 200);
+}
+
+export const TRASH_DAYS = 30;
+export const DAY_MS = 86_400_000;
+export const MAX_BODY = 1_000_000;
+export const MAX_QUERY = 200;
+
+function normalizeForSearch(text: string): string {
+  return text.normalize("NFD").replace(/\p{M}/gu, "").replace(/ł/g, "l").replace(/Ł/g, "L").toLowerCase();
+}
+
+export function matchesQuery(body: string, query: string): boolean {
+  const terms = normalizeForSearch(query.slice(0, MAX_QUERY)).split(/\s+/).filter(Boolean);
+  const haystack = normalizeForSearch(plainLines(body).join("\n"));
+  return terms.every((term) => haystack.includes(term));
+}
+
+export function matchingLine(body: string, query: string): string {
+  const term = normalizeForSearch(query.slice(0, MAX_QUERY)).split(/\s+/).find(Boolean);
+  const lines = plainLines(body);
+  if (!term) return lines[1] ?? "";
+  const hit = lines.slice(1).find((line) => normalizeForSearch(line).includes(term));
+  return (hit ?? lines[1] ?? "").slice(0, 200);
+}

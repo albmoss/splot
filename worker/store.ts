@@ -1,0 +1,546 @@
+import { DAY_MS, extractTags, matchesQuery, MAX_BODY, MAX_QUERY, TRASH_DAYS } from "../shared/text.ts";
+import type {
+  ApiTokenInfo,
+  NoteChange,
+  NoteRecord,
+  NoteVersion,
+  SyncRequest,
+  SyncResponse,
+  TokenScope,
+  VersionReason,
+} from "../shared/types.ts";
+
+export interface Sql {
+  all<T>(query: string, ...params: unknown[]): T[];
+  run(query: string, ...params: unknown[]): void;
+  tx<T>(fn: () => T): T;
+}
+
+const SCHEMA = [
+  `CREATE TABLE IF NOT EXISTS notes (
+    id TEXT PRIMARY KEY,
+    body TEXT NOT NULL,
+    pinned INTEGER NOT NULL DEFAULT 0,
+    tags TEXT NOT NULL DEFAULT '[]',
+    created_at INTEGER NOT NULL,
+    edited_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    deleted_at INTEGER,
+    rev INTEGER NOT NULL,
+    updated_by TEXT NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS notes_rev ON notes(rev)`,
+  `CREATE TABLE IF NOT EXISTS note_versions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    note_id TEXT NOT NULL,
+    body TEXT NOT NULL,
+    saved_at INTEGER NOT NULL,
+    created_at INTEGER NOT NULL,
+    reason TEXT NOT NULL,
+    author TEXT NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS note_versions_note ON note_versions(note_id, id)`,
+  `CREATE TABLE IF NOT EXISTS tombstones (id TEXT PRIMARY KEY, rev INTEGER NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS counters (name TEXT PRIMARY KEY, value INTEGER NOT NULL)`,
+  `INSERT OR IGNORE INTO counters (name, value) VALUES ('rev', 0)`,
+  `CREATE TABLE IF NOT EXISTS api_tokens (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    token_hash TEXT NOT NULL UNIQUE,
+    scope TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    last_used_at INTEGER,
+    revoked_at INTEGER
+  )`,
+  `CREATE TABLE IF NOT EXISTS sessions (
+    id_hash TEXT PRIMARY KEY,
+    device TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    renewed_at INTEGER NOT NULL,
+    expires_at INTEGER NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS login_attempts (ip TEXT NOT NULL, at INTEGER NOT NULL)`,
+  `CREATE INDEX IF NOT EXISTS login_attempts_ip ON login_attempts(ip, at)`,
+];
+
+export const SNAPSHOT_GAP_MS = 10 * 60_000;
+export const SESSION_TTL_MS = 400 * DAY_MS;
+export const MAX_VERSIONS = 200;
+const FUTURE_SKEW_MS = 60_000;
+const LOGIN_WINDOW_MS = 15 * 60_000;
+
+interface NoteRow {
+  id: string;
+  body: string;
+  pinned: number;
+  tags: string;
+  created_at: number;
+  edited_at: number;
+  updated_at: number;
+  deleted_at: number | null;
+  rev: number;
+  updated_by: string;
+}
+
+interface VersionRow {
+  id: number;
+  note_id: string;
+  body: string;
+  saved_at: number;
+  created_at: number;
+  reason: VersionReason;
+  author: string;
+}
+
+interface TokenRow {
+  id: string;
+  name: string;
+  scope: TokenScope;
+  created_at: number;
+  last_used_at: number | null;
+}
+
+export interface NoteQuery {
+  q?: string;
+  tag?: string;
+  trash?: boolean;
+  limit?: number;
+}
+
+export interface NotePatch {
+  body?: string;
+  append?: string;
+  pinned?: boolean;
+  deleted?: boolean;
+}
+
+function toRecord(row: NoteRow): NoteRecord {
+  return {
+    id: row.id,
+    body: row.body,
+    pinned: row.pinned === 1,
+    tags: JSON.parse(row.tags) as string[],
+    createdAt: row.created_at,
+    editedAt: row.edited_at,
+    updatedAt: row.updated_at,
+    deletedAt: row.deleted_at,
+    rev: row.rev,
+    updatedBy: row.updated_by,
+  };
+}
+
+function toVersion(row: VersionRow): NoteVersion {
+  return {
+    id: row.id,
+    noteId: row.note_id,
+    body: row.body,
+    savedAt: row.saved_at,
+    createdAt: row.created_at,
+    reason: row.reason,
+    author: row.author,
+  };
+}
+
+function isValidChange(c: NoteChange): boolean {
+  return (
+    typeof c?.id === "string" &&
+    /^[A-Za-z0-9-]{8,64}$/.test(c.id) &&
+    typeof c.body === "string" &&
+    c.body.length <= MAX_BODY &&
+    typeof c.pinned === "boolean" &&
+    Number.isFinite(c.createdAt) &&
+    Number.isFinite(c.editedAt) &&
+    Number.isFinite(c.updatedAt) &&
+    (c.deletedAt === null || Number.isFinite(c.deletedAt)) &&
+    Number.isInteger(c.baseRev)
+  );
+}
+
+export class Store {
+  private readonly sql: Sql;
+
+  constructor(sql: Sql) {
+    this.sql = sql;
+    for (const statement of SCHEMA) sql.run(statement);
+  }
+
+  currentRev(): number {
+    return this.sql.all<{ value: number }>("SELECT value FROM counters WHERE name = 'rev'")[0].value;
+  }
+
+  private nextRev(): number {
+    this.sql.run("UPDATE counters SET value = value + 1 WHERE name = 'rev'");
+    return this.currentRev();
+  }
+
+  private row(id: string): NoteRow | undefined {
+    return this.sql.all<NoteRow>("SELECT * FROM notes WHERE id = ?", id)[0];
+  }
+
+  private isPurged(id: string): boolean {
+    return this.sql.all("SELECT 1 FROM tombstones WHERE id = ?", id).length > 0;
+  }
+
+  private addVersion(noteId: string, body: string, savedAt: number, reason: VersionReason, author: string, now: number) {
+    if (!body.trim()) return;
+    this.sql.run(
+      "INSERT INTO note_versions (note_id, body, saved_at, created_at, reason, author) VALUES (?, ?, ?, ?, ?, ?)",
+      noteId,
+      body,
+      savedAt,
+      now,
+      reason,
+      author,
+    );
+    this.sql.run(
+      `DELETE FROM note_versions WHERE note_id = ? AND id <= (
+         SELECT id FROM note_versions WHERE note_id = ? ORDER BY id DESC LIMIT 1 OFFSET ?
+       )`,
+      noteId,
+      noteId,
+      MAX_VERSIONS,
+    );
+  }
+
+  private maybeSnapshot(existing: NoteRow, author: string, now: number) {
+    const last = this.sql.all<{ created_at: number }>(
+      "SELECT created_at FROM note_versions WHERE note_id = ? ORDER BY id DESC LIMIT 1",
+      existing.id,
+    )[0];
+    const reference = last?.created_at ?? existing.created_at;
+    if (existing.updated_by !== author || now - reference >= SNAPSHOT_GAP_MS) {
+      this.addVersion(existing.id, existing.body, existing.edited_at, "auto", existing.updated_by, now);
+    }
+  }
+
+  private write(row: Omit<NoteRow, "rev" | "tags">): NoteRow {
+    const rev = this.nextRev();
+    const tags = JSON.stringify(extractTags(row.body));
+    this.sql.run(
+      `INSERT INTO notes (id, body, pinned, tags, created_at, edited_at, updated_at, deleted_at, rev, updated_by)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET body = excluded.body, pinned = excluded.pinned, tags = excluded.tags,
+         edited_at = excluded.edited_at, updated_at = excluded.updated_at, deleted_at = excluded.deleted_at,
+         rev = excluded.rev, updated_by = excluded.updated_by`,
+      row.id,
+      row.body,
+      row.pinned,
+      tags,
+      row.created_at,
+      row.edited_at,
+      row.updated_at,
+      row.deleted_at,
+      rev,
+      row.updated_by,
+    );
+    return { ...row, tags, rev };
+  }
+
+  private applyChange(c: NoteChange, author: string, now: number, merge: boolean): boolean {
+    if (this.isPurged(c.id)) return false;
+    const ceiling = now + FUTURE_SKEW_MS;
+    const existing = this.row(c.id);
+    const next = {
+      id: c.id,
+      body: c.body,
+      pinned: c.pinned ? 1 : 0,
+      created_at: Math.min(c.createdAt, ceiling),
+      edited_at: Math.min(c.editedAt, ceiling),
+      updated_at: Math.min(c.updatedAt, ceiling),
+      deleted_at:
+        c.deletedAt === null || c.deletedAt === existing?.deleted_at
+          ? c.deletedAt
+          : Math.min(Math.max(c.deletedAt, now - DAY_MS), ceiling),
+      updated_by: author,
+    };
+    if (!existing) {
+      this.write(next);
+      return true;
+    }
+    const fastForward = c.baseRev === existing.rev;
+    if (merge && !fastForward) return false;
+    if (fastForward || next.updated_at > existing.updated_at) {
+      if (c.body !== existing.body) {
+        if (fastForward) this.maybeSnapshot(existing, author, now);
+        else this.addVersion(existing.id, existing.body, existing.edited_at, "conflict", existing.updated_by, now);
+      }
+      this.write({
+        ...next,
+        created_at: existing.created_at,
+        updated_at: Math.max(next.updated_at, existing.updated_at + 1),
+      });
+      return true;
+    }
+    if (c.body !== existing.body) this.addVersion(c.id, c.body, next.edited_at, "conflict", author, now);
+    return false;
+  }
+
+  sync(req: SyncRequest, author: string, now: number): SyncResponse {
+    return this.sql.tx(() => {
+      const pushed: string[] = [];
+      const applied: string[] = [];
+      for (const change of req.changes ?? []) {
+        if (!isValidChange(change)) continue;
+        if (this.applyChange(change, author, now, req.merge === true)) applied.push(change.id);
+        pushed.push(change.id);
+      }
+      const since = Number.isInteger(req.since) ? req.since : 0;
+      const rows = this.sql.all<NoteRow>("SELECT * FROM notes WHERE rev > ? ORDER BY rev", since);
+      const seen = new Set(rows.map((r) => r.id));
+      const purged = this.sql.all<{ id: string }>("SELECT id FROM tombstones WHERE rev > ?", since).map((r) => r.id);
+      const purgedSet = new Set(purged);
+      for (const id of pushed) {
+        if (seen.has(id)) continue;
+        const row = this.row(id);
+        if (row) rows.push(row);
+        else if (!purgedSet.has(id) && this.isPurged(id)) purged.push(id);
+      }
+      return { rev: this.currentRev(), notes: rows.map(toRecord), purged, applied };
+    });
+  }
+
+  getNote(id: string): NoteRecord | null {
+    const row = this.row(id);
+    return row ? toRecord(row) : null;
+  }
+
+  listNotes(query: NoteQuery = {}): NoteRecord[] {
+    const limit = Math.min(Math.max(Math.trunc(query.limit ?? 100) || 100, 1), 500);
+    const tag = query.tag?.replace(/^#/, "").toLowerCase().slice(0, MAX_QUERY);
+    const q = query.q?.trim().slice(0, MAX_QUERY);
+    const where = [`deleted_at IS ${query.trash ? "NOT NULL" : "NULL"}`];
+    const params: unknown[] = [];
+    if (tag) {
+      where.push("EXISTS (SELECT 1 FROM json_each(notes.tags) WHERE value = ?)");
+      params.push(tag);
+    }
+    const order = `ORDER BY pinned DESC, edited_at DESC`;
+    if (!q) {
+      return this.sql
+        .all<NoteRow>(`SELECT * FROM notes WHERE ${where.join(" AND ")} ${order} LIMIT ?`, ...params, limit)
+        .map(toRecord);
+    }
+    const ids = this.sql.all<{ id: string }>(`SELECT id FROM notes WHERE ${where.join(" AND ")} ${order}`, ...params);
+    const notes: NoteRecord[] = [];
+    for (const { id } of ids) {
+      const row = this.row(id);
+      if (row && matchesQuery(row.body, q)) notes.push(toRecord(row));
+      if (notes.length >= limit) break;
+    }
+    return notes;
+  }
+
+  listTags(): { tag: string; count: number }[] {
+    return this.sql.all<{ tag: string; count: number }>(
+      `SELECT j.value AS tag, COUNT(*) AS count FROM notes, json_each(notes.tags) AS j
+       WHERE notes.deleted_at IS NULL GROUP BY j.value ORDER BY j.value`,
+    );
+  }
+
+  createNote(body: string, pinned: boolean, author: string, now: number, id: string): NoteRecord {
+    return this.sql.tx(() =>
+      toRecord(
+        this.write({
+          id,
+          body,
+          pinned: pinned ? 1 : 0,
+          created_at: now,
+          edited_at: now,
+          updated_at: now,
+          deleted_at: null,
+          updated_by: author,
+        }),
+      ),
+    );
+  }
+
+  updateNote(id: string, patch: NotePatch, author: string, now: number): NoteRecord | "not_found" | "too_large" | "in_trash" {
+    return this.sql.tx(() => {
+      const existing = this.row(id);
+      if (!existing) return "not_found";
+      let body = existing.body;
+      if (typeof patch.body === "string") body = patch.body;
+      if (typeof patch.append === "string" && patch.append) {
+        body = body.replace(/\s+$/, "") + (body.trim() ? "\n\n" : "") + patch.append;
+      }
+      if (body.length > MAX_BODY) return "too_large";
+      const bodyChanged = body !== existing.body;
+      const deletedAt =
+        patch.deleted === undefined ? existing.deleted_at : patch.deleted ? (existing.deleted_at ?? now) : null;
+      if (bodyChanged && deletedAt !== null) return "in_trash";
+      const pinned = patch.pinned === undefined ? existing.pinned : patch.pinned ? 1 : 0;
+      if (!bodyChanged && deletedAt === existing.deleted_at && pinned === existing.pinned) return toRecord(existing);
+      if (bodyChanged) {
+        this.addVersion(existing.id, existing.body, existing.edited_at, "agent", existing.updated_by, now);
+      }
+      return toRecord(
+        this.write({
+          id,
+          body,
+          pinned,
+          created_at: existing.created_at,
+          edited_at: bodyChanged ? now : existing.edited_at,
+          updated_at: Math.max(now, existing.updated_at + 1),
+          deleted_at: deletedAt,
+          updated_by: author,
+        }),
+      );
+    });
+  }
+
+  listVersions(noteId: string): NoteVersion[] {
+    return this.sql
+      .all<VersionRow>("SELECT * FROM note_versions WHERE note_id = ? ORDER BY id DESC LIMIT 200", noteId)
+      .map(toVersion);
+  }
+
+  restoreVersion(noteId: string, versionId: number, author: string, now: number): NoteRecord | null {
+    return this.sql.tx(() => {
+      const existing = this.row(noteId);
+      const version = this.sql.all<VersionRow>(
+        "SELECT * FROM note_versions WHERE id = ? AND note_id = ?",
+        versionId,
+        noteId,
+      )[0];
+      if (!existing || !version) return null;
+      this.addVersion(existing.id, existing.body, existing.edited_at, "restore", existing.updated_by, now);
+      return toRecord(
+        this.write({
+          id: noteId,
+          body: version.body,
+          pinned: existing.pinned,
+          created_at: existing.created_at,
+          edited_at: now,
+          updated_at: Math.max(now, existing.updated_at + 1),
+          deleted_at: existing.deleted_at,
+          updated_by: author,
+        }),
+      );
+    });
+  }
+
+  private purge(id: string) {
+    this.sql.run("DELETE FROM notes WHERE id = ?", id);
+    this.sql.run("DELETE FROM note_versions WHERE note_id = ?", id);
+    this.sql.run("INSERT OR REPLACE INTO tombstones (id, rev) VALUES (?, ?)", id, this.nextRev());
+  }
+
+  purgeNote(id: string): boolean {
+    return this.sql.tx(() => {
+      const row = this.row(id);
+      if (!row || row.deleted_at === null) return false;
+      this.purge(id);
+      return true;
+    });
+  }
+
+  emptyTrash(): number {
+    return this.sql.tx(() => {
+      const ids = this.sql.all<{ id: string }>("SELECT id FROM notes WHERE deleted_at IS NOT NULL");
+      for (const { id } of ids) this.purge(id);
+      return ids.length;
+    });
+  }
+
+  purgeExpired(now: number): number {
+    return this.sql.tx(() => {
+      const ids = this.sql.all<{ id: string }>(
+        "SELECT id FROM notes WHERE deleted_at IS NOT NULL AND deleted_at < ?",
+        now - TRASH_DAYS * DAY_MS,
+      );
+      for (const { id } of ids) this.purge(id);
+      this.sql.run("DELETE FROM sessions WHERE expires_at < ?", now);
+      this.sql.run("DELETE FROM login_attempts WHERE at < ?", now - LOGIN_WINDOW_MS);
+      return ids.length;
+    });
+  }
+
+  createToken(id: string, name: string, scope: TokenScope, tokenHash: string, now: number): ApiTokenInfo {
+    this.sql.run(
+      "INSERT INTO api_tokens (id, name, token_hash, scope, created_at) VALUES (?, ?, ?, ?, ?)",
+      id,
+      name,
+      tokenHash,
+      scope,
+      now,
+    );
+    return { id, name, scope, createdAt: now, lastUsedAt: null };
+  }
+
+  listTokens(): ApiTokenInfo[] {
+    return this.sql
+      .all<TokenRow>(
+        "SELECT id, name, scope, created_at, last_used_at FROM api_tokens WHERE revoked_at IS NULL ORDER BY created_at DESC",
+      )
+      .map((r) => ({ id: r.id, name: r.name, scope: r.scope, createdAt: r.created_at, lastUsedAt: r.last_used_at }));
+  }
+
+  findToken(tokenHash: string, now: number): ApiTokenInfo | null {
+    const row = this.sql.all<TokenRow>(
+      "SELECT id, name, scope, created_at, last_used_at FROM api_tokens WHERE token_hash = ? AND revoked_at IS NULL",
+      tokenHash,
+    )[0];
+    if (!row) return null;
+    if (!row.last_used_at || now - row.last_used_at > 60_000) {
+      this.sql.run("UPDATE api_tokens SET last_used_at = ? WHERE id = ?", now, row.id);
+    }
+    return { id: row.id, name: row.name, scope: row.scope, createdAt: row.created_at, lastUsedAt: now };
+  }
+
+  revokeToken(id: string, now: number): boolean {
+    const exists = this.sql.all("SELECT 1 FROM api_tokens WHERE id = ? AND revoked_at IS NULL", id).length > 0;
+    if (exists) this.sql.run("UPDATE api_tokens SET revoked_at = ? WHERE id = ?", now, id);
+    return exists;
+  }
+
+  createSession(idHash: string, device: string, now: number) {
+    this.sql.run(
+      "INSERT INTO sessions (id_hash, device, created_at, renewed_at, expires_at) VALUES (?, ?, ?, ?, ?)",
+      idHash,
+      device.slice(0, 200),
+      now,
+      now,
+      now + SESSION_TTL_MS,
+    );
+  }
+
+  checkSession(idHash: string, now: number): "valid" | "renewed" | "invalid" {
+    const row = this.sql.all<{ renewed_at: number; expires_at: number }>(
+      "SELECT renewed_at, expires_at FROM sessions WHERE id_hash = ?",
+      idHash,
+    )[0];
+    if (!row || row.expires_at < now) return "invalid";
+    if (now - row.renewed_at > DAY_MS) {
+      this.sql.run(
+        "UPDATE sessions SET renewed_at = ?, expires_at = ? WHERE id_hash = ?",
+        now,
+        now + SESSION_TTL_MS,
+        idHash,
+      );
+      return "renewed";
+    }
+    return "valid";
+  }
+
+  deleteSession(idHash: string) {
+    this.sql.run("DELETE FROM sessions WHERE id_hash = ?", idHash);
+  }
+
+  loginFailures(ip: string, now: number): { ip: number; total: number } {
+    const since = now - LOGIN_WINDOW_MS;
+    const row = this.sql.all<{ ip: number; total: number }>(
+      "SELECT COALESCE(SUM(ip = ?), 0) AS ip, COUNT(*) AS total FROM login_attempts WHERE at > ?",
+      ip,
+      since,
+    )[0];
+    return { ip: row.ip, total: row.total };
+  }
+
+  recordLoginFailure(ip: string, now: number) {
+    this.sql.run("INSERT INTO login_attempts (ip, at) VALUES (?, ?)", ip, now);
+  }
+
+  clearLoginFailures(ip: string) {
+    this.sql.run("DELETE FROM login_attempts WHERE ip = ?", ip);
+  }
+}

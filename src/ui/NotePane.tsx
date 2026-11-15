@@ -1,0 +1,293 @@
+import { EditorContent, useEditor, useEditorState, type Editor } from "@tiptap/react";
+import { EditorState } from "@tiptap/pm/state";
+import { useLiveQuery } from "dexie-react-hooks";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { noteTitle } from "../../shared/text.ts";
+import { db, mergeNote } from "../lib/db.ts";
+import { hasDraft, writeDraft } from "../lib/draft.ts";
+import { fullDate } from "../lib/format.ts";
+import { flushDraft } from "../lib/notes.ts";
+import { sync } from "../lib/sync.ts";
+import { editorExtensions, markdownSignature, TAG_TAP_EVENT } from "./editor.ts";
+import { BackIcon, ChecklistIcon, HistoryIcon, MoreIcon, PinIcon, RestoreIcon, TrashIcon, UnpinIcon } from "./icons.tsx";
+import { EmptyCreate } from "./EmptyCreate.tsx";
+
+const SAVE_DELAY = 350;
+
+function loadDocument(editor: Editor, body: string) {
+  editor.commands.setContent(body, { contentType: "markdown", emitUpdate: false });
+  const { schema, doc, plugins } = editor.state;
+  editor.view.updateState(EditorState.create({ schema, doc, plugins }));
+}
+
+function replaceKeepingCaret(editor: Editor, markdown: string, scroller: HTMLElement | null) {
+  const { $from } = editor.state.selection;
+  const anchorText = $from.parent.textContent;
+  const offset = $from.parentOffset;
+  const blockStarts: number[] = [];
+  editor.state.doc.descendants((node, pos) => {
+    if (!node.isTextblock) return true;
+    blockStarts.push(pos + 1);
+    return false;
+  });
+  const anchorIndex = blockStarts.indexOf($from.start());
+  const scrollTop = scroller?.scrollTop ?? 0;
+  editor.chain().setMeta("addToHistory", false).setContent(markdown, { contentType: "markdown", emitUpdate: false }).run();
+  let target: number | null = null;
+  let distance = Infinity;
+  let index = 0;
+  editor.state.doc.descendants((node, pos) => {
+    if (!node.isTextblock) return true;
+    if (node.textContent === anchorText && Math.abs(index - anchorIndex) < distance) {
+      distance = Math.abs(index - anchorIndex);
+      target = pos + 1 + Math.min(offset, node.content.size);
+    }
+    index++;
+    return false;
+  });
+  const max = editor.state.doc.content.size;
+  editor.commands.setTextSelection(target ?? Math.min($from.pos, max));
+  if (scroller) scroller.scrollTop = scrollTop;
+}
+
+interface NotePaneProps {
+  noteId: string | null;
+  trash: boolean;
+  backLabel: string;
+  onBack: () => void;
+  onTogglePin: (id: string, pinned: boolean) => void;
+  onTrash: (id: string) => void;
+  onRestore: (id: string) => void;
+  onPurge: (id: string) => void;
+  onHistory: (id: string) => void;
+  onTag: (tag: string) => void;
+  onCreate?: () => void;
+}
+
+export function NotePane({ noteId, trash, backLabel, onBack, onTogglePin, onTrash, onRestore, onPurge, onHistory, onTag, onCreate }: NotePaneProps) {
+  const note = useLiveQuery(() => (noteId ? db.notes.get(noteId) : undefined), [noteId]);
+  const loadedId = useRef<string | null>(null);
+  const lastBody = useRef("");
+  const timer = useRef<number | undefined>(undefined);
+  const scroller = useRef<HTMLDivElement>(null);
+  const menu = useRef<HTMLDivElement>(null);
+  const [focused, setFocused] = useState(false);
+  const [lossy, setLossy] = useState<string | null>(null);
+  const [unlocked, setUnlocked] = useState<string | null>(null);
+
+  const flush = () => {
+    clearTimeout(timer.current);
+    timer.current = undefined;
+    void flushDraft();
+  };
+
+  const extensions = useMemo(() => editorExtensions("Nowa notatka"), []);
+  const editor = useEditor({
+    extensions,
+    shouldRerenderOnTransaction: false,
+    editorProps: {
+      attributes: {
+        class: "note-editor",
+        "aria-label": "Treść notatki",
+        autocapitalize: "sentences",
+        spellcheck: "true",
+      },
+    },
+    onUpdate: ({ editor: ed, transaction }) => {
+      const id = loadedId.current;
+      if (!id || !transaction.docChanged) return;
+      const body = ed.getMarkdown();
+      lastBody.current = body;
+      writeDraft(id, body);
+      clearTimeout(timer.current);
+      timer.current = window.setTimeout(flush, SAVE_DELAY);
+    },
+    onFocus: () => setFocused(true),
+    onBlur: () => {
+      setFocused(false);
+      flush();
+    },
+  });
+
+  useEffect(() => {
+    const onHide = () => document.visibilityState === "hidden" && flush();
+    document.addEventListener("visibilitychange", onHide);
+    window.addEventListener("pagehide", flush);
+    return () => {
+      document.removeEventListener("visibilitychange", onHide);
+      window.removeEventListener("pagehide", flush);
+      flush();
+    };
+  }, []);
+
+  const locked = trash || (lossy !== null && lossy === noteId && unlocked !== noteId);
+
+  useEffect(() => {
+    if (!editor || editor.isDestroyed) return;
+    editor.setEditable(!locked, false);
+  }, [editor, locked]);
+
+  const onTagRef = useRef(onTag);
+  onTagRef.current = onTag;
+  useEffect(() => {
+    if (!editor || editor.isDestroyed) return;
+    const dom = editor.view.dom;
+    const handler = (event: Event) => onTagRef.current((event as CustomEvent<string>).detail);
+    dom.addEventListener(TAG_TAP_EVENT, handler);
+    return () => dom.removeEventListener(TAG_TAP_EVENT, handler);
+  }, [editor]);
+
+  useEffect(() => {
+    if (!editor || editor.isDestroyed) return;
+    if (loadedId.current && loadedId.current !== noteId) {
+      flush();
+      loadedId.current = null;
+    }
+    if (!note) {
+      if (noteId === null) editor.commands.clearContent(false);
+      return;
+    }
+    if (loadedId.current !== note.id) {
+      loadedId.current = note.id;
+      lastBody.current = note.body;
+      loadDocument(editor, note.body);
+      setLossy(markdownSignature(editor.getMarkdown()) === markdownSignature(note.body) ? null : note.id);
+      editor.commands.setTextSelection(0);
+      if (scroller.current) scroller.current.scrollTop = 0;
+      if (!note.body && !trash) editor.commands.focus("end", { scrollIntoView: false });
+      return;
+    }
+    if (note.incoming) {
+      const markdown = editor.markdown;
+      const normalize = (text: string) => (markdown ? markdown.serialize(markdown.parse(text)) : text);
+      const local = editor.getMarkdown();
+      const next = mergeNote(note, note.incoming, local, normalize);
+      if (next.body !== local) replaceKeepingCaret(editor, next.body, scroller.current);
+      lastBody.current = next.body;
+      writeDraft(note.id, next.body);
+      void db.notes.put(next).then(() => {
+        flush();
+        sync.schedule();
+      });
+      return;
+    }
+    if (note.body !== lastBody.current && !hasDraft(note.id)) {
+      lastBody.current = note.body;
+      if (editor.getMarkdown() === note.body) return;
+      replaceKeepingCaret(editor, note.body, scroller.current);
+    }
+  }, [editor, note, noteId, trash]);
+
+  const inTaskList = useEditorState({ editor, selector: ({ editor: ed }) => ed?.isActive("taskList") ?? false });
+  useEffect(() => {
+    document.title = note ? noteTitle(note.body) || "Nowa notatka" : "Notatki";
+    return () => {
+      document.title = "Notatki";
+    };
+  }, [note]);
+
+  const closeMenu = () => menu.current?.hidePopover();
+
+  if (!noteId) {
+    return (
+      <div className="note-pane">
+        {onCreate ? <EmptyCreate onCreate={onCreate} /> : <div className="note-empty">Wybierz notatkę albo utwórz nową</div>}
+      </div>
+    );
+  }
+
+  return (
+    <div className="note-pane">
+      <header className="note-toolbar">
+        <button type="button" className="nav-back narrow-only" onClick={onBack}>
+          <BackIcon />
+          <span>{backLabel}</span>
+        </button>
+        <div className="toolbar-actions">
+          {trash ? (
+            <>
+              <button type="button" className="icon-button" aria-label="Przywróć notatkę" onClick={() => onRestore(noteId)}>
+                <RestoreIcon />
+              </button>
+              <button type="button" className="icon-button danger" aria-label="Usuń na zawsze" onClick={() => onPurge(noteId)}>
+                <TrashIcon />
+              </button>
+            </>
+          ) : (
+            <>
+              {focused && (
+                <button type="button" className="text-button narrow-only" onClick={() => editor?.commands.blur()}>
+                  Gotowe
+                </button>
+              )}
+              <button
+                type="button"
+                className="icon-button"
+                aria-label="Lista do odhaczania"
+                aria-pressed={inTaskList}
+                disabled={locked}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => editor?.chain().focus().toggleTaskList().run()}
+              >
+                <ChecklistIcon />
+              </button>
+              <button type="button" className="icon-button more-button" aria-label="Więcej" popoverTarget="note-menu">
+                <MoreIcon />
+              </button>
+              <div className="menu" id="note-menu" popover="auto" ref={menu} role="menu">
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    closeMenu();
+                    if (note) onTogglePin(note.id, !note.pinned);
+                  }}
+                >
+                  {note?.pinned ? <UnpinIcon /> : <PinIcon />}
+                  <span>{note?.pinned ? "Odepnij" : "Przypnij"}</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    closeMenu();
+                    flush();
+                    onHistory(noteId);
+                  }}
+                >
+                  <HistoryIcon />
+                  <span>Historia zmian</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="danger"
+                  onClick={() => {
+                    closeMenu();
+                    flush();
+                    onTrash(noteId);
+                  }}
+                >
+                  <TrashIcon />
+                  <span>Usuń</span>
+                </button>
+              </div>
+            </>
+          )}
+        </div>
+      </header>
+      <div className="note-scroll" ref={scroller}>
+        {note && <p className="note-date">{fullDate(note.editedAt)}</p>}
+        {!trash && locked && (
+          <div className="note-notice" role="status">
+            <span>Ta notatka ma elementy, których edytor nie obsługuje. Edycja może je usunąć.</span>
+            <button type="button" className="text-button" onClick={() => setUnlocked(noteId)}>
+              Edytuj mimo to
+            </button>
+          </div>
+        )}
+        <EditorContent editor={editor} className="note-content" />
+      </div>
+    </div>
+  );
+}

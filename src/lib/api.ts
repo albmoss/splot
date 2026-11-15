@@ -1,0 +1,41 @@
+import type { ApiTokenInfo, NoteRecord, NoteVersion, SyncRequest, SyncResponse, TokenScope } from "../../shared/types.ts";
+
+export class ApiError extends Error {
+  readonly status: number;
+  readonly code: string;
+
+  constructor(status: number, code: string) {
+    super(code);
+    this.status = status;
+    this.code = code;
+  }
+}
+
+async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const res = await fetch(`/api${path}`, {
+    method,
+    headers: body === undefined ? undefined : { "Content-Type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+    credentials: "same-origin",
+    cache: "no-store",
+  });
+  const data = (await res.json().catch(() => ({}))) as { error?: string };
+  if (!res.ok) throw new ApiError(res.status, data.error ?? `http_${res.status}`);
+  return data as T;
+}
+
+export const api = {
+  login: (password: string) => call<{ ok: true }>("POST", "/login", { password }),
+  logout: () => call<{ ok: true }>("POST", "/logout"),
+  session: () => call<{ ok: true }>("GET", "/session"),
+  sync: (req: SyncRequest) => call<SyncResponse>("POST", "/sync", req),
+  versions: (id: string) => call<{ versions: NoteVersion[] }>("GET", `/notes/${id}/versions`),
+  restoreVersion: (id: string, versionId: number) =>
+    call<{ note: NoteRecord }>("POST", `/notes/${id}/versions/${versionId}/restore`),
+  purge: (id: string) => call<{ ok: true }>("POST", `/notes/${id}/purge`),
+  emptyTrash: () => call<{ purged: number }>("POST", "/trash/empty"),
+  tokens: () => call<{ tokens: ApiTokenInfo[] }>("GET", "/tokens"),
+  createToken: (name: string, scope: TokenScope) =>
+    call<{ token: ApiTokenInfo; secret: string }>("POST", "/tokens", { name, scope }),
+  revokeToken: (id: string) => call<{ ok: true }>("DELETE", `/tokens/${id}`),
+};

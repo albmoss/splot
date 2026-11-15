@@ -1,0 +1,87 @@
+# Agent API
+
+Base URL: your deployment, for example `https://notatki.<account>.workers.dev`.
+
+Create a token in the app: **Settings → AI agent access**. Choose *Read and write* or *Read only*. The token is shown once. Send it in every request:
+
+```
+Authorization: Bearer nt_...
+```
+
+Rules:
+
+- A read-only token gets `403 read_only_token` on any write.
+- Agents cannot delete permanently. `DELETE` moves a note to the trash, where it stays for 30 days.
+- Every agent edit keeps the previous text in the note history, so the owner can restore it.
+- Limit: 120 requests per minute per token (`429 rate_limited`, see `Retry-After`).
+- Note bodies are Markdown, at most 1,000,000 characters (`413 body_too_large`). The first line is the title. `#word` is a tag. `- [ ] item` and `- [x] item` are checklist items.
+- Single line breaks become separate lines: `"Zakupy\nmleko"` is stored as `"Zakupy\n\nmleko"`. Lists, tables, quotes and code blocks are kept as sent.
+- Supported in the editor: headings, bold, italic, strikethrough, inline code, code blocks, links, bullet and numbered lists, checklists, quotes, tables, horizontal rules. Images and raw HTML are not shown; the app opens such notes read-only until the owner chooses to edit.
+
+## List notes
+
+```bash
+curl -H "Authorization: Bearer $NOTES_TOKEN" "$NOTES_URL/api/v1/notes"
+```
+
+Query parameters, all optional:
+
+| Parameter | Meaning |
+|---|---|
+| `q` | full-text search, case and accent insensitive |
+| `tag` | only notes with this tag (`zakupy` or `#zakupy`) |
+| `full=1` | include `body` instead of `snippet` |
+| `trash=1` | list the trash instead |
+| `limit` | 1 to 500, default 50 |
+
+Response:
+
+```json
+{ "notes": [ { "id": "…", "title": "Zakupy", "snippet": "mleko", "tags": ["dom"], "pinned": false,
+  "createdAt": "2026-11-15T13:26:08.256Z", "editedAt": "…", "updatedAt": "…", "deletedAt": null, "updatedBy": "user:3fa2c1d0" } ] }
+```
+
+## Read a note
+
+```bash
+curl -H "Authorization: Bearer $NOTES_TOKEN" "$NOTES_URL/api/v1/notes/<id>"
+```
+
+## Add a note
+
+```bash
+curl -X POST "$NOTES_URL/api/v1/notes" \
+  -H "Authorization: Bearer $NOTES_TOKEN" -H "Content-Type: application/json" \
+  -d '{"body": "Zakupy\n\n- [ ] mleko\n- [ ] chleb\n\n#dom"}'
+```
+
+Optional field: `"pinned": true`. Returns `201` with the created note.
+
+## Change a note
+
+```bash
+curl -X PATCH "$NOTES_URL/api/v1/notes/<id>" \
+  -H "Authorization: Bearer $NOTES_TOKEN" -H "Content-Type: application/json" \
+  -d '{"append": "- [ ] masło"}'
+```
+
+Fields, any combination:
+
+| Field | Effect |
+|---|---|
+| `body` | replace the whole text |
+| `append` | add text at the end, after a blank line |
+| `pinned` | `true` or `false` |
+| `deleted` | `true` moves to the trash, `false` restores |
+
+A note in the trash cannot be edited: send `"deleted": false` together with `body` or `append`, otherwise the answer is `409 note_in_trash`.
+
+## Other endpoints
+
+| Method and path | Purpose |
+|---|---|
+| `DELETE /api/v1/notes/<id>` | move to the trash |
+| `GET /api/v1/tags` | tags with note counts |
+| `GET /api/v1/notes/<id>/versions` | saved versions of a note |
+
+Errors are JSON: `{ "error": "not_found" }`. `updatedBy` is `user:<device>` for the owner's devices and `agent:<token name>` for agents.

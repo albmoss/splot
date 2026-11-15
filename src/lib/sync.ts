@@ -1,0 +1,212 @@
+import { useSyncExternalStore } from "react";
+import type { NoteChange } from "../../shared/types.ts";
+import { ApiError, api } from "./api.ts";
+import { baseOf, db, fromServer, getMeta, mergeNote, setMeta } from "./db.ts";
+import { hasDraft } from "./draft.ts";
+
+export type SyncStatus = "idle" | "syncing" | "offline" | "error" | "signed-out";
+
+const PING_MS = 25_000;
+const POLL_MS = 60_000;
+
+class SyncEngine {
+  status: SyncStatus = "idle";
+  private listeners = new Set<() => void>();
+  private timer: number | undefined;
+  private running = false;
+  private again = false;
+  private started = false;
+  private bound = false;
+  private socket: WebSocket | null = null;
+  private socketRetry = 1_000;
+  private socketTimer: number | undefined;
+  private pingTimer: number | undefined;
+
+  subscribe = (listener: () => void) => {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  };
+
+  private setStatus(status: SyncStatus) {
+    if (this.status === status) return;
+    this.status = status;
+    for (const listener of this.listeners) listener();
+  }
+
+  start() {
+    if (this.started) return;
+    this.started = true;
+    if (!this.bound) {
+      this.bound = true;
+      window.addEventListener("online", () => {
+        this.schedule(0);
+        this.connect();
+      });
+      window.addEventListener("offline", () => this.started && this.setStatus("offline"));
+      document.addEventListener("visibilitychange", () => {
+        if (document.visibilityState !== "visible") return;
+        if (this.socket && this.socket.readyState !== WebSocket.OPEN && this.socket.readyState !== WebSocket.CONNECTING) {
+          this.dropSocket(this.socket);
+        }
+        this.schedule(0);
+        this.connect();
+      });
+      window.setInterval(() => {
+        if (document.visibilityState === "visible") this.schedule(0);
+      }, POLL_MS);
+    }
+    this.connect();
+    this.schedule(0);
+  }
+
+  stop() {
+    this.started = false;
+    clearTimeout(this.timer);
+    clearTimeout(this.socketTimer);
+    clearInterval(this.pingTimer);
+    this.socket?.close();
+    this.socket = null;
+  }
+
+  schedule(delay = 700) {
+    if (!this.started) return;
+    clearTimeout(this.timer);
+    this.timer = window.setTimeout(() => void this.run(), delay);
+  }
+
+  async run() {
+    if (this.running) {
+      this.again = true;
+      return;
+    }
+    this.running = true;
+    try {
+      do {
+        this.again = false;
+        await this.once();
+      } while (this.again);
+      this.setStatus("idle");
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 401) {
+        this.setStatus("signed-out");
+      } else if (!navigator.onLine || error instanceof TypeError) {
+        this.setStatus("offline");
+        if (navigator.onLine) this.schedule(10_000);
+      } else {
+        console.error(error);
+        this.setStatus("error");
+        this.schedule(15_000);
+      }
+    } finally {
+      this.running = false;
+    }
+  }
+
+  private async once() {
+    if (!this.started) return;
+    if (this.status !== "offline" && this.status !== "error") this.setStatus("syncing");
+    await db.transaction("rw", db.notes, async () => {
+      for (const note of await db.notes.filter((n) => n.incoming !== undefined).toArray()) {
+        if (note.incoming && !hasDraft(note.id)) await db.notes.put(mergeNote(note, note.incoming, note.body));
+      }
+    });
+    const since = await getMeta("lastRev", 0);
+    const dirty = await db.notes.where("dirty").equals(1).toArray();
+    const changes: NoteChange[] = dirty.map((n) => ({
+      id: n.id,
+      body: n.body,
+      pinned: n.pinned,
+      createdAt: n.createdAt,
+      editedAt: n.editedAt,
+      updatedAt: n.updatedAt,
+      deletedAt: n.deletedAt,
+      baseRev: n.rev,
+    }));
+    const res = await api.sync({ since, changes, merge: true });
+    if (!this.started) return;
+    const pushedAt = new Map(dirty.map((n) => [n.id, n.updatedAt]));
+    const applied = new Set(res.applied);
+    let followUp = false;
+
+    await db.transaction("rw", db.notes, db.meta, async () => {
+      for (const remote of res.notes) {
+        const local = await db.notes.get(remote.id);
+        if (!local) {
+          await db.notes.put(fromServer(remote));
+          continue;
+        }
+        const draft = hasDraft(remote.id);
+        const changedSincePush = local.dirty === 1 && local.updatedAt !== pushedAt.get(remote.id);
+        if (applied.has(remote.id)) {
+          if (changedSincePush || draft) {
+            await db.notes.update(remote.id, { rev: remote.rev, base: baseOf(remote) });
+            followUp = true;
+          } else {
+            await db.notes.put(fromServer(remote));
+          }
+          continue;
+        }
+        if (draft) {
+          await db.notes.update(remote.id, { incoming: remote });
+          followUp = true;
+        } else if (local.dirty === 1) {
+          await db.notes.put(mergeNote(local, remote, local.body));
+          followUp = true;
+        } else {
+          await db.notes.put(fromServer(remote));
+        }
+      }
+      if (res.purged.length) await db.notes.bulkDelete(res.purged);
+      await setMeta("lastRev", res.rev);
+    });
+    if (followUp) this.schedule(1_000);
+  }
+
+  private dropSocket(socket: WebSocket) {
+    try {
+      socket.close();
+    } catch {}
+    if (this.socket !== socket) return;
+    this.socket = null;
+    clearInterval(this.pingTimer);
+    if (!this.started) return;
+    clearTimeout(this.socketTimer);
+    this.socketTimer = window.setTimeout(() => this.connect(), this.socketRetry);
+    this.socketRetry = Math.min(this.socketRetry * 2, 30_000);
+  }
+
+  private connect() {
+    if (!this.started || this.socket || !navigator.onLine) return;
+    const url = new URL("/api/ws", location.href);
+    url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+    const socket = new WebSocket(url);
+    this.socket = socket;
+    let alive = true;
+    socket.addEventListener("open", () => {
+      this.socketRetry = 1_000;
+      clearInterval(this.pingTimer);
+      this.pingTimer = window.setInterval(() => {
+        if (!alive) {
+          this.dropSocket(socket);
+          return;
+        }
+        alive = false;
+        if (socket.readyState === WebSocket.OPEN) socket.send("ping");
+      }, PING_MS);
+      this.schedule(0);
+    });
+    socket.addEventListener("message", async (event) => {
+      alive = true;
+      if (event.data === "pong") return;
+      const message = JSON.parse(String(event.data)) as { type: string; rev: number };
+      if (message.type === "rev" && message.rev > (await getMeta("lastRev", 0))) this.schedule(0);
+    });
+    socket.addEventListener("close", () => this.dropSocket(socket));
+  }
+}
+
+export const sync = new SyncEngine();
+
+export function useSyncStatus(): SyncStatus {
+  return useSyncExternalStore(sync.subscribe, () => sync.status);
+}
