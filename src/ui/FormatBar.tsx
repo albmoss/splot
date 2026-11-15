@@ -13,7 +13,6 @@ import {
 } from "./icons.tsx";
 
 type BlockStyle = "title" | "heading" | "subheading" | "body" | "mono";
-type Panel = "format" | "table" | null;
 
 const STYLES: { id: BlockStyle; label: string }[] = [
   { id: "title", label: "Tytuł" },
@@ -83,31 +82,27 @@ export function FormatBar({ editor, disabled, variant, onAttach }: {
   onAttach: (files: File[]) => void;
 }) {
   const state = useEditorState({ editor, selector: ({ editor: ed }) => readState(ed) });
-  const [panel, setPanel] = useState<Panel>(null);
+  const [open, setOpen] = useState(false);
   const panelRef = useRef<HTMLDivElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
-  const anchors = useRef<Record<"format" | "table", HTMLButtonElement | null>>({ format: null, table: null });
+  const anchor = useRef<HTMLButtonElement>(null);
   const inTable = state?.table ?? false;
 
   useLayoutEffect(() => {
     const el = panelRef.current;
-    const anchor = panel && anchors.current[panel];
-    if (!el || !anchor) return;
+    if (!el || !anchor.current || !open) return;
     if (!el.matches(":popover-open")) el.showPopover();
-    const a = anchor.getBoundingClientRect();
+    const a = anchor.current.getBoundingClientRect();
     const width = el.offsetWidth;
     const ideal = variant === "dock" ? a.left + a.width / 2 - width / 2 : a.left - 4;
     const left = Math.max(8, Math.min(ideal, innerWidth - width - 8));
     el.style.insetInlineStart = `${left}px`;
     el.style.insetBlockStart = variant === "dock" ? `${Math.max(8, a.top - el.offsetHeight - 10)}px` : `${a.bottom + 8}px`;
-  }, [panel, variant]);
+  }, [open, variant]);
 
-  const toggle = (next: Exclude<Panel, null>) => {
-    if (panel === next) {
-      panelRef.current?.hidePopover();
-      return;
-    }
-    setPanel(next);
+  const toggle = () => {
+    if (open) panelRef.current?.hidePopover();
+    else setOpen(true);
   };
 
   const run = (command: (chain: ReturnType<Editor["chain"]>) => ReturnType<Editor["chain"]>) => {
@@ -126,25 +121,18 @@ export function FormatBar({ editor, disabled, variant, onAttach }: {
 
   const item = state?.task ? "taskItem" : "listItem";
 
-  const tableAction = (command: (chain: ReturnType<Editor["chain"]>) => ReturnType<Editor["chain"]>) => {
-    run(command);
-    panelRef.current?.hidePopover();
-  };
-
   return (
     <div className={`format-bar format-${variant} ${variant === "toolbar" ? "wide-only" : "narrow-only"}`} role="toolbar" aria-label="Formatowanie">
       <button
         type="button"
-        ref={(el) => {
-          anchors.current.format = el;
-        }}
+        ref={anchor}
         className="icon-button format-aa"
         aria-label="Format tekstu"
         title="Format tekstu"
-        aria-expanded={panel === "format"}
+        aria-expanded={open}
         disabled={disabled}
         onMouseDown={keepFocus}
-        onClick={() => toggle("format")}
+        onClick={toggle}
       >
         <span aria-hidden="true">Aa</span>
       </button>
@@ -159,18 +147,13 @@ export function FormatBar({ editor, disabled, variant, onAttach }: {
       </Toggle>
       <button
         type="button"
-        ref={(el) => {
-          anchors.current.table = el;
-        }}
         className="icon-button"
-        aria-label={state?.table ? "Edytuj tabelę" : "Wstaw tabelę"}
-        title={state?.table ? "Edytuj tabelę" : "Wstaw tabelę"}
-        aria-pressed={state?.table}
-        disabled={disabled}
+        aria-label="Wstaw tabelę"
+        title={inTable ? "Kursor jest w tabeli: użyj kropek przy wierszu lub kolumnie" : "Wstaw tabelę"}
+        aria-pressed={inTable}
+        disabled={disabled || inTable}
         onMouseDown={keepFocus}
-        onClick={() =>
-          state?.table ? toggle("table") : run((chain) => chain.insertTable({ rows: 3, cols: 3, withHeaderRow: true }))
-        }
+        onClick={() => run((chain) => chain.insertTable({ rows: 3, cols: 3, withHeaderRow: true }))}
       >
         <TableIcon />
       </button>
@@ -199,16 +182,16 @@ export function FormatBar({ editor, disabled, variant, onAttach }: {
 
       <div
         ref={panelRef}
-        className={panel === "table" ? "menu format-menu" : "format-panel"}
+        className="format-panel"
         popover="auto"
-        role={panel === "table" ? "menu" : "dialog"}
-        aria-label={panel === "table" ? "Tabela" : "Format"}
+        role="dialog"
+        aria-label="Format"
         onToggle={(event) => {
-          if (event.newState === "closed") setPanel(null);
+          if (event.newState === "closed") setOpen(false);
         }}
         onMouseDown={keepFocus}
       >
-        {panel === "format" && state && (
+        {open && state && (
           <>
             <header className="format-head">
               <span>Format</span>
@@ -275,25 +258,6 @@ export function FormatBar({ editor, disabled, variant, onAttach }: {
                 </Toggle>
               </div>
             </div>
-          </>
-        )}
-        {panel === "table" && (
-          <>
-            <button type="button" role="menuitem" onMouseDown={keepFocus} onClick={() => tableAction((c) => c.addRowAfter())}>
-              <span>Dodaj wiersz</span>
-            </button>
-            <button type="button" role="menuitem" onMouseDown={keepFocus} onClick={() => tableAction((c) => c.addColumnAfter())}>
-              <span>Dodaj kolumnę</span>
-            </button>
-            <button type="button" role="menuitem" onMouseDown={keepFocus} onClick={() => tableAction((c) => c.deleteRow())}>
-              <span>Usuń wiersz</span>
-            </button>
-            <button type="button" role="menuitem" onMouseDown={keepFocus} onClick={() => tableAction((c) => c.deleteColumn())}>
-              <span>Usuń kolumnę</span>
-            </button>
-            <button type="button" role="menuitem" className="danger" onMouseDown={keepFocus} onClick={() => tableAction((c) => c.deleteTable())}>
-              <span>Usuń tabelę</span>
-            </button>
           </>
         )}
       </div>
