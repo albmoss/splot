@@ -43,6 +43,48 @@ export const ChecklistIcon = (p: IconProps) => (
   </Icon>
 );
 
+export const TableIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <rect x="3.5" y="4.5" width="17" height="15" rx="2.5" />
+    <path d="M3.5 9.5h17M3.5 14.5h17M9.5 9.5v10M14.5 9.5v10" />
+  </Icon>
+);
+
+export const BulletListIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <circle cx="5" cy="7" r="1.2" fill="currentColor" stroke="none" />
+    <circle cx="5" cy="12" r="1.2" fill="currentColor" stroke="none" />
+    <circle cx="5" cy="17" r="1.2" fill="currentColor" stroke="none" />
+    <path d="M9.5 7h10M9.5 12h10M9.5 17h10" />
+  </Icon>
+);
+
+export const NumberedListIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M4 5.5h1.5v4M4 9.5h3M4 14.5c0-1 .7-1.5 1.5-1.5s1.5.5 1.5 1.3c0 1.2-3 2-3 3.7h3" strokeWidth="1.4" />
+    <path d="M10.5 7h9M10.5 16h9" />
+  </Icon>
+);
+
+export const QuoteIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M5 5v14" strokeWidth="2.4" />
+    <path d="M10 8h9M10 12h9M10 16h6" />
+  </Icon>
+);
+
+export const IndentIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M4 5h16M11 10h9M11 14h9M4 19h16M4 9.5l3 2.5-3 2.5" />
+  </Icon>
+);
+
+export const OutdentIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M4 5h16M11 10h9M11 14h9M4 19h16M7 9.5 4 12l3 2.5" />
+  </Icon>
+);
+
 export const MoreIcon = (p: IconProps) => (
   <Icon {...p}>
     <circle cx="12" cy="12" r="9" />

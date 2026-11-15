@@ -44,6 +44,7 @@ function stripInline(line: string): string {
     .replace(/&lt;/g, "<")
     .replace(/&gt;/g, ">")
     .replace(/<br\s*\/?>/gi, " ")
+    .replace(/<\/?u>/gi, "")
     .replace(/\\([\\`*_{}[\]()#+\-.!>~|])/g, "$1")
     .trim();
 }

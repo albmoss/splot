@@ -14,6 +14,11 @@ const STATUS_TEXT = {
   "signed-out": "Wylogowano",
 };
 
+const SCOPES: { value: TokenScope; label: string }[] = [
+  { value: "read_write", label: "Odczyt i zapis" },
+  { value: "read", label: "Tylko odczyt" },
+];
+
 export function SettingsDialog({ open, onClose, onLogout }: { open: boolean; onClose: () => void; onLogout: () => void }) {
   const status = useSyncStatus();
   const [tokens, setTokens] = useState<ApiTokenInfo[] | null>(null);
@@ -74,20 +79,18 @@ export function SettingsDialog({ open, onClose, onLogout }: { open: boolean; onC
 
       <section className="settings-section">
         <h3>Synchronizacja</h3>
-        <div className="settings-row">
-          <span>{STATUS_TEXT[status]}</span>
-          <button type="button" className="text-button" onClick={() => sync.schedule(0)}>
-            Synchronizuj
-          </button>
+        <div className="settings-card">
+          <div className="settings-row">
+            <span>{STATUS_TEXT[status]}</span>
+            <button type="button" className="text-button" onClick={() => sync.schedule(0)}>
+              Synchronizuj
+            </button>
+          </div>
         </div>
       </section>
 
       <section className="settings-section">
         <h3>Dostęp dla agentów AI</h3>
-        <p className="settings-hint">
-          Token pozwala agentowi czytać i zmieniać notatki przez API. Agent nie może usuwać trwale, a każda jego zmiana
-          zostaje w historii.
-        </p>
         {error && <p className="settings-error">{error}</p>}
         {secret && (
           <div className="secret">
@@ -102,8 +105,9 @@ export function SettingsDialog({ open, onClose, onLogout }: { open: boolean; onC
             <pre className="secret-example">{`curl -H "Authorization: Bearer ${secret}" \\\n  ${location.origin}/api/v1/notes`}</pre>
           </div>
         )}
-        <form className="token-form" onSubmit={create}>
+        <form className="settings-card" onSubmit={create}>
           <input
+            className="settings-input"
             type="text"
             placeholder="Nazwa agenta, np. jose"
             value={name}
@@ -111,16 +115,31 @@ export function SettingsDialog({ open, onClose, onLogout }: { open: boolean; onC
             onChange={(e) => setName(e.target.value)}
             aria-label="Nazwa agenta"
           />
-          <select value={scope} onChange={(e) => setScope(e.target.value as TokenScope)} aria-label="Uprawnienia">
-            <option value="read_write">Odczyt i zapis</option>
-            <option value="read">Tylko odczyt</option>
-          </select>
-          <button type="submit" className="filled-button" disabled={!name.trim()}>
-            Utwórz
-          </button>
+          <div className="settings-row">
+            <div className="segmented" role="radiogroup" aria-label="Uprawnienia">
+              {SCOPES.map((option) => (
+                <button
+                  key={option.value}
+                  type="button"
+                  role="radio"
+                  aria-checked={scope === option.value}
+                  onClick={() => setScope(option.value)}
+                >
+                  {option.label}
+                </button>
+              ))}
+            </div>
+            <button type="submit" className="text-button" disabled={!name.trim()}>
+              Utwórz
+            </button>
+          </div>
         </form>
+        <p className="settings-hint">
+          Token pozwala agentowi czytać i zmieniać notatki przez API. Agent nie może usuwać trwale, a każda jego zmiana
+          zostaje w historii.
+        </p>
         {tokens && tokens.length > 0 && (
-          <ul className="token-list">
+          <ul className="settings-card token-list">
             {tokens.map((t) => (
               <li key={t.id}>
                 <span className="token-name">{t.name}</span>
@@ -139,9 +158,11 @@ export function SettingsDialog({ open, onClose, onLogout }: { open: boolean; onC
       </section>
 
       <section className="settings-section">
-        <button type="button" className="text-button danger" onClick={onLogout}>
-          Wyloguj i usuń dane z tego urządzenia
-        </button>
+        <div className="settings-card">
+          <button type="button" className="settings-action danger" onClick={onLogout}>
+            Wyloguj i usuń dane z tego urządzenia
+          </button>
+        </div>
       </section>
       <ConfirmDialog
         open={revoking !== null}

@@ -112,7 +112,6 @@ const TagHighlight = Extension.create({
 export function editorExtensions(placeholder: string): AnyExtension[] {
   return [
     StarterKit.configure({
-      underline: false,
       heading: { levels: [1, 2, 3] },
       link: { openOnClick: false, autolink: true, defaultProtocol: "https" },
     }),

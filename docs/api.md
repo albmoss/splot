@@ -16,7 +16,7 @@ Rules:
 - Limit: 120 requests per minute per token (`429 rate_limited`, see `Retry-After`).
 - Note bodies are Markdown, at most 1,000,000 characters (`413 body_too_large`). The first line is the title. `#word` is a tag. `- [ ] item` and `- [x] item` are checklist items.
 - Single line breaks become separate lines: `"Zakupy\nmleko"` is stored as `"Zakupy\n\nmleko"`. Lists, tables, quotes and code blocks are kept as sent.
-- Supported in the editor: headings, bold, italic, strikethrough, inline code, code blocks, links, bullet and numbered lists, checklists, quotes, tables, horizontal rules. Images and raw HTML are not shown; the app opens such notes read-only until the owner chooses to edit.
+- Supported in the editor: headings, bold, italic, underline (`<u>text</u>`), strikethrough, inline code, code blocks, links, bullet and numbered lists, checklists, quotes, tables, horizontal rules. Images and other raw HTML are not shown; the app opens such notes read-only until the owner chooses to edit.
 
 ## List notes
 

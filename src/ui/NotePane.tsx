@@ -1,4 +1,4 @@
-import { EditorContent, useEditor, useEditorState, type Editor } from "@tiptap/react";
+import { EditorContent, useEditor, type Editor } from "@tiptap/react";
 import { EditorState } from "@tiptap/pm/state";
 import { useLiveQuery } from "dexie-react-hooks";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -9,8 +9,9 @@ import { fullDate } from "../lib/format.ts";
 import { flushDraft } from "../lib/notes.ts";
 import { sync } from "../lib/sync.ts";
 import { editorExtensions, markdownSignature, TAG_TAP_EVENT } from "./editor.ts";
-import { BackIcon, ChecklistIcon, HistoryIcon, MoreIcon, PinIcon, RestoreIcon, TrashIcon, UnpinIcon } from "./icons.tsx";
+import { BackIcon, HistoryIcon, MoreIcon, PinIcon, RestoreIcon, TrashIcon, UnpinIcon } from "./icons.tsx";
 import { EmptyCreate } from "./EmptyCreate.tsx";
+import { FormatBar } from "./FormatBar.tsx";
 
 const SAVE_DELAY = 350;
 
@@ -178,7 +179,6 @@ export function NotePane({ noteId, trash, backLabel, onBack, onTogglePin, onTras
     }
   }, [editor, note, noteId, trash]);
 
-  const inTaskList = useEditorState({ editor, selector: ({ editor: ed }) => ed?.isActive("taskList") ?? false });
   useEffect(() => {
     document.title = note ? noteTitle(note.body) || "Nowa notatka" : "Notatki";
     return () => {
@@ -197,12 +197,13 @@ export function NotePane({ noteId, trash, backLabel, onBack, onTogglePin, onTras
   }
 
   return (
-    <div className="note-pane">
+    <div className="note-pane" data-focused={focused || undefined}>
       <header className="note-toolbar">
         <button type="button" className="nav-back narrow-only" onClick={onBack}>
           <BackIcon />
           <span>{backLabel}</span>
         </button>
+        {!trash && <FormatBar editor={editor} disabled={locked} variant="toolbar" />}
         <div className="toolbar-actions">
           {trash ? (
             <>
@@ -220,17 +221,6 @@ export function NotePane({ noteId, trash, backLabel, onBack, onTogglePin, onTras
                   Gotowe
                 </button>
               )}
-              <button
-                type="button"
-                className="icon-button"
-                aria-label="Lista do odhaczania"
-                aria-pressed={inTaskList}
-                disabled={locked}
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={() => editor?.chain().focus().toggleTaskList().run()}
-              >
-                <ChecklistIcon />
-              </button>
               <button type="button" className="icon-button more-button" aria-label="Więcej" popoverTarget="note-menu">
                 <MoreIcon />
               </button>
@@ -288,6 +278,7 @@ export function NotePane({ noteId, trash, backLabel, onBack, onTogglePin, onTras
         )}
         <EditorContent editor={editor} className="note-content" />
       </div>
+      {!trash && <FormatBar editor={editor} disabled={locked} variant="dock" />}
     </div>
   );
 }
