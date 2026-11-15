@@ -1,6 +1,7 @@
 import { Extension, type AnyExtension } from "@tiptap/core";
+import Image from "@tiptap/extension-image";
 import { TaskItem, TaskList } from "@tiptap/extension-list";
-import { TableKit } from "@tiptap/extension-table";
+import { TableCell, TableHeader, TableKit } from "@tiptap/extension-table";
 import { Placeholder } from "@tiptap/extensions";
 import { Markdown } from "@tiptap/markdown";
 import { Plugin, PluginKey } from "@tiptap/pm/state";
@@ -9,6 +10,7 @@ import type { Node as PMNode } from "@tiptap/pm/model";
 import StarterKit from "@tiptap/starter-kit";
 
 import { TAG_RE } from "../../shared/text.ts";
+import { cachedFileUrl, fileId, resolveFileUrl } from "../lib/files.ts";
 
 function toggleTask(view: EditorView, event: Event) {
   const input = event.target;
@@ -45,6 +47,43 @@ const QuietTasks = Extension.create({
 });
 
 export const TAG_TAP_EVENT = "notetagtap";
+export const IMAGE_OPEN_EVENT = "noteimageopen";
+
+const NoteImage = Image.extend({
+  addNodeView() {
+    return ({ node }) => {
+      const img = document.createElement("img");
+      img.className = "note-image";
+      img.draggable = false;
+      const apply = (src: string, alt: string) => {
+        img.alt = alt;
+        if (img.dataset.src === src) return;
+        img.dataset.src = src;
+        void resolveFileUrl(src).then((url) => {
+          if (img.dataset.src === src) img.src = url;
+        });
+      };
+      apply(node.attrs.src ?? "", node.attrs.alt ?? "");
+      return {
+        dom: img,
+        update: (next) => {
+          if (next.type !== node.type) return false;
+          apply(next.attrs.src ?? "", next.attrs.alt ?? "");
+          return true;
+        },
+      };
+    };
+  },
+}).configure({ inline: true });
+
+const CellParagraphs = { content: "paragraph" };
+
+function openImage(view: EditorView, target: HTMLElement | null): boolean {
+  const img = target?.closest<HTMLImageElement>("img.note-image");
+  if (!img?.dataset.src) return false;
+  view.dom.dispatchEvent(new CustomEvent(IMAGE_OPEN_EVENT, { detail: { src: img.dataset.src, alt: img.alt } }));
+  return true;
+}
 
 const TapTargets = Extension.create({
   name: "tapTargets",
@@ -59,9 +98,11 @@ const TapTargets = Extension.create({
               return false;
             },
           },
+          handleDoubleClick: (view, _pos, event) => openImage(view, event.target as HTMLElement | null),
           handleClick: (view, _pos, event) => {
             if (!(event.metaKey || event.ctrlKey || !focusedBeforeTap)) return false;
             const target = event.target as HTMLElement | null;
+            if (openImage(view, target)) return true;
             const tag = target?.closest(".tag-mark")?.textContent;
             if (tag) {
               (view.dom as HTMLElement).blur();
@@ -70,7 +111,8 @@ const TapTargets = Extension.create({
             }
             const link = target?.closest<HTMLAnchorElement>("a[href]");
             if (!link) return false;
-            window.open(link.href, "_blank", "noopener,noreferrer");
+            const href = link.getAttribute("href") ?? "";
+            window.open(fileId(href) ? cachedFileUrl(href) ?? href : link.href, "_blank", "noopener,noreferrer");
             event.preventDefault();
             return true;
           },
@@ -120,7 +162,10 @@ export function editorExtensions(placeholder: string): AnyExtension[] {
       nested: true,
       a11y: { checkboxLabel: (node, checked) => `${checked ? "Odhaczone" : "Do zrobienia"}: ${node.textContent || "pusty punkt"}` },
     }),
-    TableKit.configure({ table: { resizable: false } }),
+    TableKit.configure({ table: { resizable: false }, tableCell: false, tableHeader: false }),
+    TableCell.extend(CellParagraphs),
+    TableHeader.extend(CellParagraphs),
+    NoteImage,
     Placeholder.configure({ placeholder }),
     Markdown,
     TagHighlight,

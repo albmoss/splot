@@ -3,6 +3,7 @@ import type { NoteChange } from "../../shared/types.ts";
 import { ApiError, api } from "./api.ts";
 import { baseOf, db, fromServer, getMeta, mergeNote, setMeta } from "./db.ts";
 import { hasDraft } from "./draft.ts";
+import { uploadPendingFiles } from "./files.ts";
 
 export type SyncStatus = "idle" | "syncing" | "offline" | "error" | "signed-out";
 
@@ -110,6 +111,7 @@ class SyncEngine {
         if (note.incoming && !hasDraft(note.id)) await db.notes.put(mergeNote(note, note.incoming, note.body));
       }
     });
+    await uploadPendingFiles();
     const since = await getMeta("lastRev", 0);
     const dirty = await db.notes.where("dirty").equals(1).toArray();
     const changes: NoteChange[] = dirty.map((n) => ({

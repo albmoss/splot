@@ -1,3 +1,29 @@
+.sync-dot {
+  flex: none;
+  inline-size: 8px;
+  block-size: 8px;
+  border-radius: 50%;
+  background: light-dark(#34c759, #30d158);
+}
+
+.sync-dot.sync-syncing {
+  background: var(--accent);
+}
+
+.sync-dot.sync-offline,
+.sync-dot.sync-signed-out {
+  background: var(--muted);
+}
+
+.sync-dot.sync-error {
+  background: var(--danger);
+}
+
+.settings-status {
+  flex: 1;
+  min-inline-size: 0;
+}
+
 :root {
   color-scheme: light dark;
   --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
@@ -334,13 +360,45 @@ textarea {
 
 .list-toolbar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   min-block-size: 44px;
   margin-inline: -8px;
 }
 
+.list-toolbar > .large-title {
+  order: 3;
+  flex-basis: 100%;
+  padding-inline: 8px;
+}
+
 [data-layout="wide"] .list-toolbar {
+  flex-wrap: nowrap;
+  gap: 4px;
   min-block-size: 52px;
+  margin-block-end: 6px;
+  margin-inline: 0 -8px;
+}
+
+[data-layout="wide"] .list-toolbar > span:empty {
+  display: none;
+}
+
+[data-layout="wide"] .list-toolbar > .large-title {
+  order: 0;
+  flex: 1 1 auto;
+  min-inline-size: 0;
+  margin: 0;
+  padding-inline: 4px 0;
+  font-size: 22px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+[data-layout="wide"] .list-toolbar > .nav-back + .large-title {
+  font-size: 17px;
+  text-align: center;
 }
 
 .large-title {
@@ -348,12 +406,6 @@ textarea {
   font: 700 34px/1.15 var(--font-display);
   letter-spacing: -0.025em;
   text-wrap: balance;
-}
-
-[data-layout="wide"] .large-title {
-  font-size: 26px;
-  margin-block: 0 10px;
-  padding-inline: 4px;
 }
 
 .search {
@@ -556,13 +608,30 @@ textarea {
 
 .row {
   display: grid;
-  gap: 2px;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 12px;
   inline-size: 100%;
   min-block-size: 64px;
   padding: 10px 16px 11px;
   text-align: start;
   background: var(--card);
   transition: background-color 120ms;
+}
+
+.row-text {
+  display: grid;
+  gap: 2px;
+  min-inline-size: 0;
+}
+
+.row-thumb {
+  display: block;
+  inline-size: 44px;
+  block-size: 44px;
+  border-radius: 8px;
+  object-fit: cover;
+  background: var(--fill);
 }
 
 .row:active {
@@ -787,6 +856,7 @@ textarea {
 }
 
 .note-scroll {
+  position: relative;
   flex: 1;
   overflow-y: auto;
   overscroll-behavior-y: contain;
@@ -942,6 +1012,11 @@ textarea {
 
 .menu button:active {
   background: var(--fill);
+}
+
+.menu button:disabled {
+  opacity: 0.4;
+  cursor: default;
 }
 
 .format-bar {
@@ -1240,6 +1315,207 @@ textarea {
 
 .note-editor a {
   color: var(--accent);
+}
+
+.note-editor a[href^="/api/files/"] {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-inline-size: 100%;
+  margin-block: 4px;
+  padding: 10px 14px 10px 12px;
+  border-radius: 12px;
+  background: var(--fill);
+  color: var(--text);
+  font-size: 15px;
+  font-weight: 500;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+
+.note-editor a[href^="/api/files/"]::before {
+  content: "";
+  flex: none;
+  inline-size: 20px;
+  block-size: 20px;
+  background: var(--accent);
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M14 3.5H7a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8.5z'/%3E%3Cpath d='M14 3.5v5h5'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+
+.note-editor img.note-image {
+  display: block;
+  max-inline-size: 100%;
+  max-block-size: 70vh;
+  margin-block: 8px;
+  border-radius: 12px;
+  object-fit: contain;
+  background: var(--fill);
+  cursor: zoom-in;
+}
+
+.note-editor img.note-image.ProseMirror-selectednode {
+  outline: 3px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.note-scroll > .table-handle,
+.note-scroll > .table-add {
+  position: absolute;
+  z-index: 2;
+  margin: 0;
+  max-inline-size: none;
+}
+
+.table-handle {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  inline-size: 36px;
+  block-size: 36px;
+  color: var(--muted);
+}
+
+.table-handle-row {
+  flex-direction: column;
+  inline-size: 20px;
+}
+
+.table-handle span {
+  inline-size: 4px;
+  block-size: 4px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.table-handle::before {
+  content: "";
+  position: absolute;
+  inset: 9px 4px;
+  border-radius: 9px;
+  background: var(--card);
+  box-shadow: 0 0 0 0.5px var(--separator), 0 1px 4px #0000001f;
+  z-index: -1;
+}
+
+.table-handle-row::before {
+  inset: 4px 2px;
+}
+
+.table-add {
+  display: grid;
+  place-items: center;
+  inline-size: 28px;
+  block-size: 28px;
+  border-radius: 50%;
+  background: var(--fill);
+  color: var(--accent);
+}
+
+.table-add svg {
+  inline-size: 16px;
+  block-size: 16px;
+}
+
+.table-handle:active,
+.table-add:active {
+  scale: 0.92;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .table-handle:hover {
+    color: var(--accent);
+  }
+
+  .table-add:hover {
+    background: var(--accent-soft);
+  }
+}
+
+.table-menu {
+  inset-inline-end: auto;
+  transform-origin: top left;
+}
+
+.viewer {
+  inline-size: 100vw;
+  block-size: 100dvh;
+  max-inline-size: none;
+  max-block-size: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: #000;
+  color: #fff;
+}
+
+.viewer[open] {
+  display: grid;
+  place-items: center;
+}
+
+.viewer::backdrop {
+  background: transparent;
+}
+
+.viewer img {
+  max-inline-size: 100vw;
+  max-block-size: 100dvh;
+  object-fit: contain;
+}
+
+.viewer-bar {
+  position: fixed;
+  inset: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: calc(8px + var(--safe-top)) max(12px, var(--safe-right)) 8px max(16px, var(--safe-left));
+  background: linear-gradient(#000000b3, transparent);
+}
+
+.viewer-name {
+  flex: 1;
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 15px;
+  opacity: 0.85;
+}
+
+.viewer-open {
+  display: inline-grid;
+  place-items: center;
+  color: #fff;
+  text-decoration: none;
+}
+
+.viewer-close {
+  display: grid;
+  place-items: center;
+  inline-size: 36px;
+  block-size: 36px;
+  border-radius: 50%;
+  background: #ffffff26;
+  color: #fff;
+}
+
+.viewer-close svg {
+  inline-size: 18px;
+  block-size: 18px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .viewer[open] {
+    animation: viewer-in 200ms var(--ease-out);
+  }
+
+  @keyframes viewer-in {
+    from {
+      opacity: 0;
+    }
+  }
 }
 
 .note-editor .tag-mark {

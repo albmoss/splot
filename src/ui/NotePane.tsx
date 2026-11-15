@@ -1,19 +1,53 @@
 import { EditorContent, useEditor, type Editor } from "@tiptap/react";
 import { EditorState } from "@tiptap/pm/state";
+import { Fragment, type Node as PMNode } from "@tiptap/pm/model";
 import { useLiveQuery } from "dexie-react-hooks";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { noteTitle } from "../../shared/text.ts";
 import { db, mergeNote } from "../lib/db.ts";
 import { hasDraft, writeDraft } from "../lib/draft.ts";
 import { fullDate } from "../lib/format.ts";
 import { flushDraft } from "../lib/notes.ts";
 import { sync } from "../lib/sync.ts";
-import { editorExtensions, markdownSignature, TAG_TAP_EVENT } from "./editor.ts";
-import { BackIcon, HistoryIcon, MoreIcon, PinIcon, RestoreIcon, TrashIcon, UnpinIcon } from "./icons.tsx";
+import { addFiles, FileTooLargeError } from "../lib/files.ts";
+import { editorExtensions, IMAGE_OPEN_EVENT, markdownSignature, TAG_TAP_EVENT } from "./editor.ts";
+import { BackIcon, ChecklistIcon, HistoryIcon, MoreIcon, PinIcon, RestoreIcon, ShareIcon, TrashIcon, UnpinIcon } from "./icons.tsx";
 import { EmptyCreate } from "./EmptyCreate.tsx";
 import { FormatBar } from "./FormatBar.tsx";
+import { ImageViewer } from "./ImageViewer.tsx";
+import { ConfirmDialog } from "./Modal.tsx";
+import { TableControls } from "./TableControls.tsx";
 
 const SAVE_DELAY = 350;
+
+function moveCheckedDown(editor: Editor) {
+  const { state } = editor;
+  const lists: { pos: number; node: PMNode }[] = [];
+  state.doc.descendants((node, pos) => {
+    if (node.type.name === "taskList") lists.push({ pos, node });
+  });
+  let tr = state.tr;
+  for (const { pos, node } of lists.reverse()) {
+    const items: PMNode[] = [];
+    node.forEach((child) => items.push(child));
+    const sorted = [...items.filter((i) => !i.attrs.checked), ...items.filter((i) => i.attrs.checked)];
+    if (sorted.every((item, index) => item === items[index])) continue;
+    tr = tr.replaceWith(pos, pos + node.nodeSize, node.type.create(node.attrs, Fragment.from(sorted)));
+  }
+  if (tr.docChanged) editor.view.dispatch(tr);
+}
+
+const canShare = typeof navigator.share === "function";
+
+async function shareNote(markdown: string) {
+  if (canShare) {
+    try {
+      await navigator.share({ title: noteTitle(markdown), text: markdown });
+    } catch {}
+    return;
+  }
+  await navigator.clipboard.writeText(markdown);
+}
 
 function loadDocument(editor: Editor, body: string) {
   editor.commands.setContent(body, { contentType: "markdown", emitUpdate: false });
@@ -75,6 +109,14 @@ export function NotePane({ noteId, trash, backLabel, onBack, onTogglePin, onTras
   const [focused, setFocused] = useState(false);
   const [lossy, setLossy] = useState<string | null>(null);
   const [unlocked, setUnlocked] = useState<string | null>(null);
+  const [viewer, setViewer] = useState<{ src: string; alt: string } | null>(null);
+  const [attachError, setAttachError] = useState<string | null>(null);
+  const [scrollEl, setScrollEl] = useState<HTMLDivElement | null>(null);
+  const attachRef = useRef<(files: File[], at?: number) => void>(() => {});
+  const setScroller = useCallback((el: HTMLDivElement | null) => {
+    scroller.current = el;
+    setScrollEl(el);
+  }, []);
 
   const flush = () => {
     clearTimeout(timer.current);
@@ -92,6 +134,20 @@ export function NotePane({ noteId, trash, backLabel, onBack, onTogglePin, onTras
         "aria-label": "Treść notatki",
         autocapitalize: "sentences",
         spellcheck: "true",
+      },
+      handlePaste: (_view, event) => {
+        const files = [...(event.clipboardData?.files ?? [])];
+        if (!files.length) return false;
+        event.preventDefault();
+        attachRef.current(files);
+        return true;
+      },
+      handleDrop: (view, event, _slice, moved) => {
+        const files = [...(event.dataTransfer?.files ?? [])];
+        if (moved || !files.length) return false;
+        event.preventDefault();
+        attachRef.current(files, view.posAtCoords({ left: event.clientX, top: event.clientY })?.pos);
+        return true;
       },
     },
     onUpdate: ({ editor: ed, transaction }) => {
@@ -133,10 +189,33 @@ export function NotePane({ noteId, trash, backLabel, onBack, onTogglePin, onTras
   useEffect(() => {
     if (!editor || editor.isDestroyed) return;
     const dom = editor.view.dom;
-    const handler = (event: Event) => onTagRef.current((event as CustomEvent<string>).detail);
-    dom.addEventListener(TAG_TAP_EVENT, handler);
-    return () => dom.removeEventListener(TAG_TAP_EVENT, handler);
+    const onTagTap = (event: Event) => onTagRef.current((event as CustomEvent<string>).detail);
+    const onImage = (event: Event) => setViewer((event as CustomEvent<{ src: string; alt: string }>).detail);
+    dom.addEventListener(TAG_TAP_EVENT, onTagTap);
+    dom.addEventListener(IMAGE_OPEN_EVENT, onImage);
+    return () => {
+      dom.removeEventListener(TAG_TAP_EVENT, onTagTap);
+      dom.removeEventListener(IMAGE_OPEN_EVENT, onImage);
+    };
   }, [editor]);
+
+  attachRef.current = async (files, at) => {
+    if (!editor || editor.isDestroyed || !editor.isEditable) return;
+    try {
+      const items = await addFiles(files);
+      const content = items.map((item) =>
+        item.image
+          ? { type: "paragraph", content: [{ type: "image", attrs: { src: item.src, alt: item.name } }] }
+          : { type: "paragraph", content: [{ type: "text", text: item.name, marks: [{ type: "link", attrs: { href: item.src } }] }] },
+      );
+      const chain = editor.chain().focus();
+      (at === undefined ? chain.insertContent(content) : chain.insertContentAt(at, content)).run();
+      sync.schedule();
+    } catch (error) {
+      setAttachError(error instanceof FileTooLargeError ? `${error.fileName} ma ponad 25 MB.` : "Nie udało się dodać pliku.");
+    }
+  };
+  const attach = (files: File[]) => attachRef.current(files);
 
   useEffect(() => {
     if (!editor || editor.isDestroyed) return;
@@ -203,7 +282,7 @@ export function NotePane({ noteId, trash, backLabel, onBack, onTogglePin, onTras
           <BackIcon />
           <span>{backLabel}</span>
         </button>
-        {!trash && <FormatBar editor={editor} disabled={locked} variant="toolbar" />}
+        {!trash && <FormatBar editor={editor} disabled={locked} variant="toolbar" onAttach={attach} />}
         <div className="toolbar-actions">
           {trash ? (
             <>
@@ -239,6 +318,29 @@ export function NotePane({ noteId, trash, backLabel, onBack, onTogglePin, onTras
                 <button
                   type="button"
                   role="menuitem"
+                  disabled={!/^[ \t]*[-*+][ \t]+\[[xX]\]/m.test(note?.body ?? "")}
+                  onClick={() => {
+                    closeMenu();
+                    if (editor) moveCheckedDown(editor);
+                  }}
+                >
+                  <ChecklistIcon />
+                  <span>Odhaczone na dół</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    closeMenu();
+                    if (editor) void shareNote(editor.getMarkdown());
+                  }}
+                >
+                  <ShareIcon />
+                  <span>{canShare ? "Udostępnij" : "Kopiuj tekst"}</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
                   onClick={() => {
                     closeMenu();
                     flush();
@@ -266,7 +368,7 @@ export function NotePane({ noteId, trash, backLabel, onBack, onTogglePin, onTras
           )}
         </div>
       </header>
-      <div className="note-scroll" ref={scroller}>
+      <div className="note-scroll" ref={setScroller}>
         {note && <p className="note-date">{fullDate(note.editedAt)}</p>}
         {!trash && locked && (
           <div className="note-notice" role="status">
@@ -277,8 +379,18 @@ export function NotePane({ noteId, trash, backLabel, onBack, onTogglePin, onTras
           </div>
         )}
         <EditorContent editor={editor} className="note-content" />
+        {!trash && <TableControls editor={editor} scroller={scrollEl} />}
       </div>
-      {!trash && <FormatBar editor={editor} disabled={locked} variant="dock" />}
+      {!trash && <FormatBar editor={editor} disabled={locked} variant="dock" onAttach={attach} />}
+      <ImageViewer image={viewer} onClose={() => setViewer(null)} />
+      <ConfirmDialog
+        open={attachError !== null}
+        title="Nie można dodać pliku"
+        message={attachError ?? ""}
+        action=""
+        onConfirm={() => {}}
+        onClose={() => setAttachError(null)}
+      />
     </div>
   );
 }

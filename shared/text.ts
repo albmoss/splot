@@ -35,7 +35,7 @@ export function normalizeAgentMarkdown(text: string): string {
 
 function stripInline(line: string): string {
   return line
-    .replace(/!\[([^[\]]*)\]\([^()]*\)/g, "$1")
+    .replace(/!\[([^[\]]*)\]\([^()]*\)/g, "")
     .replace(/\[([^[\]]*)\]\([^()]*\)/g, "$1")
     .replace(/(\*\*|__|~~|`)/g, "")
     .replace(/(^|\s)[*_](\S[^*_]*\S|\S)[*_](?=\s|$)/g, "$1$2")
@@ -53,8 +53,14 @@ export function plainLines(body: string, max = Infinity): string[] {
   const lines: string[] = [];
   for (const raw of body.split("\n")) {
     if (lines.length >= max) break;
+    const trimmed = raw.trim();
+    if (trimmed.includes("---") && /^[|:\s-]+$/.test(trimmed)) continue;
+    const row =
+      trimmed.length > 1 && trimmed.startsWith("|") && trimmed.endsWith("|")
+        ? trimmed.slice(1, -1).split("|").map((cell) => cell.trim()).filter(Boolean).join("  ")
+        : raw;
     const line = stripInline(
-      raw
+      row
         .replace(/^\s*>\s?/, "")
         .replace(/^\s*#{1,6}\s+/, "")
         .replace(/^\s*[-*+]\s+\[[ xX]\]\s*/, "")

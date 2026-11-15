@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
+import { useFileUrl } from "../lib/files.ts";
 
 export interface SwipeAction {
   label: string;
@@ -12,6 +13,7 @@ interface NoteRowProps {
   date: string;
   detail: string;
   selected: boolean;
+  thumb: string | null;
   onOpen: () => void;
   onMenu: (x: number, y: number) => void;
   leading: SwipeAction;
@@ -33,7 +35,12 @@ function ActionButton({ action, onRun }: { action: SwipeAction; onRun: () => voi
   );
 }
 
-export function NoteRow({ title, date, detail, selected, onOpen, onMenu, leading, trailing }: NoteRowProps) {
+function Thumb({ src }: { src: string }) {
+  const url = useFileUrl(src);
+  return url ? <img className="row-thumb" src={url} alt="" loading="lazy" decoding="async" /> : <span className="row-thumb" />;
+}
+
+export function NoteRow({ title, date, detail, selected, thumb, onOpen, onMenu, leading, trailing }: NoteRowProps) {
   const scroller = useRef<HTMLDivElement>(null);
   const lead = useRef<HTMLDivElement>(null);
   const touchedAt = useRef(0);
@@ -105,11 +112,14 @@ export function NoteRow({ title, date, detail, selected, onOpen, onMenu, leading
             aria-current={selected ? "true" : undefined}
             onClick={() => (isOpen() ? rest("smooth") : onOpen())}
           >
-            <span className="row-title">{title}</span>
-            <span className="row-meta">
-              <span className="row-date">{date}</span>
-              {detail && <span className="row-detail">{detail}</span>}
+            <span className="row-text">
+              <span className="row-title">{title}</span>
+              <span className="row-meta">
+                <span className="row-date">{date}</span>
+                {detail && <span className="row-detail">{detail}</span>}
+              </span>
             </span>
+            {thumb && <Thumb src={thumb} />}
           </button>
         </div>
         <div className="swipe-panel trail">

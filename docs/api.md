@@ -16,7 +16,7 @@ Rules:
 - Limit: 120 requests per minute per token (`429 rate_limited`, see `Retry-After`).
 - Note bodies are Markdown, at most 1,000,000 characters (`413 body_too_large`). The first line is the title. `#word` is a tag. `- [ ] item` and `- [x] item` are checklist items.
 - Single line breaks become separate lines: `"Zakupy\nmleko"` is stored as `"Zakupy\n\nmleko"`. Lists, tables, quotes and code blocks are kept as sent.
-- Supported in the editor: headings, bold, italic, underline (`<u>text</u>`), strikethrough, inline code, code blocks, links, bullet and numbered lists, checklists, quotes, tables, horizontal rules. Images and other raw HTML are not shown; the app opens such notes read-only until the owner chooses to edit.
+- Supported in the editor: headings, bold, italic, underline (`<u>text</u>`), strikethrough, inline code, code blocks, links, bullet and numbered lists, checklists, quotes, tables, horizontal rules, photos and files from this app (see below). Images from other sites and raw HTML are not shown; the app opens notes with raw HTML read-only until the owner chooses to edit.
 
 ## List notes
 
@@ -75,6 +75,24 @@ Fields, any combination:
 | `deleted` | `true` moves to the trash, `false` restores |
 
 A note in the trash cannot be edited: send `"deleted": false` together with `body` or `append`, otherwise the answer is `409 note_in_trash`.
+
+## Photos and files
+
+Notes reference attachments by path: a photo is `![name.jpg](/api/files/<id>)`, any other file is `[name.pdf](/api/files/<id>)`. To download one with a token, use the same id under `/api/v1`:
+
+```bash
+curl -H "Authorization: Bearer $NOTES_TOKEN" -o photo.jpg "$NOTES_URL/api/v1/files/<id>"
+```
+
+To attach a file, upload it first, then put the returned `markdown` into a note with `append` or `body`:
+
+```bash
+curl -X POST "$NOTES_URL/api/v1/files" \
+  -H "Authorization: Bearer $NOTES_TOKEN" -H "Content-Type: image/jpeg" -H "X-File-Name: paragon.jpg" \
+  --data-binary @paragon.jpg
+```
+
+The answer is `201` with `{ "file": { "id", "name", "mime", "size", "url" }, "markdown": "![paragon.jpg](/api/files/<id>)" }`. Limit: 25 MB per file (`413 file_too_large`). Files that no note or saved version mentions are deleted after a day.
 
 ## Other endpoints
 

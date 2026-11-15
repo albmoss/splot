@@ -61,9 +61,32 @@ const SCHEMA = [
   )`,
   `CREATE TABLE IF NOT EXISTS login_attempts (ip TEXT NOT NULL, at INTEGER NOT NULL)`,
   `CREATE INDEX IF NOT EXISTS login_attempts_ip ON login_attempts(ip, at)`,
+  `CREATE TABLE IF NOT EXISTS files (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    mime TEXT NOT NULL,
+    size INTEGER NOT NULL,
+    created_at INTEGER NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS file_chunks (
+    file_id TEXT NOT NULL,
+    idx INTEGER NOT NULL,
+    data BLOB NOT NULL,
+    PRIMARY KEY (file_id, idx)
+  )`,
 ];
 
 export const SNAPSHOT_GAP_MS = 10 * 60_000;
+export const FILE_CHUNK = 1024 * 1024;
+export const FILE_ORPHAN_GRACE_MS = DAY_MS;
+
+export interface StoredFile {
+  id: string;
+  name: string;
+  mime: string;
+  size: number;
+  createdAt: number;
+}
 export const SESSION_TTL_MS = 400 * DAY_MS;
 export const MAX_VERSIONS = 200;
 const FUTURE_SKEW_MS = 60_000;
@@ -451,8 +474,68 @@ export class Store {
       for (const { id } of ids) this.purge(id);
       this.sql.run("DELETE FROM sessions WHERE expires_at < ?", now);
       this.sql.run("DELETE FROM login_attempts WHERE at < ?", now - LOGIN_WINDOW_MS);
+      this.sweepFiles(now);
       return ids.length;
     });
+  }
+
+  putFile(file: StoredFile, data: Uint8Array): StoredFile {
+    return this.sql.tx(() => {
+      const existing = this.getFile(file.id);
+      if (existing) return existing;
+      this.sql.run(
+        "INSERT INTO files (id, name, mime, size, created_at) VALUES (?, ?, ?, ?, ?)",
+        file.id,
+        file.name,
+        file.mime,
+        data.byteLength,
+        file.createdAt,
+      );
+      for (let offset = 0, idx = 0; offset < data.byteLength; offset += FILE_CHUNK, idx++) {
+        this.sql.run(
+          "INSERT INTO file_chunks (file_id, idx, data) VALUES (?, ?, ?)",
+          file.id,
+          idx,
+          data.slice(offset, offset + FILE_CHUNK),
+        );
+      }
+      return { ...file, size: data.byteLength };
+    });
+  }
+
+  getFile(id: string): StoredFile | null {
+    const row = this.sql.all<{ id: string; name: string; mime: string; size: number; created_at: number }>(
+      "SELECT id, name, mime, size, created_at FROM files WHERE id = ?",
+      id,
+    )[0];
+    return row ? { id: row.id, name: row.name, mime: row.mime, size: row.size, createdAt: row.created_at } : null;
+  }
+
+  fileData(id: string): Uint8Array {
+    const chunks = this.sql
+      .all<{ data: ArrayBuffer | Uint8Array }>("SELECT data FROM file_chunks WHERE file_id = ? ORDER BY idx", id)
+      .map((row) => (row.data instanceof Uint8Array ? row.data : new Uint8Array(row.data)));
+    const out = new Uint8Array(chunks.reduce((sum, chunk) => sum + chunk.byteLength, 0));
+    let offset = 0;
+    for (const chunk of chunks) {
+      out.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    return out;
+  }
+
+  sweepFiles(now: number): number {
+    const orphans = this.sql.all<{ id: string }>(
+      `SELECT id FROM files WHERE created_at < ?
+        AND NOT EXISTS (SELECT 1 FROM notes WHERE instr(notes.body, files.id) > 0)
+        AND NOT EXISTS (SELECT 1 FROM note_versions WHERE instr(note_versions.body, files.id) > 0)`,
+      now - FILE_ORPHAN_GRACE_MS,
+    );
+    for (const { id } of orphans) {
+      this.sql.run("DELETE FROM file_chunks WHERE file_id = ?", id);
+      this.sql.run("DELETE FROM files WHERE id = ?", id);
+    }
+    return orphans.length;
   }
 
   createToken(id: string, name: string, scope: TokenScope, tokenHash: string, now: number): ApiTokenInfo {

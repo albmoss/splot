@@ -49,14 +49,28 @@ interface MetaEntry {
   value: number | string | boolean;
 }
 
+export interface LocalFile {
+  id: string;
+  name: string;
+  mime: string;
+  blob: Blob;
+  pending: 0 | 1;
+  createdAt: number;
+}
+
 export const db = new Dexie("notatki") as Dexie & {
   notes: EntityTable<LocalNote, "id">;
   meta: EntityTable<MetaEntry, "key">;
+  files: EntityTable<LocalFile, "id">;
 };
 
 db.version(1).stores({
   notes: "id, dirty, editedAt, deletedAt",
   meta: "key",
+});
+
+db.version(2).stores({
+  files: "id, pending",
 });
 
 export async function getMeta<T extends MetaEntry["value"]>(key: string, fallback: T): Promise<T> {

@@ -1,6 +1,7 @@
 import { useEditorState, type Editor } from "@tiptap/react";
 import { useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import {
+  AttachIcon,
   BulletListIcon,
   ChecklistIcon,
   CloseIcon,
@@ -75,11 +76,18 @@ function Toggle({ label, active, disabled, onPress, children, className }: {
   );
 }
 
-export function FormatBar({ editor, disabled, variant }: { editor: Editor | null; disabled: boolean; variant: "toolbar" | "dock" }) {
+export function FormatBar({ editor, disabled, variant, onAttach }: {
+  editor: Editor | null;
+  disabled: boolean;
+  variant: "toolbar" | "dock";
+  onAttach: (files: File[]) => void;
+}) {
   const state = useEditorState({ editor, selector: ({ editor: ed }) => readState(ed) });
   const [panel, setPanel] = useState<Panel>(null);
   const panelRef = useRef<HTMLDivElement>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
   const anchors = useRef<Record<"format" | "table", HTMLButtonElement | null>>({ format: null, table: null });
+  const inTable = state?.table ?? false;
 
   useLayoutEffect(() => {
     const el = panelRef.current;
@@ -144,7 +152,7 @@ export function FormatBar({ editor, disabled, variant }: { editor: Editor | null
         className="icon-button"
         label="Lista do odhaczania"
         active={state?.task}
-        disabled={disabled}
+        disabled={disabled || inTable}
         onPress={() => run((chain) => chain.toggleTaskList())}
       >
         <ChecklistIcon />
@@ -166,6 +174,28 @@ export function FormatBar({ editor, disabled, variant }: { editor: Editor | null
       >
         <TableIcon />
       </button>
+      <button
+        type="button"
+        className="icon-button"
+        aria-label="Dołącz zdjęcie lub plik"
+        title="Dołącz zdjęcie lub plik"
+        disabled={disabled}
+        onMouseDown={keepFocus}
+        onClick={() => fileInput.current?.click()}
+      >
+        <AttachIcon />
+      </button>
+      <input
+        ref={fileInput}
+        type="file"
+        multiple
+        hidden
+        onChange={(event) => {
+          const files = [...(event.target.files ?? [])];
+          event.target.value = "";
+          if (files.length) onAttach(files);
+        }}
+      />
 
       <div
         ref={panelRef}
@@ -199,6 +229,7 @@ export function FormatBar({ editor, disabled, variant }: { editor: Editor | null
                   type="button"
                   role="radio"
                   aria-checked={state.style === style.id}
+                  disabled={inTable}
                   className={`format-style style-${style.id}`}
                   onMouseDown={keepFocus}
                   onClick={() => setStyle(style.id)}
@@ -225,13 +256,13 @@ export function FormatBar({ editor, disabled, variant }: { editor: Editor | null
             </div>
             <div className="format-row">
               <div className="format-group">
-                <Toggle label="Lista punktowana" active={state.bullet} onPress={() => run((c) => c.toggleBulletList())}>
+                <Toggle label="Lista punktowana" disabled={inTable} active={state.bullet} onPress={() => run((c) => c.toggleBulletList())}>
                   <BulletListIcon />
                 </Toggle>
-                <Toggle label="Lista numerowana" active={state.ordered} onPress={() => run((c) => c.toggleOrderedList())}>
+                <Toggle label="Lista numerowana" disabled={inTable} active={state.ordered} onPress={() => run((c) => c.toggleOrderedList())}>
                   <NumberedListIcon />
                 </Toggle>
-                <Toggle label="Cytat" active={state.quote} onPress={() => run((c) => c.toggleBlockquote())}>
+                <Toggle label="Cytat" disabled={inTable} active={state.quote} onPress={() => run((c) => c.toggleBlockquote())}>
                   <QuoteIcon />
                 </Toggle>
               </div>

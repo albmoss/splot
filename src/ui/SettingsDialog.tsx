@@ -3,14 +3,14 @@ import type { ApiTokenInfo, TokenScope } from "../../shared/types.ts";
 import { api } from "../lib/api.ts";
 import { fullDate } from "../lib/format.ts";
 import { sync, useSyncStatus } from "../lib/sync.ts";
-import { CloseIcon, CopyIcon } from "./icons.tsx";
+import { CloseIcon, CopyIcon, SyncIcon } from "./icons.tsx";
 import { ConfirmDialog, Modal } from "./Modal.tsx";
 
 const STATUS_TEXT = {
-  idle: "Zsynchronizowano",
-  syncing: "Synchronizacja",
+  idle: "Wszystkie urządzenia mają aktualne notatki",
+  syncing: "Wysyłanie zmian…",
   offline: "Offline. Zmiany wyślą się po powrocie sieci.",
-  error: "Błąd synchronizacji. Ponowię za chwilę.",
+  error: "Brak połączenia z serwerem. Ponowię za chwilę.",
   "signed-out": "Wylogowano",
 };
 
@@ -78,12 +78,19 @@ export function SettingsDialog({ open, onClose, onLogout }: { open: boolean; onC
       </header>
 
       <section className="settings-section">
-        <h3>Synchronizacja</h3>
         <div className="settings-card">
           <div className="settings-row">
-            <span>{STATUS_TEXT[status]}</span>
-            <button type="button" className="text-button" onClick={() => sync.schedule(0)}>
-              Synchronizuj
+            <span className={`sync-dot sync-${status}`} aria-hidden="true" />
+            <span className="settings-status">{STATUS_TEXT[status]}</span>
+            <button
+              type="button"
+              className="icon-button"
+              aria-label="Sprawdź teraz"
+              title="Sprawdź teraz"
+              disabled={status === "syncing"}
+              onClick={() => sync.schedule(0)}
+            >
+              <SyncIcon />
             </button>
           </div>
         </div>

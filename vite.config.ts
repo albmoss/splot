@@ -31,6 +31,13 @@ export default defineConfig({
         navigateFallback: "/index.html",
         navigateFallbackDenylist: [/^\/api\//],
         globPatterns: ["**/*.{js,css,html,svg,png,webmanifest}"],
+        runtimeCaching: [
+          {
+            urlPattern: ({ url, request }) => url.pathname.startsWith("/api/files/") && request.method === "GET",
+            handler: "CacheFirst",
+            options: { cacheName: "files", expiration: { maxEntries: 400 }, cacheableResponse: { statuses: [200] } },
+          },
+        ],
       },
     }),
   ],

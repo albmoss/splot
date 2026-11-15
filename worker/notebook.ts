@@ -5,13 +5,45 @@ import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { DAY_MS, MAX_BODY, normalizeAgentMarkdown, noteSnippet, noteTitle } from "../shared/text.ts";
 import type { ApiTokenInfo, NoteRecord, SyncRequest, TokenScope } from "../shared/types.ts";
 import { passwordMatches, randomToken, sha256Hex } from "./crypto.ts";
-import { SESSION_TTL_MS, Store, type NotePatch, type Sql } from "./store.ts";
+import { SESSION_TTL_MS, Store, type NotePatch, type Sql, type StoredFile } from "./store.ts";
 
 const SESSION_COOKIE = "__Host-notatki_session";
 const MAX_LOGIN_FAILURES_PER_IP = 10;
 const MAX_LOGIN_FAILURES_TOTAL = 100;
 const AGENT_RATE_LIMIT = 120;
 const MAX_SYNC_CHANGES = 200;
+const MAX_FILE = 25 * 1024 * 1024;
+const FILE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const INLINE_TYPES = /^(image\/(jpeg|png|gif|webp|avif)|application\/pdf)$/;
+
+function fileMime(value: string | undefined): string {
+  const mime = (value ?? "").split(";")[0].trim().toLowerCase();
+  return /^[a-z0-9.+-]+\/[a-z0-9.+-]+$/.test(mime) ? mime : "application/octet-stream";
+}
+
+function fileName(value: string | undefined): string {
+  let name = "plik";
+  try {
+    name = decodeURIComponent(value ?? "") || name;
+  } catch {}
+  return name.replace(/[\u0000-\u001f\\/]/g, "_").slice(0, 200);
+}
+
+function fileInfo(file: StoredFile) {
+  return { id: file.id, name: file.name, mime: file.mime, size: file.size, url: `/api/files/${file.id}` };
+}
+
+function fileResponse(file: StoredFile, data: Uint8Array): Response {
+  const inline = INLINE_TYPES.test(file.mime);
+  const headers = new Headers({
+    "Content-Type": inline ? file.mime : "application/octet-stream",
+    "Content-Length": String(data.byteLength),
+    "Content-Disposition": `${inline ? "inline" : "attachment"}; filename*=UTF-8''${encodeURIComponent(file.name)}`,
+    "Cache-Control": "private, max-age=31536000, immutable",
+  });
+  if (file.mime !== "application/pdf") headers.set("Content-Security-Policy", "sandbox; default-src 'none'; img-src 'self'; style-src 'unsafe-inline'");
+  return new Response(data, { headers });
+}
 
 function sameOrigin(c: Context): boolean {
   const site = c.req.header("Sec-Fetch-Site");
@@ -65,11 +97,14 @@ export class Notebook extends DurableObject<Env> {
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     const storage = ctx.storage;
+    const bind = (params: unknown[]) =>
+      params.map((p) =>
+        ArrayBuffer.isView(p) ? p.buffer.slice(p.byteOffset, p.byteOffset + p.byteLength) : p,
+      ) as SqlStorageValue[];
     const sql: Sql = {
-      all: <T>(query: string, ...params: unknown[]) =>
-        storage.sql.exec(query, ...(params as SqlStorageValue[])).toArray() as T[],
+      all: <T>(query: string, ...params: unknown[]) => storage.sql.exec(query, ...bind(params)).toArray() as T[],
       run: (query, ...params) => {
-        storage.sql.exec(query, ...(params as SqlStorageValue[])).toArray();
+        storage.sql.exec(query, ...bind(params)).toArray();
       },
       tx: (fn) => storage.transactionSync(fn),
     };
@@ -160,13 +195,35 @@ export class Notebook extends DurableObject<Env> {
     app.use("*", async (c, next) => {
       await next();
       if (c.res.status === 101) return;
-      c.header("Cache-Control", "no-store");
+      if (!c.res.headers.has("Cache-Control")) c.header("Cache-Control", "no-store");
       c.header("X-Content-Type-Options", "nosniff");
       c.header("Referrer-Policy", "no-referrer");
-      c.header("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'");
+      if (!c.res.headers.has("Content-Security-Policy")) c.header("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'");
       c.header("Strict-Transport-Security", "max-age=31536000");
     });
-    app.use("*", bodyLimit({ maxSize: 8 * 1024 * 1024, onError: (c) => c.json({ error: "payload_too_large" }, 413) }));
+    const smallBody = bodyLimit({ maxSize: 8 * 1024 * 1024, onError: (c) => c.json({ error: "payload_too_large" }, 413) });
+    const fileBody = bodyLimit({ maxSize: MAX_FILE, onError: (c) => c.json({ error: "file_too_large", maxBytes: MAX_FILE }, 413) });
+    app.use("*", (c, next) => (/^\/api(\/v1)?\/files(\/|$)/.test(c.req.path) ? fileBody(c, next) : smallBody(c, next)));
+
+    const storeUpload = async (c: Context<AppEnv>, id: string) => {
+      const data = new Uint8Array(await c.req.arrayBuffer());
+      if (data.byteLength === 0) return c.json({ error: "empty_file" }, 400);
+      if (data.byteLength > MAX_FILE) return c.json({ error: "file_too_large", maxBytes: MAX_FILE }, 413);
+      const file = this.store.putFile(
+        { id, name: fileName(c.req.header("X-File-Name")), mime: fileMime(c.req.header("Content-Type")), size: data.byteLength, createdAt: Date.now() },
+        data,
+      );
+      const label = file.name.replace(/[[\]]/g, "");
+      const markdown = INLINE_TYPES.test(file.mime) && file.mime !== "application/pdf" ? `![${label}](/api/files/${file.id})` : `[${label}](/api/files/${file.id})`;
+      return c.json({ file: fileInfo(file), markdown }, 201);
+    };
+
+    const serveFile = (c: Context<AppEnv>) => {
+      const id = c.req.param("id") ?? "";
+      const file = FILE_ID.test(id) ? this.store.getFile(id) : null;
+      if (!file) return c.json({ error: "not_found" }, 404);
+      return fileResponse(file, this.store.fileData(id));
+    };
 
     app.post("/api/login", async (c) => {
       if (!sameOrigin(c)) return c.json({ error: "cross_site_request" }, 403);
@@ -271,6 +328,14 @@ export class Notebook extends DurableObject<Env> {
       return c.json({ ok: true });
     });
 
+    session.put("/files/:id", async (c) => {
+      const id = c.req.param("id");
+      if (!FILE_ID.test(id)) return c.json({ error: "bad_file_id" }, 400);
+      return storeUpload(c, id);
+    });
+
+    session.get("/files/:id", serveFile);
+
     const agent = new Hono<AppEnv>();
     agent.use("*", this.requireToken);
     const author = (c: Context<AppEnv>) => `agent:${c.get("token").name}`;
@@ -340,6 +405,10 @@ export class Notebook extends DurableObject<Env> {
         })),
       }),
     );
+
+    agent.get("/files/:id", serveFile);
+
+    agent.post("/files", (c) => storeUpload(c, crypto.randomUUID()));
 
     app.route("/api/v1", agent);
     app.route("/api", session);

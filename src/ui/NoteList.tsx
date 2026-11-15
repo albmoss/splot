@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState, type ReactNode, type Ref } from "react";
 import { matchingLine, noteSnippet, noteTitle } from "../../shared/text.ts";
 import type { LocalNote } from "../lib/db.ts";
+import { firstImage } from "../lib/files.ts";
 import { groupLabel, plural, rowDate, trashDaysLeft } from "../lib/format.ts";
 import type { SyncStatus } from "../lib/sync.ts";
 import {
@@ -122,6 +123,7 @@ export function NoteList(props: NoteListProps) {
           ) : (
             <span />
           )}
+          <h1 className="large-title">{mode === "trash" ? "Ostatnio usunięte" : "Notatki"}</h1>
           <div className="toolbar-actions">
             <button type="button" className="icon-button" aria-label="Ustawienia" onClick={props.onSettings}>
               <SettingsIcon />
@@ -133,7 +135,6 @@ export function NoteList(props: NoteListProps) {
             )}
           </div>
         </div>
-        <h1 className="large-title">{mode === "trash" ? "Ostatnio usunięte" : "Notatki"}</h1>
         <label className="search">
           <SearchIcon />
           <input
@@ -195,6 +196,7 @@ export function NoteList(props: NoteListProps) {
                     title={noteTitle(note.body) || "Nowa notatka"}
                     date={mode === "trash" && note.deletedAt ? `Zostało ${plural(trashDaysLeft(note.deletedAt), "dzień", "dni", "dni")}` : rowDate(note.editedAt)}
                     detail={searching ? matchingLine(note.body, query) : noteSnippet(note.body)}
+                    thumb={firstImage(note.body)}
                     selected={note.id === selectedId}
                     onOpen={() => props.onOpen(note.id)}
                     onMenu={(x, y) => openMenu(note, x, y)}
