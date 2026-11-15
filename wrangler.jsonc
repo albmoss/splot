@@ -11,5 +11,6 @@
   "durable_objects": {
     "bindings": [{ "name": "NOTEBOOK", "class_name": "Notebook" }]
   },
+  "r2_buckets": [{ "binding": "FILES", "bucket_name": "notatki-files" }],
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Notebook"] }]
 }

@@ -12,9 +12,9 @@ const MAX_LOGIN_FAILURES_PER_IP = 10;
 const MAX_LOGIN_FAILURES_TOTAL = 100;
 const AGENT_RATE_LIMIT = 120;
 const MAX_SYNC_CHANGES = 200;
-const MAX_FILE = 25 * 1024 * 1024;
+const MAX_FILE = 100 * 1024 * 1024;
 const FILE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-const INLINE_TYPES = /^(image\/(jpeg|png|gif|webp|avif)|application\/pdf)$/;
+const INLINE_TYPES = /^(image\/(jpeg|png|gif|webp|avif)|video\/(mp4|quicktime|webm)|audio\/(mpeg|mp4|aac|wav)|application\/pdf)$/;
 
 function fileMime(value: string | undefined): string {
   const mime = (value ?? "").split(";")[0].trim().toLowerCase();
@@ -33,16 +33,25 @@ function fileInfo(file: StoredFile) {
   return { id: file.id, name: file.name, mime: file.mime, size: file.size, url: `/api/files/${file.id}` };
 }
 
-function fileResponse(file: StoredFile, data: Uint8Array): Response {
+function fileResponse(file: StoredFile, object: R2ObjectBody, ranged: boolean): Response {
   const inline = INLINE_TYPES.test(file.mime);
   const headers = new Headers({
     "Content-Type": inline ? file.mime : "application/octet-stream",
-    "Content-Length": String(data.byteLength),
     "Content-Disposition": `${inline ? "inline" : "attachment"}; filename*=UTF-8''${encodeURIComponent(file.name)}`,
     "Cache-Control": "private, max-age=31536000, immutable",
+    "Accept-Ranges": "bytes",
   });
-  if (file.mime !== "application/pdf") headers.set("Content-Security-Policy", "sandbox; default-src 'none'; img-src 'self'; style-src 'unsafe-inline'");
-  return new Response(data, { headers });
+  if (file.mime !== "application/pdf") headers.set("Content-Security-Policy", "sandbox; default-src 'none'; img-src 'self'; media-src 'self'; style-src 'unsafe-inline'");
+  const range = object.range as { offset?: number; length?: number; suffix?: number } | undefined;
+  if (ranged && range) {
+    const start = range.suffix !== undefined ? Math.max(0, object.size - range.suffix) : range.offset ?? 0;
+    const length = range.suffix !== undefined ? object.size - start : range.length ?? object.size - start;
+    headers.set("Content-Range", `bytes ${start}-${start + length - 1}/${object.size}`);
+    headers.set("Content-Length", String(length));
+    return new Response(object.body, { status: 206, headers });
+  }
+  headers.set("Content-Length", String(object.size));
+  return new Response(object.body, { headers });
 }
 
 function sameOrigin(c: Context): boolean {
@@ -97,14 +106,11 @@ export class Notebook extends DurableObject<Env> {
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     const storage = ctx.storage;
-    const bind = (params: unknown[]) =>
-      params.map((p) =>
-        ArrayBuffer.isView(p) ? p.buffer.slice(p.byteOffset, p.byteOffset + p.byteLength) : p,
-      ) as SqlStorageValue[];
     const sql: Sql = {
-      all: <T>(query: string, ...params: unknown[]) => storage.sql.exec(query, ...bind(params)).toArray() as T[],
+      all: <T>(query: string, ...params: unknown[]) =>
+        storage.sql.exec(query, ...(params as SqlStorageValue[])).toArray() as T[],
       run: (query, ...params) => {
-        storage.sql.exec(query, ...bind(params)).toArray();
+        storage.sql.exec(query, ...(params as SqlStorageValue[])).toArray();
       },
       tx: (fn) => storage.transactionSync(fn),
     };
@@ -121,9 +127,15 @@ export class Notebook extends DurableObject<Env> {
   }
 
   async alarm() {
-    const purged = this.store.purgeExpired(Date.now());
+    const now = Date.now();
+    const purged = this.store.purgeExpired(now);
     if (purged > 0) this.broadcast();
-    await this.ctx.storage.setAlarm(Date.now() + DAY_MS);
+    const orphans = this.store.orphanFiles(now);
+    if (orphans.length) {
+      await this.env.FILES.delete(orphans);
+      this.store.deleteFiles(orphans);
+    }
+    await this.ctx.storage.setAlarm(now + DAY_MS);
   }
 
   async webSocketMessage() {}
@@ -206,23 +218,39 @@ export class Notebook extends DurableObject<Env> {
     app.use("*", (c, next) => (/^\/api(\/v1)?\/files(\/|$)/.test(c.req.path) ? fileBody(c, next) : smallBody(c, next)));
 
     const storeUpload = async (c: Context<AppEnv>, id: string) => {
-      const data = new Uint8Array(await c.req.arrayBuffer());
-      if (data.byteLength === 0) return c.json({ error: "empty_file" }, 400);
-      if (data.byteLength > MAX_FILE) return c.json({ error: "file_too_large", maxBytes: MAX_FILE }, 413);
-      const file = this.store.putFile(
-        { id, name: fileName(c.req.header("X-File-Name")), mime: fileMime(c.req.header("Content-Type")), size: data.byteLength, createdAt: Date.now() },
-        data,
-      );
+      const length = Number(c.req.header("Content-Length"));
+      if (!Number.isFinite(length)) return c.json({ error: "length_required" }, 411);
+      if (length === 0) return c.json({ error: "empty_file" }, 400);
+      if (length > MAX_FILE) return c.json({ error: "file_too_large", maxBytes: MAX_FILE }, 413);
+      let file = this.store.getFile(id);
+      if (!file) {
+        const name = fileName(c.req.header("X-File-Name"));
+        const mime = fileMime(c.req.header("Content-Type"));
+        const object = await this.env.FILES.put(id, c.req.raw.body, {
+          httpMetadata: { contentType: mime },
+          customMetadata: { name },
+        });
+        file = { id, name, mime, size: object.size, createdAt: Date.now() };
+        this.store.addFile(file);
+      }
       const label = file.name.replace(/[[\]]/g, "");
-      const markdown = INLINE_TYPES.test(file.mime) && file.mime !== "application/pdf" ? `![${label}](/api/files/${file.id})` : `[${label}](/api/files/${file.id})`;
+      const markdown = /^image\//.test(file.mime) && INLINE_TYPES.test(file.mime) ? `![${label}](/api/files/${file.id})` : `[${label}](/api/files/${file.id})`;
       return c.json({ file: fileInfo(file), markdown }, 201);
     };
 
-    const serveFile = (c: Context<AppEnv>) => {
+    const serveFile = async (c: Context<AppEnv>) => {
       const id = c.req.param("id") ?? "";
       const file = FILE_ID.test(id) ? this.store.getFile(id) : null;
       if (!file) return c.json({ error: "not_found" }, 404);
-      return fileResponse(file, this.store.fileData(id));
+      const ranged = c.req.header("Range") !== undefined;
+      let object: R2ObjectBody | null;
+      try {
+        object = await this.env.FILES.get(id, ranged ? { range: c.req.raw.headers } : undefined);
+      } catch {
+        return c.json({ error: "range_not_satisfiable" }, 416);
+      }
+      if (!object) return c.json({ error: "not_found" }, 404);
+      return fileResponse(file, object, ranged);
     };
 
     app.post("/api/login", async (c) => {

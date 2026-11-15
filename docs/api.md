@@ -92,7 +92,7 @@ curl -X POST "$NOTES_URL/api/v1/files" \
   --data-binary @paragon.jpg
 ```
 
-The answer is `201` with `{ "file": { "id", "name", "mime", "size", "url" }, "markdown": "![paragon.jpg](/api/files/<id>)" }`. Limit: 25 MB per file (`413 file_too_large`). Files that no note or saved version mentions are deleted after a day.
+The answer is `201` with `{ "file": { "id", "name", "mime", "size", "url" }, "markdown": "![paragon.jpg](/api/files/<id>)" }`. Limit: 100 MB per file (`413 file_too_large`); the request needs a `Content-Length` header, which `curl --data-binary` sends. `GET` supports `Range`. Files that no note or saved version mentions are deleted after a day.
 
 ## Other endpoints
 

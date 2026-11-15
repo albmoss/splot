@@ -212,7 +212,7 @@ export function NotePane({ noteId, trash, backLabel, onBack, onTogglePin, onTras
       (at === undefined ? chain.insertContent(content) : chain.insertContentAt(at, content)).run();
       sync.schedule();
     } catch (error) {
-      setAttachError(error instanceof FileTooLargeError ? `${error.fileName} ma ponad 25 MB.` : "Nie udało się dodać pliku.");
+      setAttachError(error instanceof FileTooLargeError ? `${error.fileName} ma ponad 100 MB.` : "Nie udało się dodać pliku.");
     }
   };
   const attach = (files: File[]) => attachRef.current(files);

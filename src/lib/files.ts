@@ -3,7 +3,7 @@ import { ApiError } from "./api.ts";
 import { db, type LocalFile } from "./db.ts";
 
 export const FILE_URL = /^\/api\/files\/([0-9a-f-]{36})$/;
-export const MAX_FILE = 25 * 1024 * 1024;
+export const MAX_FILE = 100 * 1024 * 1024;
 const MAX_EDGE = 2560;
 const RECOMPRESS_ABOVE = 1.5 * 1024 * 1024;
 

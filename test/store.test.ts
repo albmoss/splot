@@ -3,7 +3,7 @@ import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { DAY_MS, normalizeAgentMarkdown, TRASH_DAYS } from "../shared/text.ts";
 import type { NoteChange } from "../shared/types.ts";
-import { FILE_CHUNK, MAX_VERSIONS, SNAPSHOT_GAP_MS, Store, type Sql } from "../worker/store.ts";
+import { MAX_VERSIONS, SNAPSHOT_GAP_MS, Store, type Sql } from "../worker/store.ts";
 
 function makeStore(): Store {
   const db = new DatabaseSync(":memory:");
@@ -150,21 +150,18 @@ test("a merging client's stale change is refused untouched and the current row c
   assert.equal(store.listVersions(ID).filter((v) => v.reason === "conflict").length, 0);
 });
 
-test("files survive chunking and only unreferenced ones are swept after the grace period", () => {
+test("only unreferenced files are reported as orphans after the grace period", () => {
   const store = makeStore();
   const t0 = 5_000_000;
   const kept = "11111111-1111-4111-8111-111111111111";
   const orphan = "22222222-2222-4222-8222-222222222222";
-  const data = new Uint8Array(FILE_CHUNK * 2 + 17).map((_, i) => i % 251);
-  store.putFile({ id: kept, name: "zdjecie.jpg", mime: "image/jpeg", size: 0, createdAt: t0 }, data);
-  store.putFile({ id: orphan, name: "stary.pdf", mime: "application/pdf", size: 0, createdAt: t0 }, new Uint8Array([1, 2, 3]));
+  store.addFile({ id: kept, name: "zdjecie.jpg", mime: "image/jpeg", size: 1234, createdAt: t0 });
+  store.addFile({ id: orphan, name: "stary.pdf", mime: "application/pdf", size: 3, createdAt: t0 });
   store.sync({ since: 0, changes: [change(ID, `Wakacje\n\n![zdjecie.jpg](/api/files/${kept})`, t0, 0)] }, "user", t0);
 
-  assert.deepEqual(store.fileData(kept), data);
-  assert.equal(store.getFile(kept)?.size, data.byteLength);
-
-  assert.equal(store.sweepFiles(t0 + 1_000), 0);
-  assert.equal(store.sweepFiles(t0 + DAY_MS + 1), 1);
-  assert.ok(store.getFile(kept));
+  assert.deepEqual(store.orphanFiles(t0 + 1_000), []);
+  assert.deepEqual(store.orphanFiles(t0 + DAY_MS + 1), [orphan]);
+  store.deleteFiles([orphan]);
+  assert.equal(store.getFile(kept)?.size, 1234);
   assert.equal(store.getFile(orphan), null);
 });
