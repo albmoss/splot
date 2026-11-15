@@ -3,7 +3,7 @@ import { ApiError } from "./api.ts";
 import { db, type LocalFile } from "./db.ts";
 
 export const FILE_URL = /^\/api\/files\/([0-9a-f-]{36})$/;
-export const MAX_FILE = 100 * 1024 * 1024;
+export const MAX_FILE = 50 * 1024 * 1024;
 const MAX_EDGE = 2560;
 const RECOMPRESS_ABOVE = 1.5 * 1024 * 1024;
 
@@ -120,4 +120,24 @@ export function cachedFileUrl(src: string): string | null {
 
 export function firstImage(body: string): string | null {
   return /!\[[^\]]*\]\((\/api\/files\/[0-9a-f-]{36})\)/.exec(body)?.[1] ?? null;
+}
+
+export async function noteFiles(body: string): Promise<File[]> {
+  const out: File[] = [];
+  const seen = new Set<string>();
+  let total = 0;
+  for (const [, label, id] of body.matchAll(/!?\[([^\]]*)\]\(\/api\/files\/([0-9a-f-]{36})\)/g)) {
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const local = await db.files.get(id);
+    let blob = local?.blob ?? null;
+    if (!blob) {
+      const res = await fetch(`/api/files/${id}`, { credentials: "same-origin" }).catch(() => null);
+      blob = res?.ok ? await res.blob() : null;
+    }
+    if (!blob || total + blob.size > MAX_FILE) continue;
+    total += blob.size;
+    out.push(new File([blob], local?.name ?? (label || "plik"), { type: local?.mime ?? blob.type }));
+  }
+  return out;
 }

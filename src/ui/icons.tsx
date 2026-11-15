@@ -183,6 +183,34 @@ export const CloseIcon = (p: IconProps) => (
   </Icon>
 );
 
+export const ColumnBeforeIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <rect x="12" y="4" width="8" height="16" rx="1.5" />
+    <path d="M12 9.5h8M12 14.5h8M6 9v6M3 12h6" />
+  </Icon>
+);
+
+export const ColumnAfterIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <rect x="4" y="4" width="8" height="16" rx="1.5" />
+    <path d="M4 9.5h8M4 14.5h8M18 9v6M15 12h6" />
+  </Icon>
+);
+
+export const RowAboveIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <rect x="4" y="12" width="16" height="8" rx="1.5" />
+    <path d="M9.5 12v8M14.5 12v8M12 3v6M9 6h6" />
+  </Icon>
+);
+
+export const RowBelowIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <rect x="4" y="4" width="16" height="8" rx="1.5" />
+    <path d="M9.5 4v8M14.5 4v8M12 15v6M9 18h6" />
+  </Icon>
+);
+
 export const CopyIcon = (p: IconProps) => (
   <Icon {...p}>
     <rect x="8.5" y="8.5" width="11" height="11" rx="2" />

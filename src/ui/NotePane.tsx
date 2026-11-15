@@ -3,15 +3,15 @@ import { EditorState } from "@tiptap/pm/state";
 import { Fragment, type Node as PMNode } from "@tiptap/pm/model";
 import { useLiveQuery } from "dexie-react-hooks";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { noteTitle } from "../../shared/text.ts";
+import { noteTitle, shareText } from "../../shared/text.ts";
 import { db, mergeNote } from "../lib/db.ts";
 import { hasDraft, writeDraft } from "../lib/draft.ts";
 import { fullDate } from "../lib/format.ts";
 import { flushDraft } from "../lib/notes.ts";
 import { sync } from "../lib/sync.ts";
-import { addFiles, FileTooLargeError } from "../lib/files.ts";
+import { addFiles, FileTooLargeError, noteFiles } from "../lib/files.ts";
 import { editorExtensions, IMAGE_OPEN_EVENT, markdownSignature, TAG_TAP_EVENT } from "./editor.ts";
-import { BackIcon, ChecklistIcon, HistoryIcon, MoreIcon, PinIcon, RestoreIcon, ShareIcon, TrashIcon, UnpinIcon } from "./icons.tsx";
+import { BackIcon, ChecklistIcon, CopyIcon, HistoryIcon, MoreIcon, PinIcon, RestoreIcon, ShareIcon, TrashIcon, UnpinIcon } from "./icons.tsx";
 import { EmptyCreate } from "./EmptyCreate.tsx";
 import { FormatBar } from "./FormatBar.tsx";
 import { ImageViewer } from "./ImageViewer.tsx";
@@ -39,14 +39,10 @@ function moveCheckedDown(editor: Editor) {
 
 const canShare = typeof navigator.share === "function";
 
-async function shareNote(markdown: string) {
-  if (canShare) {
-    try {
-      await navigator.share({ title: noteTitle(markdown), text: markdown });
-    } catch {}
-    return;
-  }
-  await navigator.clipboard.writeText(markdown);
+function shareNote(markdown: string, files: File[]) {
+  const data: ShareData = { title: noteTitle(markdown), text: shareText(markdown) };
+  if (files.length > 0 && navigator.canShare?.({ files })) data.files = files;
+  navigator.share(data).catch(() => {});
 }
 
 function loadDocument(editor: Editor, body: string) {
@@ -106,6 +102,7 @@ export function NotePane({ noteId, trash, backLabel, onBack, onTogglePin, onTras
   const timer = useRef<number | undefined>(undefined);
   const scroller = useRef<HTMLDivElement>(null);
   const menu = useRef<HTMLDivElement>(null);
+  const shareFiles = useRef<File[]>([]);
   const [focused, setFocused] = useState(false);
   const [lossy, setLossy] = useState<string | null>(null);
   const [unlocked, setUnlocked] = useState<string | null>(null);
@@ -212,7 +209,7 @@ export function NotePane({ noteId, trash, backLabel, onBack, onTogglePin, onTras
       (at === undefined ? chain.insertContent(content) : chain.insertContentAt(at, content)).run();
       sync.schedule();
     } catch (error) {
-      setAttachError(error instanceof FileTooLargeError ? `${error.fileName} ma ponad 100 MB.` : "Nie udało się dodać pliku.");
+      setAttachError(error instanceof FileTooLargeError ? `${error.fileName} ma ponad 50 MB.` : "Nie udało się dodać pliku.");
     }
   };
   const attach = (files: File[]) => attachRef.current(files);
@@ -303,7 +300,20 @@ export function NotePane({ noteId, trash, backLabel, onBack, onTogglePin, onTras
               <button type="button" className="icon-button more-button" aria-label="Więcej" popoverTarget="note-menu">
                 <MoreIcon />
               </button>
-              <div className="menu" id="note-menu" popover="auto" ref={menu} role="menu">
+              <div
+                className="menu"
+                id="note-menu"
+                popover="auto"
+                ref={menu}
+                role="menu"
+                onToggle={(event) => {
+                  if (event.newState !== "open" || !editor || !canShare) return;
+                  shareFiles.current = [];
+                  void noteFiles(editor.getMarkdown()).then((files) => {
+                    shareFiles.current = files;
+                  });
+                }}
+              >
                 <button
                   type="button"
                   role="menuitem"
@@ -327,16 +337,29 @@ export function NotePane({ noteId, trash, backLabel, onBack, onTogglePin, onTras
                   <ChecklistIcon />
                   <span>Odhaczone na dół</span>
                 </button>
+                {canShare && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      closeMenu();
+                      if (editor) shareNote(editor.getMarkdown(), shareFiles.current);
+                    }}
+                  >
+                    <ShareIcon />
+                    <span>Udostępnij</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   role="menuitem"
                   onClick={() => {
                     closeMenu();
-                    if (editor) void shareNote(editor.getMarkdown());
+                    if (editor) void navigator.clipboard.writeText(shareText(editor.getMarkdown()));
                   }}
                 >
-                  <ShareIcon />
-                  <span>{canShare ? "Udostępnij" : "Kopiuj tekst"}</span>
+                  <CopyIcon />
+                  <span>Kopiuj tekst</span>
                 </button>
                 <button
                   type="button"

@@ -56,3 +56,11 @@ export interface ApiTokenInfo {
   createdAt: number;
   lastUsedAt: number | null;
 }
+
+export interface FileUsage {
+  files: number;
+  bytes: number;
+  limitBytes: number;
+  maxFileBytes: number;
+  month: { writes: number; reads: number; writeLimit: number; readLimit: number };
+}

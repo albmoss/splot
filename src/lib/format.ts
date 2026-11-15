@@ -53,3 +53,10 @@ export function plural(n: number, one: string, few: string, many: string): strin
 export function trashDaysLeft(deletedAt: number, now = Date.now()): number {
   return Math.max(0, Math.ceil((deletedAt + TRASH_DAYS * DAY_MS - now) / DAY_MS));
 }
+
+export function fileSize(bytes: number): string {
+  const mb = bytes / (1024 * 1024);
+  if (mb >= 1024) return `${(mb / 1024).toLocaleString("pl", { maximumFractionDigits: 1 })} GB`;
+  if (mb >= 1) return `${mb.toLocaleString("pl", { maximumFractionDigits: mb < 10 ? 1 : 0 })} MB`;
+  return `${Math.ceil(bytes / 1024)} KB`;
+}

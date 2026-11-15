@@ -74,6 +74,36 @@ export function plainLines(body: string, max = Infinity): string[] {
   return lines;
 }
 
+export function shareText(body: string): string {
+  const out: string[] = [];
+  for (const raw of body.split("\n")) {
+    const trimmed = raw.trim();
+    if (trimmed.includes("---") && /^[|:\s-]+$/.test(trimmed)) continue;
+    if (/^(```|~~~)/.test(trimmed)) continue;
+    if (trimmed.length > 1 && trimmed.startsWith("|") && trimmed.endsWith("|")) {
+      out.push(trimmed.slice(1, -1).split("|").map(stripInline).join(" | "));
+      continue;
+    }
+    const indent = (/^\s*/.exec(raw)?.[0] ?? "").replace(/\t/g, "  ");
+    const prefix = /^[-*+]\s+\[[xX]\]/.test(trimmed)
+      ? "☑ "
+      : /^[-*+]\s+\[ \]/.test(trimmed)
+        ? "☐ "
+        : /^[-*+]\s+/.test(trimmed)
+          ? "• "
+          : (/^\d+[.)]\s+/.exec(trimmed)?.[0] ?? "");
+    const rest = trimmed
+      .replace(/^>\s?/, "")
+      .replace(/^#{1,6}\s+/, "")
+      .replace(/^[-*+]\s+(\[[ xX]\]\s*)?/, "")
+      .replace(/^\d+[.)]\s+/, "");
+    const text = stripInline(rest);
+    if (!text && rest) continue;
+    out.push(text ? indent + prefix + text : "");
+  }
+  return out.join("\n").replace(/\n{3,}/g, "\n\n").trim();
+}
+
 export function noteTitle(body: string): string {
   return (plainLines(body, 1)[0] ?? "").slice(0, 200);
 }

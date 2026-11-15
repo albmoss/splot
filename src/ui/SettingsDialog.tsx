@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
-import type { ApiTokenInfo, TokenScope } from "../../shared/types.ts";
+import type { ApiTokenInfo, FileUsage, TokenScope } from "../../shared/types.ts";
 import { api } from "../lib/api.ts";
-import { fullDate } from "../lib/format.ts";
+import { fileSize, fullDate, plural } from "../lib/format.ts";
 import { sync, useSyncStatus } from "../lib/sync.ts";
 import { CloseIcon, CopyIcon, SyncIcon } from "./icons.tsx";
 import { ConfirmDialog, Modal } from "./Modal.tsx";
@@ -28,6 +28,7 @@ export function SettingsDialog({ open, onClose, onLogout }: { open: boolean; onC
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [revoking, setRevoking] = useState<ApiTokenInfo | null>(null);
+  const [usage, setUsage] = useState<FileUsage | null>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -37,6 +38,10 @@ export function SettingsDialog({ open, onClose, onLogout }: { open: boolean; onC
       .tokens()
       .then(({ tokens: list }) => setTokens(list))
       .catch(() => setError("Tokeny agentów można zarządzać tylko online."));
+    api
+      .usage()
+      .then(setUsage)
+      .catch(() => setUsage(null));
   }, [open]);
 
   const create = async (event: FormEvent) => {
@@ -95,6 +100,30 @@ export function SettingsDialog({ open, onClose, onLogout }: { open: boolean; onC
           </div>
         </div>
       </section>
+
+      {usage && (
+        <section className="settings-section">
+          <h3>Zdjęcia i pliki</h3>
+          <div className="settings-card">
+            <div className="settings-row usage-row">
+              <span>{plural(usage.files, "plik", "pliki", "plików")}</span>
+              <span className="settings-value">
+                {fileSize(usage.bytes)} z {fileSize(usage.limitBytes)}
+              </span>
+            </div>
+            <div className="usage-bar" aria-hidden="true">
+              <span style={{ inlineSize: `${Math.min(100, (usage.bytes / usage.limitBytes) * 100)}%` }} />
+            </div>
+          </div>
+          <p className="settings-hint">
+            {usage.bytes >= usage.limitBytes ||
+            usage.month.writes >= usage.month.writeLimit ||
+            usage.month.reads >= usage.month.readLimit
+              ? "Limit osiągnięty. Nowe pliki zostaną na tym urządzeniu, dopóki nie zwolnisz miejsca."
+              : `Do ${fileSize(usage.maxFileBytes)} na plik. Limity trzymają notatnik w darmowym planie Cloudflare.`}
+          </p>
+        </section>
+      )}
 
       <section className="settings-section">
         <h3>Dostęp dla agentów AI</h3>

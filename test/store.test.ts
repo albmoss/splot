@@ -165,3 +165,13 @@ test("only unreferenced files are reported as orphans after the grace period", (
   assert.equal(store.getFile(kept)?.size, 1234);
   assert.equal(store.getFile(orphan), null);
 });
+
+test("R2 operations stop at the monthly cap and start again next month", () => {
+  const store = makeStore();
+  assert.equal(store.takeR2Operation("write", "2026-11", 2), true);
+  assert.equal(store.takeR2Operation("write", "2026-11", 2), true);
+  assert.equal(store.takeR2Operation("write", "2026-11", 2), false);
+  assert.equal(store.takeR2Operation("read", "2026-11", 2), true);
+  assert.deepEqual(store.r2Operations("2026-11"), { write: 2, read: 1 });
+  assert.equal(store.takeR2Operation("write", "2026-12", 2), true);
+});

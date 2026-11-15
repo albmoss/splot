@@ -3,7 +3,7 @@ import { Hono, type Context, type MiddlewareHandler } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { DAY_MS, MAX_BODY, normalizeAgentMarkdown, noteSnippet, noteTitle } from "../shared/text.ts";
-import type { ApiTokenInfo, NoteRecord, SyncRequest, TokenScope } from "../shared/types.ts";
+import type { ApiTokenInfo, FileUsage, NoteRecord, SyncRequest, TokenScope } from "../shared/types.ts";
 import { passwordMatches, randomToken, sha256Hex } from "./crypto.ts";
 import { SESSION_TTL_MS, Store, type NotePatch, type Sql, type StoredFile } from "./store.ts";
 
@@ -12,7 +12,14 @@ const MAX_LOGIN_FAILURES_PER_IP = 10;
 const MAX_LOGIN_FAILURES_TOTAL = 100;
 const AGENT_RATE_LIMIT = 120;
 const MAX_SYNC_CHANGES = 200;
-const MAX_FILE = 100 * 1024 * 1024;
+const MAX_FILE = 50 * 1024 * 1024;
+const STORAGE_LIMIT = 8 * 1024 * 1024 * 1024;
+const R2_WRITE_LIMIT = 450_000;
+const R2_READ_LIMIT = 4_500_000;
+
+function usageMonth(): string {
+  return new Date().toISOString().slice(0, 7);
+}
 const FILE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const INLINE_TYPES = /^(image\/(jpeg|png|gif|webp|avif)|video\/(mp4|quicktime|webm)|audio\/(mpeg|mp4|aac|wav)|application\/pdf)$/;
 
@@ -102,6 +109,7 @@ export class Notebook extends DurableObject<Env> {
   private store!: Store;
   private readonly app = new Hono<AppEnv>();
   private readonly rateWindows = new Map<string, { start: number; count: number }>();
+  private reservedBytes = 0;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -224,14 +232,23 @@ export class Notebook extends DurableObject<Env> {
       if (length > MAX_FILE) return c.json({ error: "file_too_large", maxBytes: MAX_FILE }, 413);
       let file = this.store.getFile(id);
       if (!file) {
+        if (this.store.fileStats().bytes + this.reservedBytes + length > STORAGE_LIMIT) {
+          return c.json({ error: "storage_full", limitBytes: STORAGE_LIMIT }, 507);
+        }
+        if (!this.store.takeR2Operation("write", usageMonth(), R2_WRITE_LIMIT)) return c.json({ error: "monthly_limit" }, 429);
         const name = fileName(c.req.header("X-File-Name"));
         const mime = fileMime(c.req.header("Content-Type"));
-        const object = await this.env.FILES.put(id, c.req.raw.body, {
-          httpMetadata: { contentType: mime },
-          customMetadata: { name },
-        });
-        file = { id, name, mime, size: object.size, createdAt: Date.now() };
-        this.store.addFile(file);
+        this.reservedBytes += length;
+        try {
+          const object = await this.env.FILES.put(id, c.req.raw.body, {
+            httpMetadata: { contentType: mime },
+            customMetadata: { name },
+          });
+          file = { id, name, mime, size: object.size, createdAt: Date.now() };
+          this.store.addFile(file);
+        } finally {
+          this.reservedBytes -= length;
+        }
       }
       const label = file.name.replace(/[[\]]/g, "");
       const markdown = /^image\//.test(file.mime) && INLINE_TYPES.test(file.mime) ? `![${label}](/api/files/${file.id})` : `[${label}](/api/files/${file.id})`;
@@ -242,6 +259,7 @@ export class Notebook extends DurableObject<Env> {
       const id = c.req.param("id") ?? "";
       const file = FILE_ID.test(id) ? this.store.getFile(id) : null;
       if (!file) return c.json({ error: "not_found" }, 404);
+      if (!this.store.takeR2Operation("read", usageMonth(), R2_READ_LIMIT)) return c.json({ error: "monthly_limit" }, 429);
       const ranged = c.req.header("Range") !== undefined;
       let object: R2ObjectBody | null;
       try {
@@ -360,6 +378,19 @@ export class Notebook extends DurableObject<Env> {
       const id = c.req.param("id");
       if (!FILE_ID.test(id)) return c.json({ error: "bad_file_id" }, 400);
       return storeUpload(c, id);
+    });
+
+    session.get("/usage", (c) => {
+      const stats = this.store.fileStats();
+      const ops = this.store.r2Operations(usageMonth());
+      const usage: FileUsage = {
+        files: stats.count,
+        bytes: stats.bytes,
+        limitBytes: STORAGE_LIMIT,
+        maxFileBytes: MAX_FILE,
+        month: { writes: ops.write, reads: ops.read, writeLimit: R2_WRITE_LIMIT, readLimit: R2_READ_LIMIT },
+      };
+      return c.json(usage);
     });
 
     session.get("/files/:id", serveFile);

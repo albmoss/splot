@@ -69,10 +69,17 @@ const SCHEMA = [
     created_at INTEGER NOT NULL
   )`,
   `DROP TABLE IF EXISTS file_chunks`,
+  `CREATE TABLE IF NOT EXISTS r2_usage (
+    month TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    count INTEGER NOT NULL,
+    PRIMARY KEY (month, kind)
+  )`,
 ];
 
 export const SNAPSHOT_GAP_MS = 10 * 60_000;
 export const FILE_ORPHAN_GRACE_MS = DAY_MS;
+export type R2OperationKind = "write" | "read";
 
 export interface StoredFile {
   id: string;
@@ -507,6 +514,32 @@ export class Store {
     this.sql.tx(() => {
       for (const id of ids) this.sql.run("DELETE FROM files WHERE id = ?", id);
     });
+  }
+
+  fileStats(): { count: number; bytes: number } {
+    const row = this.sql.all<{ count: number; bytes: number | null }>("SELECT COUNT(*) AS count, SUM(size) AS bytes FROM files")[0];
+    return { count: row?.count ?? 0, bytes: row?.bytes ?? 0 };
+  }
+
+  takeR2Operation(kind: R2OperationKind, month: string, limit: number): boolean {
+    return this.sql.tx(() => {
+      const used = this.r2Operations(month)[kind];
+      if (used >= limit) return false;
+      this.sql.run(
+        "INSERT INTO r2_usage (month, kind, count) VALUES (?, ?, 1) ON CONFLICT (month, kind) DO UPDATE SET count = count + 1",
+        month,
+        kind,
+      );
+      return true;
+    });
+  }
+
+  r2Operations(month: string): Record<R2OperationKind, number> {
+    const out: Record<R2OperationKind, number> = { write: 0, read: 0 };
+    for (const row of this.sql.all<{ kind: R2OperationKind; count: number }>("SELECT kind, count FROM r2_usage WHERE month = ?", month)) {
+      out[row.kind] = row.count;
+    }
+    return out;
   }
 
   createToken(id: string, name: string, scope: TokenScope, tokenHash: string, now: number): ApiTokenInfo {

@@ -1417,15 +1417,102 @@ textarea {
   }
 }
 
-.menu-separator {
-  margin: 4px 8px;
-  border: 0;
-  border-block-start: 0.5px solid var(--separator);
+.table-handle {
+  touch-action: none;
+  cursor: grab;
 }
 
-.table-menu {
+.table-handle[data-dragging] {
+  cursor: grabbing;
+  scale: 1.1;
+}
+
+.note-scroll > .table-drop-line {
+  position: absolute;
+  z-index: 2;
+  border-radius: 2px;
+  background: var(--accent);
+  pointer-events: none;
+}
+
+.note-scroll > .table-delete {
+  position: absolute;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-inline-size: 28px;
+  block-size: 28px;
+  margin: 0;
+  padding: 0 7px;
+  translate: -100% 0;
+  border-radius: 14px;
+  color: var(--muted);
+  font-size: 14px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.table-delete::before {
+  content: "";
+  position: absolute;
+  inset: 4px;
+  border-radius: inherit;
+  background: var(--card);
+  box-shadow: 0 0 0 0.5px var(--separator), 0 1px 3px #0000001f;
+  z-index: -1;
+}
+
+.table-delete svg {
+  inline-size: 12px;
+  block-size: 12px;
+}
+
+.table-delete.confirming {
+  padding: 0 14px;
+  color: #fff;
+}
+
+.table-delete.confirming::before {
+  inset: 0;
+  background: var(--danger);
+  box-shadow: none;
+}
+
+.table-delete.confirming svg {
+  inline-size: 16px;
+  block-size: 16px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .table-delete:not(.confirming):hover {
+    color: var(--danger);
+  }
+}
+
+.table-bar {
   inset-inline-end: auto;
-  transform-origin: top left;
+  min-inline-size: 0;
+  padding: 4px;
+  transform-origin: top center;
+}
+
+.table-bar:popover-open {
+  display: flex;
+  gap: 2px;
+}
+
+.table-bar button {
+  justify-content: center;
+  inline-size: 48px;
+  min-block-size: 44px;
+  padding: 0;
+}
+
+.table-bar button svg {
+  inline-size: 24px;
+  block-size: 24px;
 }
 
 .viewer {
@@ -1647,6 +1734,10 @@ textarea {
 
 .note-editor:has(.selectedCell) {
   caret-color: transparent;
+}
+
+.note-editor:has(.selectedCell) ::selection {
+  background: transparent;
 }
 
 .note-editor :is(th, td) > p {
@@ -1899,6 +1990,26 @@ textarea {
   min-block-size: 48px;
   padding: 2px 6px 2px 16px;
   font-size: 16px;
+}
+
+.settings-value {
+  color: var(--muted);
+  padding-inline-end: 10px;
+}
+
+.usage-bar {
+  block-size: 4px;
+  margin: 0 16px 14px;
+  border-radius: 2px;
+  background: var(--pressed);
+  overflow: hidden;
+}
+
+.usage-bar > span {
+  display: block;
+  block-size: 100%;
+  border-radius: inherit;
+  background: var(--accent);
 }
 
 .settings-input {
