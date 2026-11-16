@@ -6,13 +6,29 @@ type HostMessage = { type: "drag" } | { type: "close" } | { type: "created"; id:
 
 let pendingNote: Promise<string> | null = null;
 
-function post(message: HostMessage) {
+export function postHost(message: HostMessage) {
   window.chrome?.webview?.postMessage(message);
 }
 
 function toHex(color: string): string {
   const channels = (color.match(/[\d.]+/g) ?? []).slice(0, 3).map((value) => Math.round(Number(value)));
   return `#${channels.map((value) => value.toString(16).padStart(2, "0")).join("")}`;
+}
+
+export function useHostTheme(selector: string, active: boolean) {
+  useEffect(() => {
+    if (!active) return;
+    const media = matchMedia("(prefers-color-scheme: dark)");
+    const send = () => {
+      const el = document.querySelector(selector);
+      const raw = el ? getComputedStyle(el).backgroundColor : "";
+      const color = raw && !raw.endsWith(", 0)") && raw !== "transparent" ? raw : getComputedStyle(document.body).backgroundColor;
+      postHost({ type: "theme", background: toHex(color) });
+    };
+    send();
+    media.addEventListener("change", send);
+    return () => media.removeEventListener("change", send);
+  }, [selector, active]);
 }
 
 export function Sticky({ param }: { param: string }) {
@@ -24,21 +40,11 @@ export function Sticky({ param }: { param: string }) {
     void pendingNote.then((created) => {
       history.replaceState(null, "", `?sticky=${created}`);
       setId(created);
-      post({ type: "created", id: created });
+      postHost({ type: "created", id: created });
     });
   }, [param]);
 
-  useEffect(() => {
-    if (!id) return;
-    const media = matchMedia("(prefers-color-scheme: dark)");
-    const send = () => {
-      const pane = document.querySelector(".note-pane");
-      if (pane) post({ type: "theme", background: toHex(getComputedStyle(pane).backgroundColor) });
-    };
-    send();
-    media.addEventListener("change", send);
-    return () => media.removeEventListener("change", send);
-  }, [id]);
+  useHostTheme(".note-pane", id !== null);
 
   if (!id) return null;
   const noop = () => {};
@@ -56,9 +62,9 @@ export function Sticky({ param }: { param: string }) {
         onHistory={noop}
         onTag={noop}
         sticky={{
-          drag: () => post({ type: "drag" }),
+          drag: () => postHost({ type: "drag" }),
           close: () => {
-            void discardIfEmpty(id).finally(() => post({ type: "close" }));
+            void discardIfEmpty(id).finally(() => postHost({ type: "close" }));
           },
         }}
       />

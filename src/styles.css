@@ -332,7 +332,7 @@ textarea {
   overflow-y: auto;
   overscroll-behavior-y: contain;
   padding-inline: max(16px, var(--safe-left)) max(16px, var(--safe-right));
-  padding-block-end: calc(76px + var(--safe-bottom));
+  padding-block-end: calc(84px + var(--safe-bottom));
   display: flex;
   flex-direction: column;
 }
@@ -1075,7 +1075,7 @@ textarea {
   align-items: center;
   block-size: 28px;
   padding-inline: 4px;
-  background: var(--paper);
+  background: transparent;
   user-select: none;
 }
 
@@ -1096,8 +1096,13 @@ textarea {
 }
 
 .note-pane[data-sticky]:hover .sticky-close,
+.login:hover .sticky-close,
 .sticky-close:focus-visible {
   opacity: 1;
+}
+
+.note-pane[data-sticky] .sticky-bar {
+  background: var(--paper);
 }
 
 .sticky-close:hover {

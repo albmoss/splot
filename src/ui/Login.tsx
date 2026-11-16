@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { ApiError, api } from "../lib/api.ts";
-
+import { CloseIcon } from "./icons.tsx";
+import { postHost, useHostTheme } from "./Sticky.tsx";
 const ERRORS: Record<string, string> = {
   wrong_password: "Nieprawidłowe hasło.",
   too_many_attempts: "Za dużo prób. Spróbuj ponownie za 15 minut.",
@@ -11,7 +12,8 @@ export function Login({ onSignedIn }: { onSignedIn: () => void }) {
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-
+  const sticky = new URLSearchParams(location.search).has("sticky");
+  useHostTheme(".login", sticky);
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     setBusy(true);
@@ -28,6 +30,13 @@ export function Login({ onSignedIn }: { onSignedIn: () => void }) {
 
   return (
     <main className="login">
+      {sticky && (
+        <header className="sticky-bar" onPointerDown={(event) => event.target === event.currentTarget && postHost({ type: "drag" })}>
+          <button type="button" className="sticky-close" aria-label="Zamknij karteczkę" onClick={() => postHost({ type: "close" })}>
+            <CloseIcon />
+          </button>
+        </header>
+      )}
       <form className="login-card" onSubmit={submit}>
         <img src="/icon.svg" alt="" width="64" height="64" className="login-icon" />
         <h1>Notatki</h1>
