@@ -313,14 +313,7 @@ export function TableControls({ editor, scroller }: { editor: Editor | null; scr
           onMouseDown={keepFocus}
           onClick={() => (confirming ? run((c) => c.deleteTable()) : setConfirming(true))}
         >
-          {confirming ? (
-            <>
-              <TrashIcon />
-              <span>Usuń tabelę</span>
-            </>
-          ) : (
-            <CloseIcon />
-          )}
+          {confirming ? <TrashIcon /> : <CloseIcon />}
         </button>
       )}
       <div

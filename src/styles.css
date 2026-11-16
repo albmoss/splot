@@ -1441,17 +1441,13 @@ textarea {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
-  min-inline-size: 28px;
+  inline-size: 28px;
   block-size: 28px;
   margin: 0;
-  padding: 0 7px;
+  padding: 0;
   translate: -100% 0;
-  border-radius: 14px;
+  border-radius: 50%;
   color: var(--muted);
-  font-size: 14px;
-  font-weight: 600;
-  white-space: nowrap;
 }
 
 .table-delete::before {
@@ -1470,7 +1466,6 @@ textarea {
 }
 
 .table-delete.confirming {
-  padding: 0 14px;
   color: #fff;
 }
 
