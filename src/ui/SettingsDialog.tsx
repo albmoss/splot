@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import type { ApiTokenInfo, FileUsage, TokenScope } from "../../shared/types.ts";
 import { api } from "../lib/api.ts";
 import { fileSize, fullDate, plural } from "../lib/format.ts";
+import { applyPwaUpdate, checkPwaUpdate, usePwaUpdate } from "../lib/pwa.ts";
 import { sync, useSyncStatus } from "../lib/sync.ts";
 import { CloseIcon, CopyIcon, SyncIcon } from "./icons.tsx";
 import { ConfirmDialog, Modal } from "./Modal.tsx";
@@ -21,6 +22,7 @@ const SCOPES: { value: TokenScope; label: string }[] = [
 
 export function SettingsDialog({ open, onClose, onLogout }: { open: boolean; onClose: () => void; onLogout: () => void }) {
   const status = useSyncStatus();
+  const update = usePwaUpdate();
   const [tokens, setTokens] = useState<ApiTokenInfo[] | null>(null);
   const [name, setName] = useState("");
   const [scope, setScope] = useState<TokenScope>("read_write");
@@ -42,6 +44,7 @@ export function SettingsDialog({ open, onClose, onLogout }: { open: boolean; onC
       .usage()
       .then(setUsage)
       .catch(() => setUsage(null));
+    void checkPwaUpdate();
   }, [open]);
 
   const create = async (event: FormEvent) => {
@@ -93,11 +96,24 @@ export function SettingsDialog({ open, onClose, onLogout }: { open: boolean; onC
               aria-label="Sprawdź teraz"
               title="Sprawdź teraz"
               disabled={status === "syncing"}
-              onClick={() => sync.schedule(0)}
+              onClick={() => {
+                sync.schedule(0);
+                void checkPwaUpdate();
+              }}
             >
               <SyncIcon className={status === "syncing" ? "spin" : undefined} />
             </button>
           </div>
+          {update.ready && (
+            <button
+              type="button"
+              className="settings-action"
+              disabled={update.applying}
+              onClick={() => void applyPwaUpdate()}
+            >
+              {update.applying ? "Aktualizowanie…" : "Dostępna aktualizacja. Odśwież teraz"}
+            </button>
+          )}
         </div>
       </section>
 
