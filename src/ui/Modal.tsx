@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 
 interface ModalProps {
   open: boolean;
@@ -10,24 +10,71 @@ interface ModalProps {
 
 export function Modal({ open, onClose, label, className, children }: ModalProps) {
   const ref = useRef<HTMLDialogElement>(null);
+  const [rendered, setRendered] = useState(open);
+  const [shown, setShown] = useState(false);
+
+  if (open && !rendered) setRendered(true);
 
   useEffect(() => {
     const dialog = ref.current;
     if (!dialog) return;
-    if (open && !dialog.open) dialog.showModal();
-    if (!open && dialog.open) dialog.close();
+    if (open) {
+      setShown(false);
+      if (!dialog.open) dialog.showModal();
+      let id2 = 0;
+      const id1 = requestAnimationFrame(() => {
+        id2 = requestAnimationFrame(() => setShown(true));
+      });
+      return () => {
+        cancelAnimationFrame(id1);
+        cancelAnimationFrame(id2);
+      };
+    }
+    setShown(false);
+    if (!dialog.open) {
+      setRendered(false);
+      return;
+    }
+    const finish = () => {
+      if (dialog.open) dialog.close();
+      setRendered(false);
+    };
+    const maxDuration = Math.max(
+      ...getComputedStyle(dialog)
+        .transitionDuration.split(",")
+        .map((s) => (parseFloat(s) || 0) * (s.trim().endsWith("ms") ? 1 : 1000)),
+    );
+    if (maxDuration <= 0) {
+      finish();
+      return;
+    }
+    const timer = setTimeout(finish, maxDuration + 60);
+    return () => clearTimeout(timer);
   }, [open]);
 
   return (
     <dialog
       ref={ref}
       className={`modal ${className ?? ""}`}
+      data-open={shown ? "true" : undefined}
       aria-label={label}
-      onClose={onClose}
+      onCancel={(event) => {
+        if (event.target !== ref.current) return;
+        event.preventDefault();
+        onClose();
+      }}
+      onClose={(event) => {
+        if (event.target === ref.current && open) onClose();
+      }}
+      onTransitionEnd={(event) => {
+        if (!open && event.target === ref.current && ref.current.open) {
+          ref.current.close();
+          setRendered(false);
+        }
+      }}
       onClick={(event) => event.target === ref.current && onClose()}
-      {...({ closedby: "any" } as object)}
     >
-      {open && <div className="modal-body">{children}</div>}
+      {rendered && <div className="modal-body">{children}</div>}
     </dialog>
   );
 }

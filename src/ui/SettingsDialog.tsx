@@ -77,7 +77,7 @@ export function SettingsDialog({ open, onClose, onLogout }: { open: boolean; onC
     <Modal open={open} onClose={onClose} label="Ustawienia" className="modal-settings">
       <header className="modal-header">
         <h2>Ustawienia</h2>
-        <button type="button" className="icon-button" aria-label="Zamknij" onClick={onClose}>
+        <button type="button" className="icon-button glass" aria-label="Zamknij" onClick={onClose}>
           <CloseIcon />
         </button>
       </header>
@@ -95,7 +95,7 @@ export function SettingsDialog({ open, onClose, onLogout }: { open: boolean; onC
               disabled={status === "syncing"}
               onClick={() => sync.schedule(0)}
             >
-              <SyncIcon />
+              <SyncIcon className={status === "syncing" ? "spin" : undefined} />
             </button>
           </div>
         </div>
@@ -112,7 +112,11 @@ export function SettingsDialog({ open, onClose, onLogout }: { open: boolean; onC
               </span>
             </div>
             <div className="usage-bar" aria-hidden="true">
-              <span style={{ inlineSize: `${Math.min(100, (usage.bytes / usage.limitBytes) * 100)}%` }} />
+              <span
+                style={{
+                  transform: `scaleX(${usage.bytes > 0 ? Math.max(0.015, Math.min(1, usage.bytes / usage.limitBytes)) : 0})`,
+                }}
+              />
             </div>
           </div>
           <p className="settings-hint">
@@ -151,8 +155,8 @@ export function SettingsDialog({ open, onClose, onLogout }: { open: boolean; onC
             onChange={(e) => setName(e.target.value)}
             aria-label="Nazwa agenta"
           />
-          <div className="settings-row">
-            <div className="segmented" role="radiogroup" aria-label="Uprawnienia">
+          <div className="settings-row settings-row-picker">
+            <div className="segmented" role="radiogroup" aria-label="Uprawnienia" data-index={scope === "read" ? 1 : 0}>
               {SCOPES.map((option) => (
                 <button
                   key={option.value}
@@ -165,10 +169,10 @@ export function SettingsDialog({ open, onClose, onLogout }: { open: boolean; onC
                 </button>
               ))}
             </div>
-            <button type="submit" className="text-button" disabled={!name.trim()}>
-              Utwórz
-            </button>
           </div>
+          <button type="submit" className="settings-action" disabled={!name.trim()}>
+            Utwórz token
+          </button>
         </form>
         <p className="settings-hint">
           Token pozwala agentowi czytać i zmieniać notatki przez API. Agent nie może usuwać trwale, a każda jego zmiana

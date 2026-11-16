@@ -83,7 +83,7 @@ export function HistoryDialog({ noteId, onClose }: { noteId: string | null; onCl
     <Modal open={noteId !== null} onClose={onClose} label="Historia zmian" className="modal-history">
       <header className="modal-header">
         <h2>Historia zmian</h2>
-        <button type="button" className="icon-button" aria-label="Zamknij" onClick={onClose}>
+        <button type="button" className="icon-button glass" aria-label="Zamknij" onClick={onClose}>
           <CloseIcon />
         </button>
       </header>
