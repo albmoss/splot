@@ -1,0 +1,449 @@
+import { execFileSync, spawn } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import http from "node:http";
+import https from "node:https";
+import { connect, createServer } from "node:net";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+
+function freePort() {
+  return new Promise((resolvePort, reject) => {
+    const srv = createServer();
+    srv.unref();
+    srv.on("error", reject);
+    srv.listen(0, () => {
+      const addr = srv.address();
+      const port = typeof addr === "object" && addr ? addr.port : 0;
+      srv.close(() => resolvePort(port));
+    });
+  });
+}
+
+function readDevPassword() {
+  const varsPath = join(root, ".dev.vars");
+  if (!existsSync(varsPath)) throw new Error("Missing .dev.vars in project root");
+  for (const line of readFileSync(varsPath, "utf8").split(/\r?\n/)) {
+    const match = /^APP_PASSWORD=(.+)$/.exec(line.trim());
+    if (match) return match[1].trim();
+  }
+  throw new Error("APP_PASSWORD not found in .dev.vars");
+}
+
+async function waitReady(url, proc) {
+  const deadline = Date.now() + 30_000;
+  while (Date.now() < deadline) {
+    if (proc.exitCode !== null) throw new Error(`wrangler dev exited early (${proc.exitCode})`);
+    try {
+      const res = await fetch(`${url}/api/auth/me`);
+      if (res.status === 200 || res.status === 401) return;
+    } catch {
+    }
+    await new Promise((r) => setTimeout(r, 250));
+  }
+  throw new Error(`Timed out waiting for ${url}`);
+}
+
+function runPython(script, env) {
+  return new Promise((resolveRun, rejectRun) => {
+    const child = spawn("python", ["-"], {
+      cwd: root,
+      stdio: ["pipe", "inherit", "inherit"],
+      env: { ...process.env, ...env },
+    });
+    child.on("error", rejectRun);
+    child.on("close", (code) => {
+      if (code === 0) resolveRun();
+      else rejectRun(new Error(`Python driver exited with code ${code}`));
+    });
+    child.stdin.end(script);
+  });
+}
+
+function stopTree(proc) {
+  if (!proc.pid || proc.exitCode !== null) return;
+  if (process.platform === "win32") {
+    try {
+      execFileSync("taskkill", ["/F", "/T", "/PID", String(proc.pid)], { stdio: "ignore" });
+    } catch {
+    }
+  } else {
+    proc.kill("SIGTERM");
+  }
+}
+
+function createTestCert(dir) {
+  const keyPath = join(dir, "key.pem");
+  const certPath = join(dir, "cert.pem");
+  const candidates = ["openssl", "C:\\Program Files\\Git\\usr\\bin\\openssl.exe"];
+  for (const bin of candidates) {
+    try {
+      execFileSync(
+        bin,
+        ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", keyPath, "-out", certPath, "-days", "1", "-subj", "/CN=127.0.0.1"],
+        { stdio: "ignore" },
+      );
+      return { key: readFileSync(keyPath), cert: readFileSync(certPath) };
+    } catch {
+    }
+  }
+  throw new Error("openssl not found for HTTPS WebKit test proxy");
+}
+
+function startSwProxy(targetPort, httpPort, httpsPort, tls) {
+  let swVersion = 1;
+
+  function makeHandler(isHttps) {
+    return (req, res) => {
+      const reqUrl = new URL(req.url || "/", `${isHttps ? "https" : "http"}://127.0.0.1:${isHttps ? httpsPort : httpPort}`);
+      if (reqUrl.pathname === "/__test_reset_sw" && req.method === "POST") {
+        swVersion = 1;
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ swVersion }));
+        return;
+      }
+      if (reqUrl.pathname === "/__test_bump_sw" && req.method === "POST") {
+        swVersion += 1;
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ swVersion }));
+        return;
+      }
+
+      const reqHeaders = { ...req.headers };
+      if (isHttps) {
+        reqHeaders.host = `127.0.0.1:${targetPort}`;
+        if (reqHeaders.origin) reqHeaders.origin = `http://127.0.0.1:${targetPort}`;
+      }
+      if (reqUrl.pathname === "/sw.js" && swVersion > 1) {
+        delete reqHeaders["if-none-match"];
+        delete reqHeaders["if-modified-since"];
+        reqHeaders["accept-encoding"] = "identity";
+      }
+      const upReq = http.request(
+        {
+          host: "127.0.0.1",
+          port: targetPort,
+          method: req.method,
+          path: req.url,
+          headers: reqHeaders,
+        },
+        (upRes) => {
+          if (reqUrl.pathname === "/sw.js" && swVersion > 1) {
+            const chunks = [];
+            upRes.on("data", (c) => chunks.push(c));
+            upRes.on("end", () => {
+              const body = Buffer.concat([...chunks, Buffer.from(`\n/* ui-test-sw-v${swVersion} */\n`)]);
+              const headers = {
+                ...upRes.headers,
+                "cache-control": "no-cache",
+                etag: `"ui-test-sw-v${swVersion}"`,
+                "content-length": String(body.length),
+              };
+              delete headers["transfer-encoding"];
+              res.writeHead(upRes.statusCode || 200, headers);
+              res.end(body);
+            });
+            return;
+          }
+          res.writeHead(upRes.statusCode || 500, upRes.headers);
+          upRes.pipe(res);
+        },
+      );
+      upReq.on("error", (err) => {
+        if (!res.headersSent) res.writeHead(502);
+        res.end(String(err));
+      });
+      req.pipe(upReq);
+    };
+  }
+
+  function attachUpgrade(server, isHttps) {
+    server.on("upgrade", (req, socket, head) => {
+      const upstream = connect(targetPort, "127.0.0.1", () => {
+        let raw = `${req.method} ${req.url} HTTP/${req.httpVersion}\r\n`;
+        for (let i = 0; i < req.rawHeaders.length; i += 2) {
+          const k = req.rawHeaders[i];
+          let v = req.rawHeaders[i + 1];
+          if (isHttps && k.toLowerCase() === "origin") v = `http://127.0.0.1:${targetPort}`;
+          if (isHttps && k.toLowerCase() === "host") v = `127.0.0.1:${targetPort}`;
+          raw += `${k}: ${v}\r\n`;
+        }
+        raw += "\r\n";
+        upstream.write(raw);
+        if (head.length) upstream.write(head);
+        upstream.pipe(socket);
+        socket.pipe(upstream);
+      });
+      upstream.on("error", () => socket.destroy());
+      socket.on("error", () => upstream.destroy());
+    });
+  }
+
+  const httpServer = http.createServer(makeHandler(false));
+  const httpsServer = https.createServer(tls, makeHandler(true));
+  attachUpgrade(httpServer, false);
+  attachUpgrade(httpsServer, true);
+
+  return Promise.all([
+    new Promise((resolveHttp) => httpServer.listen(httpPort, "127.0.0.1", resolveHttp)),
+    new Promise((resolveHttps) => httpsServer.listen(httpsPort, "127.0.0.1", resolveHttps)),
+  ]).then(() => ({
+    close() {
+      httpServer.close();
+      httpsServer.close();
+    },
+  }));
+}
+
+const pyDriver = String.raw`
+import json
+import os
+import re
+from playwright.sync_api import sync_playwright
+
+cfg = json.loads(os.environ["NOTATKI_UI_TEST"])
+urls = cfg["urls"]
+password = cfg["password"]
+
+def tx_y(transform_value):
+    m = re.match(r"matrix\([^,]+,\s*[^,]+,\s*[^,]+,\s*[^,]+,\s*[^,]+,\s*([^)]+)\)", transform_value or "")
+    return float(m.group(1)) if m else 0.0
+
+def run_engine(browser_name):
+    print(f"[test:ui] running {browser_name}...", flush=True)
+    url = urls[browser_name]
+    with sync_playwright() as p:
+        launcher = getattr(p, browser_name)
+        browser = launcher.launch()
+        context = browser.new_context(viewport={"width": 393, "height": 852}, device_scale_factor=2, ignore_https_errors=True)
+        page = context.new_page()
+        page_errors = []
+        console_errors = []
+        page.on("pageerror", lambda err: page_errors.append(str(err)))
+        page.on("console", lambda msg: console_errors.append(msg.text) if msg.type == "error" else None)
+
+        page.goto(url, wait_until="networkidle")
+        page.wait_for_selector('input[type="password"], .list-pane', timeout=15000)
+        if page.locator('input[type="password"]').count():
+            page.fill('input[type="password"]', password)
+            page.click('button[type="submit"]')
+            page.wait_for_selector('.list-pane', timeout=15000)
+
+        console_errors.clear()
+        page.wait_for_selector('button[aria-label="Ustawienia"]', timeout=10000)
+
+        page.click('button[aria-label="Ustawienia"]')
+        page.wait_for_selector('.modal-settings[open]', timeout=5000)
+        page.wait_for_timeout(70)
+        mid_open = page.evaluate("""() => {
+            const d = document.querySelector('.modal-settings');
+            return { open: d.open, transform: getComputedStyle(d).transform };
+        }""")
+        assert mid_open["open"] is True
+        assert tx_y(mid_open["transform"]) > 1.0, f"{browser_name}: expected opening slide animation, got {mid_open}"
+
+        page.wait_for_selector('.modal-settings[data-open="true"]', timeout=5000)
+        page.wait_for_selector('.usage-bar', timeout=10000)
+        page.wait_for_timeout(340)
+        end_open = page.evaluate("""async () => {
+            const d = document.querySelector('.modal-settings');
+            const usageRes = await fetch('/api/usage');
+            const usage = await usageRes.json();
+            return {
+                transform: getComputedStyle(d).transform,
+                limitBytes: usage.limitBytes,
+                usageText: document.querySelector('.usage-row')?.textContent || '',
+                rect: d.getBoundingClientRect().toJSON(),
+            };
+        }""")
+        assert abs(tx_y(end_open["transform"])) < 0.5, f"{browser_name}: expected settled sheet at y=0, got {end_open}"
+        assert end_open["limitBytes"] == 9 * 1024 * 1024 * 1024, f"Unexpected limitBytes: {end_open}"
+        assert "9 GB" in end_open["usageText"], f"Expected 9 GB in usage row, got {end_open}"
+        assert abs(end_open["rect"]["width"] - 393) < 1.0
+
+        page.click('.segmented button:nth-child(2)')
+        page.wait_for_timeout(240)
+        seg = page.evaluate("""() => {
+            const s = document.querySelector('.segmented');
+            return { index: s.getAttribute('data-index'), checked: s.querySelector('button:nth-child(2)').getAttribute('aria-checked') };
+        }""")
+        assert seg == {"index": "1", "checked": "true"}, f"{browser_name}: segmented mismatch {seg}"
+
+        token_name = f"ui-test-{browser_name}"
+        page.fill('.settings-input', token_name)
+        page.click('.settings-action[type="submit"]')
+        page.wait_for_selector('.secret', timeout=5000)
+        page.evaluate("""(name) => {
+            const li = Array.from(document.querySelectorAll('.token-list li')).find(el => el.textContent.includes(name));
+            li?.querySelector('button')?.click();
+        }""", token_name)
+        page.wait_for_selector('.modal-confirm[data-open="true"]', timeout=5000)
+        page.wait_for_timeout(240)
+        page.click('.modal-confirm .danger')
+        page.wait_for_timeout(380)
+
+        nested_state = page.evaluate("""(name) => {
+            const s = document.querySelector('.modal-settings');
+            const c = document.querySelector('.modal-confirm');
+            return {
+                settingsOpen: Boolean(s && s.open && s.querySelector('.modal-body')),
+                confirmClosed: Boolean(c && !c.open && !c.querySelector('.modal-body')),
+                tokenPresent: Array.from(document.querySelectorAll('.token-list li')).some(el => el.textContent.includes(name)),
+            };
+        }""", token_name)
+        assert nested_state == {"settingsOpen": True, "confirmClosed": True, "tokenPresent": False}, f"{browser_name}: nested confirm bug {nested_state}"
+
+        page.click('.modal-settings .modal-header button')
+        page.wait_for_timeout(80)
+        mid_close = page.evaluate("""() => {
+            const d = document.querySelector('.modal-settings');
+            return {
+                open: d.open,
+                dataOpen: d.getAttribute('data-open'),
+                hasBody: Boolean(d.querySelector('.modal-body')),
+                transform: getComputedStyle(d).transform,
+            };
+        }""")
+        assert mid_close["open"] is True and mid_close["dataOpen"] is None and mid_close["hasBody"] is True, f"{browser_name}: mid-close invalid {mid_close}"
+        assert tx_y(mid_close["transform"]) > 5.0, f"{browser_name}: expected closing slide animation, got {mid_close}"
+        page.wait_for_timeout(340)
+        end_close = page.evaluate("""() => {
+            const d = document.querySelector('.modal-settings');
+            return { open: d.open, hasBody: Boolean(d.querySelector('.modal-body')) };
+        }""")
+        assert end_close == {"open": False, "hasBody": False}, f"{browser_name}: modal did not finish closing {end_close}"
+
+        page.set_viewport_size({"width": 1280, "height": 800})
+        page.click('button[aria-label="Ustawienia"]')
+        page.wait_for_selector('.modal-settings[data-open="true"]', timeout=5000)
+        page.wait_for_timeout(260)
+        wide = page.evaluate("""() => {
+            const d = document.querySelector('.modal-settings');
+            return { width: d.getBoundingClientRect().width, radius: getComputedStyle(d).borderRadius };
+        }""")
+        assert abs(wide["width"] - 560) < 1.0 and wide["radius"] == "16px", f"{browser_name}: wide modal invalid {wide}"
+        page.click('.modal-settings .modal-header button')
+        page.wait_for_timeout(280)
+
+        if browser_name == "chromium":
+            page.set_viewport_size({"width": 393, "height": 852})
+            page.evaluate("""async () => {
+                const reg = await navigator.serviceWorker.ready;
+                if (!reg.active) throw new Error('SW did not become active');
+            }""")
+            page.reload(wait_until="networkidle")
+            page.wait_for_selector('button[aria-label="Ustawienia"]', timeout=10000)
+            controlled = page.evaluate("""async () => {
+                await navigator.serviceWorker.ready;
+                await fetch('/__test_bump_sw', { method: 'POST' });
+                return Boolean(navigator.serviceWorker.controller);
+            }""")
+            assert controlled, "Expected SW to control the page after reload"
+            page.click('button[aria-label="Ustawienia"]')
+            page.wait_for_selector('.modal-settings[data-open="true"]', timeout=5000)
+            update_btn = page.locator('.modal-settings .settings-card button.settings-action', has_text="Dostępna aktualizacja")
+            try:
+                update_btn.wait_for(state="visible", timeout=5000)
+            except Exception:
+                sw_diag = page.evaluate("""async () => {
+                    const r = await navigator.serviceWorker.getRegistration();
+                    const text = await (await fetch('/sw.js')).text();
+                    return {
+                        ctrl: Boolean(navigator.serviceWorker.controller),
+                        active: r?.active?.state,
+                        waiting: r?.waiting?.state,
+                        installing: r?.installing?.state,
+                        tail: text.slice(-40),
+                        actions: Array.from(document.querySelectorAll('.settings-action')).map(e => e.textContent),
+                    };
+                }""")
+                raise AssertionError(f"SW update button missing: {sw_diag}")
+            with page.expect_navigation(timeout=10000):
+                update_btn.click()
+            page.wait_for_selector('button[aria-label="Ustawienia"]', timeout=10000)
+            page.click('button[aria-label="Ustawienia"]')
+            page.wait_for_selector('.modal-settings[data-open="true"]', timeout=5000)
+            page.wait_for_timeout(250)
+            assert page.locator('.modal-settings .settings-card button.settings-action', has_text="Dostępna aktualizacja").count() == 0, "Expected update banner to disappear after reload"
+            page.click('.modal-settings .modal-header button')
+            page.wait_for_timeout(320)
+
+        assert not page_errors, f"{browser_name} page errors: {page_errors}"
+        assert not console_errors, f"{browser_name} console errors: {console_errors}"
+        context.close()
+        browser.close()
+        print(f"[test:ui] {browser_name} OK", flush=True)
+
+for name in ("chromium", "webkit"):
+    run_engine(name)
+`;
+
+const skipBuild = process.argv.includes("--no-build");
+if (!skipBuild) {
+  execFileSync(process.execPath, [join(root, "node_modules", "vite", "bin", "vite.js"), "build"], {
+    cwd: root,
+    stdio: "inherit",
+  });
+}
+
+const password = readDevPassword();
+const wranglerPort = await freePort();
+const proxyPort = await freePort();
+const httpsPort = await freePort();
+const inspectorPort = await freePort();
+const stateDir = mkdtempSync(join(tmpdir(), "notatki-ui-"));
+const wranglerUrl = `http://127.0.0.1:${wranglerPort}`;
+const urls = {
+  chromium: `http://127.0.0.1:${proxyPort}`,
+  webkit: `https://127.0.0.1:${httpsPort}`,
+};
+const wranglerConfig = join(root, "dist", "notatki", "wrangler.json");
+const server = spawn(
+  process.execPath,
+  [
+    join(root, "node_modules", "wrangler", "bin", "wrangler.js"),
+    "dev",
+    "--config",
+    wranglerConfig,
+    "--persist-to",
+    stateDir,
+    "--port",
+    String(wranglerPort),
+    "--inspector-port",
+    String(inspectorPort),
+    "--show-interactive-dev-session",
+    "false",
+  ],
+  {
+    cwd: root,
+    stdio: ["ignore", "pipe", "pipe"],
+  },
+);
+
+let logs = "";
+server.stdout?.on("data", (chunk) => {
+  logs += String(chunk);
+});
+server.stderr?.on("data", (chunk) => {
+  logs += String(chunk);
+});
+
+const tls = createTestCert(stateDir);
+const proxy = await startSwProxy(wranglerPort, proxyPort, httpsPort, tls);
+
+try {
+  await waitReady(wranglerUrl, server);
+  await runPython(pyDriver, {
+    NOTATKI_UI_TEST: JSON.stringify({ urls, password }),
+  });
+} catch (err) {
+  console.error(logs);
+  throw err;
+} finally {
+  proxy.close();
+  stopTree(server);
+  await new Promise((r) => setTimeout(r, 300));
+  rmSync(stateDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+}
