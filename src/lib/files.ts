@@ -51,6 +51,10 @@ export class FileTooLargeError extends Error {
   }
 }
 
+export function localBlob(file: LocalFile): Blob {
+  return file.blob ?? new Blob([file.data!], { type: file.mime });
+}
+
 export async function addFiles(files: File[]): Promise<Attachment[]> {
   const out: Attachment[] = [];
   for (const file of files) {
@@ -60,12 +64,12 @@ export async function addFiles(files: File[]): Promise<Attachment[]> {
       id: crypto.randomUUID(),
       name: prepared.name,
       mime: prepared.mime,
-      blob: prepared.blob,
+      data: await prepared.blob.arrayBuffer(),
       pending: 1,
       createdAt: Date.now(),
     };
     await db.files.put(record);
-    objectUrls.set(record.id, URL.createObjectURL(record.blob));
+    objectUrls.set(record.id, URL.createObjectURL(prepared.blob));
     out.push({ src: `/api/files/${record.id}`, name: record.name, image: isImage(record.mime) });
   }
   return out;
@@ -77,7 +81,7 @@ export async function uploadPendingFiles(): Promise<void> {
     const res = await fetch(`/api/files/${file.id}`, {
       method: "PUT",
       headers: { "Content-Type": file.mime, "X-File-Name": encodeURIComponent(file.name) },
-      body: file.blob,
+      body: localBlob(file),
       credentials: "same-origin",
     });
     if (res.ok) await db.files.update(file.id, { pending: 0 });
@@ -92,7 +96,7 @@ export async function resolveFileUrl(src: string): Promise<string> {
   if (cached) return cached;
   const local = await db.files.get(id);
   if (!local) return src;
-  const url = URL.createObjectURL(local.blob);
+  const url = URL.createObjectURL(localBlob(local));
   objectUrls.set(id, url);
   return url;
 }
@@ -130,7 +134,7 @@ export async function noteFiles(body: string): Promise<File[]> {
     if (seen.has(id)) continue;
     seen.add(id);
     const local = await db.files.get(id);
-    let blob = local?.blob ?? null;
+    let blob = local ? localBlob(local) : null;
     if (!blob) {
       const res = await fetch(`/api/files/${id}`, { credentials: "same-origin" }).catch(() => null);
       blob = res?.ok ? await res.blob() : null;

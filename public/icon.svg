@@ -1,7 +1,9 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-  <rect width="512" height="512" rx="114" fill="#0a84ff"/>
-  <g transform="translate(106 106) scale(12.5)" fill="none" stroke="#ffffff" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
-    <path d="M11 4.5H6.5a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2V13"/>
-    <path d="M17.6 3.9a1.9 1.9 0 0 1 2.7 2.7L12.5 14.4 9 15.1l.7-3.5z"/>
-  </g>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#e6f1ff"/><stop offset="1" stop-color="#bfd8f5"/></linearGradient><linearGradient id="note" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#4ea6ff"/><stop offset="1" stop-color="#1f86f7"/></linearGradient>
+    <linearGradient id="curl" x1="1" y1="1" x2="0" y2="0"><stop offset="0" stop-color="#e9f3ff"/><stop offset="1" stop-color="#a9cdf6"/></linearGradient><filter id="sh" x="-30%" y="-30%" width="160%" height="160%"><feDropShadow dx="0" dy="6" stdDeviation="10" flood-color="#1a4f91" flood-opacity="0.16"/></filter>
+  </defs>
+  <rect width="512" height="512" rx="114" fill="url(#bg)"/>
+  <path d="M148 104 H364 Q404 104 404 144 V276 Q348.2 344.2 280 400 H148 Q108 400 108 360 V144 Q108 104 148 104 Z" fill="url(#note)" filter="url(#sh)"/>
+  <path d="M404 276 Q348.2 344.2 280 400 C327.12 278.48 282.48 323.12 404 276 Z" fill="url(#curl)"/>
 </svg>

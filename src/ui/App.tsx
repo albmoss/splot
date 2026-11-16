@@ -1,5 +1,6 @@
 import { useLiveQuery } from "dexie-react-hooks";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { flushSync } from "react-dom";
 import { matchesQuery } from "../../shared/text.ts";
 import { api } from "../lib/api.ts";
 import { db, type LocalNote } from "../lib/db.ts";
@@ -10,6 +11,7 @@ import { sync, useSyncStatus } from "../lib/sync.ts";
 import { HistoryDialog } from "./HistoryDialog.tsx";
 import { Login } from "./Login.tsx";
 import { ConfirmDialog } from "./Modal.tsx";
+import { nextListCommit, transitionActive, viewTransition } from "./motion.ts";
 import { NoteList, type ListMode } from "./NoteList.tsx";
 import { NotePane } from "./NotePane.tsx";
 import { SettingsDialog } from "./SettingsDialog.tsx";
@@ -140,22 +142,46 @@ function Workspace() {
     [wide],
   );
 
-  const goBack = useCallback(() => {
-    if (wide || !stack.current) {
-      finishClose();
-      return;
-    }
-    stack.current.scrollTo({ left: 0 });
-  }, [wide, finishClose]);
+  const goBack = useCallback(
+    (after?: () => Promise<unknown>) => {
+      const root = stack.current;
+      if (wide || !root) {
+        finishClose();
+        void after?.();
+        return;
+      }
+      void viewTransition("pop", async () => {
+        root.scrollTo({ left: 0, behavior: "instant" });
+        flushSync(finishClose);
+        if (after) {
+          const committed = nextListCommit();
+          await after();
+          await committed;
+        }
+      });
+    },
+    [wide, finishClose],
+  );
+
+  const open = useCallback(
+    (id: string) => {
+      if (wide) select(id);
+      else void viewTransition("push", () => flushSync(() => select(id)));
+    },
+    [wide, select],
+  );
 
   useLayoutEffect(() => {
     if (!wide && selectedId && stack.current) {
-      stack.current.scrollTo({ left: stack.current.scrollWidth });
+      stack.current.scrollTo({ left: stack.current.scrollWidth, behavior: transitionActive() ? "instant" : "smooth" });
     }
   }, [wide, selectedId]);
 
   useEffect(() => {
-    if (wide) return;
+    if (wide) {
+      settledOnNote.current = false;
+      return;
+    }
     const root = stack.current;
     const list = listView.current;
     const note = noteView.current;
@@ -176,20 +202,28 @@ function Workspace() {
   }, [wide, selectedId, finishClose]);
 
   useEffect(() => {
+    if (wide) {
+      if (history.state?.note) history.back();
+    } else if (selectedRef.current && !history.state?.note) {
+      history.pushState({ note: selectedRef.current }, "");
+    }
+  }, [wide]);
+
+  const goBackRef = useRef(goBack);
+  goBackRef.current = goBack;
+  useEffect(() => {
     const onPop = (event: PopStateEvent) => {
-      if (!event.state?.note && selectedRef.current && stack.current && !matchMedia(WIDE_QUERY).matches) {
-        stack.current.scrollTo({ left: 0 });
-      }
+      if (!event.state?.note && selectedRef.current && stack.current && !matchMedia(WIDE_QUERY).matches) goBackRef.current();
     };
     window.addEventListener("popstate", onPop);
     return () => window.removeEventListener("popstate", onPop);
   }, []);
 
   useEffect(() => {
-    if (!wide) return;
-    if (selectedId && visible.some((n) => n.id === selectedId)) return;
-    if (selectedId && selectedId === justCreated.current && !all.some((n) => n.id === selectedId)) return;
-    setSelectedId(visible[0]?.id ?? null);
+    if (!wide || !selectedId) return;
+    if (visible.some((n) => n.id === selectedId)) return;
+    if (selectedId === justCreated.current && !all.some((n) => n.id === selectedId)) return;
+    setSelectedId(null);
   }, [wide, visible, selectedId, all]);
 
   useEffect(() => {
@@ -197,13 +231,20 @@ function Workspace() {
     if (all.find((n) => n.id === selectedId)?.deletedAt) goBack();
   }, [wide, mode, selectedId, all, goBack]);
 
+  const listChange = (change: () => Promise<unknown>) =>
+    viewTransition("list", async () => {
+      const committed = nextListCommit();
+      await change();
+      await committed;
+    });
+
   const compose = async () => {
     if (mode !== "notes") setMode("notes");
     setQuery("");
     setTag(null);
     const id = await createNote();
     justCreated.current = id;
-    select(id);
+    open(id);
   };
   const composeRef = useRef(compose);
   composeRef.current = compose;
@@ -236,6 +277,14 @@ function Workspace() {
       } else if (event.key === "Escape" && event.target === searchRef.current && searchRef.current?.value) {
         setQuery("");
       } else if (
+        event.key === "Escape" &&
+        selectedRef.current &&
+        matchMedia(WIDE_QUERY).matches &&
+        !document.querySelector("dialog[open], :popover-open")
+      ) {
+        if (typing) (event.target as HTMLElement).blur();
+        else goBackRef.current();
+      } else if (
         (event.key === "ArrowDown" || event.key === "ArrowUp") &&
         !mod &&
         (!typing || event.target === searchRef.current) &&
@@ -250,22 +299,29 @@ function Workspace() {
         requestAnimationFrame(() => document.querySelector('.row[aria-current="true"]')?.scrollIntoView({ block: "nearest" }));
       }
     };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
   }, []);
 
   const trashNote = (id: string) => {
-    if (id === selectedRef.current) {
-      if (wide) setSelectedId(null);
-      else goBack();
+    if (id === selectedRef.current && !wide) {
+      goBack(() => moveToTrash(id));
+      return;
     }
-    void moveToTrash(id);
+    if (id === selectedRef.current) setSelectedId(null);
+    void listChange(() => moveToTrash(id));
   };
 
   const restore = (id: string) => {
-    if (id === selectedRef.current) wide ? setSelectedId(null) : goBack();
-    void restoreFromTrash(id);
+    if (id === selectedRef.current && !wide) {
+      goBack(() => restoreFromTrash(id));
+      return;
+    }
+    if (id === selectedRef.current) setSelectedId(null);
+    void listChange(() => restoreFromTrash(id));
   };
+
+  const togglePin = (id: string, pinned: boolean) => void listChange(() => setPinned(id, pinned));
 
   const purge = (id: string) =>
     setConfirm({
@@ -275,8 +331,8 @@ function Workspace() {
       run: () => {
         if (id === selectedRef.current) wide ? setSelectedId(null) : goBack();
         api.purge(id).then(
-          () => sync.run(),
-          () => alertOffline("Usuwanie na zawsze działa tylko online."),
+          () => listChange(() => sync.run()),
+          () => alertOffline("Dostępne tylko online"),
         );
       },
     });
@@ -289,8 +345,8 @@ function Workspace() {
       run: () => {
         setSelectedId(null);
         api.emptyTrash().then(
-          () => sync.run(),
-          () => alertOffline("Opróżnianie kosza działa tylko online."),
+          () => listChange(() => sync.run()),
+          () => alertOffline("Dostępne tylko online"),
         );
       },
     });
@@ -298,30 +354,48 @@ function Workspace() {
   const alertOffline = (message: string) =>
     setConfirm({ title: "Nie udało się", message, action: "", run: () => undefined });
 
+  const notesScroll = useRef(0);
   const changeMode = (next: ListMode) => {
     if (selectedRef.current) void discardIfEmpty(selectedRef.current);
-    setSelectedId(null);
-    setQuery("");
-    setMode(next);
+    const pane = listView.current?.querySelector<HTMLElement>(".list-pane");
+    if (pane && next === "trash") notesScroll.current = pane.scrollTop;
+    void viewTransition(next === "trash" ? "mode-in" : "mode-out", () => {
+      flushSync(() => {
+        setSelectedId(null);
+        setQuery("");
+        setMode(next);
+      });
+      pane?.scrollTo({ top: next === "trash" ? 0 : notesScroll.current, behavior: "instant" });
+    });
   };
 
-  const logout = async () => {
-    await flushDraft();
-    await sync.run();
-    const unsent = await db.notes.where("dirty").equals(1).count();
+  const changeTag = (next: string | null) => void viewTransition("list", () => flushSync(() => setTag(next)));
+
+  const logout = () => {
+    const synced = flushDraft()
+      .then(() => sync.run())
+      .then(() => db.notes.where("dirty").equals(1).count());
+    const leave = async () => {
+      sync.stop();
+      await api.logout().catch(() => undefined);
+      localStorage.removeItem(SIGNED_IN_KEY);
+      dropDraft();
+      await db.delete();
+      location.reload();
+    };
     setConfirm({
       title: "Wylogować?",
-      message: unsent
-        ? `${plural(unsent, "zmiana nie dotarła", "zmiany nie dotarły", "zmian nie dotarło")} na serwer i przepadnie po wylogowaniu.`
-        : "Notatki znikną z tego urządzenia. Na serwerze zostają.",
+      message: "Notatki znikną z tego urządzenia",
       action: "Wyloguj",
       run: async () => {
-        sync.stop();
-        await api.logout().catch(() => undefined);
-        localStorage.removeItem(SIGNED_IN_KEY);
-        dropDraft();
-        await db.delete();
-        location.reload();
+        const unsent = await synced.catch(() => 1);
+        if (!unsent) return leave();
+        setConfirm({
+          title: "Zmiany nie dotarły",
+          message: plural(unsent, "zmiana przepadnie", "zmiany przepadną", "zmian przepadnie"),
+          action: "Wyloguj",
+          run: leave,
+        });
       },
     });
   };
@@ -330,6 +404,7 @@ function Workspace() {
 
   return (
     <div className="app" data-layout={wide ? "wide" : "narrow"}>
+      <div className="status-strip" aria-hidden="true" />
       <div className="stack" ref={stack}>
         <section className="stack-view list-view" ref={listView} inert={!wide && selectedId !== null ? true : undefined}>
           <NoteList
@@ -344,36 +419,40 @@ function Workspace() {
             pendingCount={pendingCount}
             status={status}
             onQuery={setQuery}
-            onTag={setTag}
-            onOpen={select}
+            onTag={changeTag}
+            onOpen={open}
             onCompose={compose}
             onMode={changeMode}
             onSettings={() => setSettingsOpen(true)}
-            onTogglePin={(note) => void setPinned(note.id, !note.pinned)}
+            onTogglePin={(note) => togglePin(note.id, !note.pinned)}
             onTrash={trashNote}
             onRestore={restore}
             onPurge={purge}
             onEmptyTrash={emptyTrash}
           />
+          <div className="stack-dim" aria-hidden="true" />
         </section>
         {showNote && (
           <section className="stack-view note-view" ref={noteView}>
             <NotePane
               noteId={selectedId}
+              initial={all.find((n) => n.id === selectedId)}
               trash={mode === "trash"}
               backLabel={mode === "trash" ? "Usunięte" : "Notatki"}
-              onBack={goBack}
-              onTogglePin={(id, pinned) => void setPinned(id, pinned)}
+              onBack={() => goBack()}
+              onTogglePin={togglePin}
               onTrash={trashNote}
               onRestore={restore}
               onPurge={purge}
               onHistory={setHistoryFor}
-              onCreate={mode === "notes" && active.length === 0 ? () => void compose() : undefined}
+              onCreate={mode === "notes" ? () => void compose() : undefined}
               onCompose={mode === "notes" ? () => void compose() : undefined}
               onTag={(next) => {
+                const unchanged = next === tag && !query;
                 setQuery("");
-                setTag(next);
-                if (!wide) goBack();
+                if (wide) changeTag(next);
+                else if (unchanged) goBack();
+                else goBack(async () => setTag(next));
               }}
             />
           </section>

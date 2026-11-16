@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type ReactNode, type Ref } from "react";
+import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type Ref } from "react";
 import { matchingLine, noteSnippet, noteTitle } from "../../shared/text.ts";
 import type { LocalNote } from "../lib/db.ts";
 import { firstImage } from "../lib/files.ts";
@@ -15,6 +15,7 @@ import {
   TrashIcon,
   UnpinIcon,
 } from "./icons.tsx";
+import { listCommitted } from "./motion.ts";
 import { NoteRow } from "./NoteRow.tsx";
 
 export type ListMode = "notes" | "trash";
@@ -75,6 +76,11 @@ interface ContextMenu {
   items: { label: string; icon: ReactNode; danger: boolean; run: () => void }[];
 }
 
+function vtName(prefix: string, key: string): CSSProperties {
+  const ident = [...key].map((c) => c.codePointAt(0)!.toString(36)).join("-");
+  return { "--vt": `${prefix}-${ident}` } as CSSProperties;
+}
+
 export function NoteList(props: NoteListProps) {
   const { mode, notes, selectedId, query } = props;
   const searching = query.trim().length > 0;
@@ -87,6 +93,8 @@ export function NoteList(props: NoteListProps) {
   useLayoutEffect(() => {
     if (context) contextRef.current?.showPopover();
   }, [context]);
+
+  useLayoutEffect(listCommitted, [notes]);
 
   const openMenu = (note: LocalNote, x: number, y: number) =>
     setContext({
@@ -165,23 +173,20 @@ export function NoteList(props: NoteListProps) {
         )}
       </header>
 
-      {mode === "trash" && notes.length > 0 && (
-        <p className="list-caption">Notatki znikają na zawsze po 30 dniach w koszu.</p>
-      )}
-
       {notes.length === 0 && (
-        <p className="list-empty">{searching ? "Brak wyników" : mode === "trash" ? "Kosz jest pusty" : "Brak notatek"}</p>
+        <p className="list-empty vt" style={vtName("empty", mode)}>{searching ? "Brak wyników" : mode === "trash" ? "Kosz jest pusty" : "Brak notatek"}</p>
       )}
 
       {groups.map(
         (group) =>
           group.notes.length > 0 && (
             <section className="group" key={group.label || "all"}>
-              {group.label && <h2 className="group-label">{group.label}</h2>}
-              <ul className="card">
+              {group.label && <h2 className="group-label vt" style={vtName("label", group.label)}>{group.label}</h2>}
+              <ul className="card vt" style={vtName("card", group.label)}>
                 {group.notes.map((note) => (
                   <NoteRow
                     key={note.id}
+                    id={note.id}
                     title={noteTitle(note.body) || "Nowa notatka"}
                     date={mode === "trash" && note.deletedAt ? `Zostało ${plural(trashDaysLeft(note.deletedAt), "dzień", "dni", "dni")}` : rowDate(note.editedAt)}
                     detail={searching ? matchingLine(note.body, query) : noteSnippet(note.body)}
@@ -213,7 +218,7 @@ export function NoteList(props: NoteListProps) {
       )}
 
       {mode === "notes" && !searching && props.trashCount > 0 && (
-        <ul className="card trash-link-card">
+        <ul className="card trash-link-card vt" style={vtName("card", "trash")}>
           <li>
             <button type="button" className="trash-link" onClick={() => props.onMode("trash")}>
               <TrashIcon />
@@ -225,7 +230,7 @@ export function NoteList(props: NoteListProps) {
       )}
 
       {mode === "trash" && notes.length > 0 && (
-        <button type="button" className="text-button danger empty-trash" onClick={props.onEmptyTrash}>
+        <button type="button" className="text-button danger empty-trash vt" style={vtName("button", "empty")} onClick={props.onEmptyTrash}>
           Opróżnij kosz
         </button>
       )}

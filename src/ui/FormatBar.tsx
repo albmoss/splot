@@ -100,6 +100,17 @@ export function FormatBar({ editor, disabled, variant, onAttach }: {
     el.style.insetBlockStart = variant === "dock" ? `${Math.max(8, a.top - el.offsetHeight - 10)}px` : `${a.bottom + 8}px`;
   }, [open, variant]);
 
+  useLayoutEffect(() => {
+    if (!open) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      panelRef.current?.hidePopover();
+    };
+    document.addEventListener("keydown", onKey, true);
+    return () => document.removeEventListener("keydown", onKey, true);
+  }, [open]);
+
   const toggle = () => {
     if (open) panelRef.current?.hidePopover();
     else setOpen(true);
@@ -149,7 +160,7 @@ export function FormatBar({ editor, disabled, variant, onAttach }: {
         type="button"
         className="icon-button"
         aria-label="Wstaw tabelę"
-        title={inTable ? "Kursor jest w tabeli: użyj kropek przy wierszu lub kolumnie" : "Wstaw tabelę"}
+        title="Wstaw tabelę"
         aria-pressed={inTable}
         disabled={disabled || inTable}
         onMouseDown={keepFocus}

@@ -107,10 +107,9 @@ export const OutdentIcon = (p: IconProps) => (
 
 export const MoreIcon = (p: IconProps) => (
   <Icon {...p}>
-    <circle cx="12" cy="12" r="9" />
-    <circle cx="8" cy="12" r=".6" fill="currentColor" />
-    <circle cx="12" cy="12" r=".6" fill="currentColor" />
-    <circle cx="16" cy="12" r=".6" fill="currentColor" />
+    <circle cx="6" cy="12" r="1.5" fill="currentColor" stroke="none" />
+    <circle cx="12" cy="12" r="1.5" fill="currentColor" stroke="none" />
+    <circle cx="18" cy="12" r="1.5" fill="currentColor" stroke="none" />
   </Icon>
 );
 

@@ -36,12 +36,17 @@ export function Sticky({ param }: { param: string }) {
 
   useEffect(() => {
     if (param !== "new") return;
+    let live = true;
     pendingNote ??= createNote();
     void pendingNote.then((created) => {
+      if (!live) return;
       history.replaceState(null, "", `?sticky=${created}`);
       setId(created);
       postHost({ type: "created", id: created });
     });
+    return () => {
+      live = false;
+    };
   }, [param]);
 
   useHostTheme(".note-pane", id !== null);

@@ -53,7 +53,8 @@ export interface LocalFile {
   id: string;
   name: string;
   mime: string;
-  blob: Blob;
+  data?: ArrayBuffer;
+  blob?: Blob;
   pending: 0 | 1;
   createdAt: number;
 }

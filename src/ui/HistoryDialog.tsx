@@ -47,14 +47,28 @@ export function HistoryDialog({ noteId, onClose }: { noteId: string | null; onCl
     setVersions(null);
     setSelected(null);
     setError(null);
+    let live = true;
+    let applied = 0;
+    let issued = 0;
+    const load = () => {
+      const n = ++issued;
+      return api.versions(noteId).then(({ versions: list }) => {
+        if (!live || n < applied) return;
+        applied = n;
+        setVersions(list);
+        setSelected((id) => (list.some((v) => v.id === id) ? id : (list[0]?.id ?? null)));
+      });
+    };
+    load().catch(() => {});
     flushDraft()
       .then(() => sync.run())
-      .then(() => api.versions(noteId))
-      .then(({ versions: list }) => {
-        setVersions(list);
-        setSelected(list[0]?.id ?? null);
-      })
-      .catch(() => setError("Historia jest dostępna tylko online."));
+      .then(load)
+      .catch(() => {
+        if (live && !applied) setError("Dostępne tylko online");
+      });
+    return () => {
+      live = false;
+    };
   }, [noteId]);
 
   const current = versions?.find((v) => v.id === selected) ?? null;
@@ -64,16 +78,16 @@ export function HistoryDialog({ noteId, onClose }: { noteId: string | null; onCl
     setBusy(true);
     try {
       await flushDraft();
-      await sync.run();
+      if ((await db.notes.get(noteId))?.dirty) await sync.run();
       const { note } = await api.restoreVersion(noteId, current.id);
       await db.transaction("rw", db.notes, async () => {
         const local = await db.notes.get(noteId);
         if (!local || !local.dirty || local.updatedAt <= note.updatedAt) await db.notes.put(fromServer(note));
       });
-      await sync.run();
       onClose();
+      sync.schedule(0);
     } catch {
-      setError("Nie udało się przywrócić wersji.");
+      setError("Nie udało się przywrócić");
     } finally {
       setBusy(false);
     }
@@ -90,7 +104,7 @@ export function HistoryDialog({ noteId, onClose }: { noteId: string | null; onCl
       {error && <p className="modal-note">{error}</p>}
       {!error && versions === null && <p className="modal-note">Wczytywanie…</p>}
       {versions?.length === 0 && (
-        <p className="modal-note">Brak starszych wersji. Wersja zapisuje się, gdy wracasz do notatki po co najmniej 10 minutach.</p>
+        <p className="modal-note">Brak starszych wersji</p>
       )}
       {versions && versions.length > 0 && (
         <div className="history">
@@ -110,7 +124,7 @@ export function HistoryDialog({ noteId, onClose }: { noteId: string | null; onCl
             {current && <Preview body={current.body} />}
             <div className="history-actions">
               <button type="button" className="filled-button" disabled={!current || busy} onClick={restore}>
-                Przywróć tę wersję
+                {busy ? "Przywracanie…" : "Przywróć"}
               </button>
             </div>
           </div>

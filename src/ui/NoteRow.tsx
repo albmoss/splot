@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { useFileUrl } from "../lib/files.ts";
 
 export interface SwipeAction {
@@ -9,6 +9,7 @@ export interface SwipeAction {
 }
 
 interface NoteRowProps {
+  id: string;
   title: string;
   date: string;
   detail: string;
@@ -37,14 +38,16 @@ function ActionButton({ action, onRun }: { action: SwipeAction; onRun: () => voi
 
 function Thumb({ src }: { src: string }) {
   const url = useFileUrl(src);
-  return url ? <img className="row-thumb" src={url} alt="" loading="lazy" decoding="async" /> : <span className="row-thumb" />;
+  return url ? <img className="row-thumb" src={url} alt="" loading="lazy" decoding="async" draggable={false} /> : <span className="row-thumb" />;
 }
 
-export function NoteRow({ title, date, detail, selected, thumb, onOpen, onMenu, leading, trailing }: NoteRowProps) {
+export function NoteRow({ id, title, date, detail, selected, thumb, onOpen, onMenu, leading, trailing }: NoteRowProps) {
   const scroller = useRef<HTMLDivElement>(null);
   const lead = useRef<HTMLDivElement>(null);
   const touchedAt = useRef(0);
   const open = useRef(false);
+  const mouse = useRef<{ pointer: number; x: number; y: number; start: number; moved: boolean } | null>(null);
+  const suppressClick = useRef(false);
 
   const restOffset = () => lead.current?.offsetWidth ?? 0;
   const isOpen = () => Math.abs((scroller.current?.scrollLeft ?? 0) - restOffset()) > 4;
@@ -79,23 +82,81 @@ export function NoteRow({ title, date, detail, selected, thumb, onOpen, onMenu, 
     touchedAt.current = Date.now();
   };
 
+  const mouseDown = (event: ReactPointerEvent<HTMLDivElement>) => {
+    markTouched();
+    suppressClick.current = false;
+    if (event.pointerType !== "mouse" || event.button !== 0) return;
+    mouse.current = { pointer: event.pointerId, x: event.clientX, y: event.clientY, start: event.currentTarget.scrollLeft, moved: false };
+  };
+
+  const mouseMove = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const m = mouse.current;
+    const row = event.currentTarget;
+    if (!m || m.pointer !== event.pointerId) return;
+    const dx = event.clientX - m.x;
+    if (!m.moved) {
+      const dy = Math.abs(event.clientY - m.y);
+      if (dy > 6 && dy > Math.abs(dx)) {
+        mouse.current = null;
+        return;
+      }
+      if (Math.abs(dx) < 6) return;
+      m.moved = true;
+      row.setPointerCapture(event.pointerId);
+      row.dataset.dragging = "";
+    }
+    markTouched();
+    row.scrollLeft = m.start - dx;
+  };
+
+  const mouseUp = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const m = mouse.current;
+    const row = event.currentTarget;
+    mouse.current = null;
+    if (!m?.moved || m.pointer !== event.pointerId) return;
+    suppressClick.current = true;
+    const restAt = restOffset();
+    const pos = row.scrollLeft;
+    const target = pos < restAt - 28 ? 0 : pos > restAt + 28 ? row.scrollWidth - row.clientWidth : restAt;
+    delete row.dataset.dragging;
+    markTouched();
+    open.current = target !== restAt;
+    row.scrollTo({ left: target, behavior: "smooth" });
+  };
+
   const run = (action: SwipeAction) => {
-    rest("instant");
+    if (action.tone !== "danger") rest("instant");
     action.run();
   };
 
   return (
     <li
-      className="row-item"
+      className="row-item vt"
+      style={{ "--vt": `n-${id}` } as CSSProperties}
       onContextMenu={(event) => {
         event.preventDefault();
-        onMenu(event.clientX, event.clientY);
+        const { clientX, clientY } = event;
+        if (!event.buttons) {
+          onMenu(clientX, clientY);
+          return;
+        }
+        const release = () => requestAnimationFrame(() => onMenu(clientX, clientY));
+        document.addEventListener("pointerup", release, { once: true, capture: true });
       }}
     >
       <div
         className="swipe"
         ref={scroller}
-        onPointerDown={markTouched}
+        onPointerDown={mouseDown}
+        onPointerMove={mouseMove}
+        onPointerUp={mouseUp}
+        onPointerCancel={mouseUp}
+        onClickCapture={(event) => {
+          if (!suppressClick.current) return;
+          suppressClick.current = false;
+          event.preventDefault();
+          event.stopPropagation();
+        }}
         onTouchStart={markTouched}
         onWheel={markTouched}
         onScroll={() => {

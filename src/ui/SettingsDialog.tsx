@@ -8,10 +8,10 @@ import { CloseIcon, CopyIcon, SyncIcon } from "./icons.tsx";
 import { ConfirmDialog, Modal } from "./Modal.tsx";
 
 const STATUS_TEXT = {
-  idle: "Wszystkie urządzenia mają aktualne notatki",
-  syncing: "Wysyłanie zmian…",
-  offline: "Offline. Zmiany wyślą się po powrocie sieci.",
-  error: "Brak połączenia z serwerem. Ponowię za chwilę.",
+  idle: "Zsynchronizowano",
+  syncing: "Synchronizacja…",
+  offline: "Offline",
+  error: "Brak połączenia",
   "signed-out": "Wylogowano",
 };
 
@@ -32,18 +32,26 @@ export function SettingsDialog({ open, onClose, onLogout }: { open: boolean; onC
   const [revoking, setRevoking] = useState<ApiTokenInfo | null>(null);
   const [usage, setUsage] = useState<FileUsage | null>(null);
 
-  useEffect(() => {
-    if (!open) return;
-    setSecret(null);
-    setError(null);
+  const load = () => {
     api
       .tokens()
       .then(({ tokens: list }) => setTokens(list))
-      .catch(() => setError("Tokeny agentów można zarządzać tylko online."));
+      .catch(() => setError("Dostępne tylko online"));
     api
       .usage()
       .then(setUsage)
       .catch(() => setUsage(null));
+  };
+
+  useEffect(() => {
+    if (navigator.onLine) load();
+  }, []);
+
+  useEffect(() => {
+    if (!open) return;
+    setSecret(null);
+    setError(null);
+    load();
     void checkPwaUpdate();
   }, [open]);
 
@@ -111,7 +119,7 @@ export function SettingsDialog({ open, onClose, onLogout }: { open: boolean; onC
               disabled={update.applying}
               onClick={() => void applyPwaUpdate()}
             >
-              {update.applying ? "Aktualizowanie…" : "Dostępna aktualizacja. Odśwież teraz"}
+              {update.applying ? "Aktualizowanie…" : "Aktualizuj aplikację"}
             </button>
           )}
         </div>
@@ -139,18 +147,18 @@ export function SettingsDialog({ open, onClose, onLogout }: { open: boolean; onC
             {usage.bytes >= usage.limitBytes ||
             usage.month.writes >= usage.month.writeLimit ||
             usage.month.reads >= usage.month.readLimit
-              ? "Limit osiągnięty. Nowe pliki zostaną na tym urządzeniu, dopóki nie zwolnisz miejsca."
-              : `Do ${fileSize(usage.maxFileBytes)} na plik. Limity trzymają notatnik w darmowym planie Cloudflare.`}
+              ? "Limit osiągnięty"
+              : `Do ${fileSize(usage.maxFileBytes)} na plik`}
           </p>
         </section>
       )}
 
       <section className="settings-section">
-        <h3>Dostęp dla agentów AI</h3>
+        <h3>Agenci AI</h3>
         {error && <p className="settings-error">{error}</p>}
         {secret && (
           <div className="secret">
-            <p>Skopiuj token teraz. Nie pokażę go ponownie.</p>
+            <p>Widoczny tylko teraz</p>
             <div className="secret-row">
               <code>{secret}</code>
               <button type="button" className="icon-button" aria-label="Kopiuj token" onClick={copy}>
@@ -165,7 +173,7 @@ export function SettingsDialog({ open, onClose, onLogout }: { open: boolean; onC
           <input
             className="settings-input"
             type="text"
-            placeholder="Nazwa agenta, np. jose"
+            placeholder="Nazwa agenta"
             value={name}
             maxLength={60}
             onChange={(e) => setName(e.target.value)}
@@ -190,10 +198,6 @@ export function SettingsDialog({ open, onClose, onLogout }: { open: boolean; onC
             Utwórz token
           </button>
         </form>
-        <p className="settings-hint">
-          Token pozwala agentowi czytać i zmieniać notatki przez API. Agent nie może usuwać trwale, a każda jego zmiana
-          zostaje w historii.
-        </p>
         {tokens && tokens.length > 0 && (
           <ul className="settings-card token-list">
             {tokens.map((t) => (
@@ -202,7 +206,7 @@ export function SettingsDialog({ open, onClose, onLogout }: { open: boolean; onC
                 <span className="token-meta">
                   {t.scope === "read" ? "Tylko odczyt" : "Odczyt i zapis"}
                   {" · "}
-                  {t.lastUsedAt ? `użyty ${fullDate(t.lastUsedAt)}` : "jeszcze nieużyty"}
+                  {t.lastUsedAt ? `użyty ${fullDate(t.lastUsedAt)}` : "nieużyty"}
                 </span>
                 <button type="button" className="text-button danger" onClick={() => setRevoking(t)}>
                   Unieważnij
@@ -216,14 +220,14 @@ export function SettingsDialog({ open, onClose, onLogout }: { open: boolean; onC
       <section className="settings-section">
         <div className="settings-card">
           <button type="button" className="settings-action danger" onClick={onLogout}>
-            Wyloguj i usuń dane z tego urządzenia
+            Wyloguj
           </button>
         </div>
       </section>
       <ConfirmDialog
         open={revoking !== null}
         title="Unieważnić token?"
-        message={`Agent ${revoking?.name ?? ""} straci dostęp. Tego nie da się cofnąć.`}
+        message={`${revoking?.name ?? ""} straci dostęp`}
         action="Unieważnij"
         onConfirm={() => revoking && void revoke(revoking.id)}
         onClose={() => setRevoking(null)}

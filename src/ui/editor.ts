@@ -38,8 +38,17 @@ const QuietTasks = Extension.create({
       new Plugin({
         view(view) {
           const onChange = (event: Event) => toggleTask(view, event);
+          const onDown = (event: Event) => {
+            if ((event.target as Element).closest?.('ul[data-type="taskList"] > li > label')) event.preventDefault();
+          };
           view.dom.addEventListener("change", onChange, true);
-          return { destroy: () => view.dom.removeEventListener("change", onChange, true) };
+          view.dom.addEventListener("mousedown", onDown, true);
+          return {
+            destroy: () => {
+              view.dom.removeEventListener("change", onChange, true);
+              view.dom.removeEventListener("mousedown", onDown, true);
+            },
+          };
         },
       }),
     ];

@@ -4,7 +4,7 @@ import { Fragment, type Node as PMNode } from "@tiptap/pm/model";
 import { useLiveQuery } from "dexie-react-hooks";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { noteTitle, shareText } from "../../shared/text.ts";
-import { db, mergeNote } from "../lib/db.ts";
+import { db, mergeNote, type LocalNote } from "../lib/db.ts";
 import { hasDraft, writeDraft } from "../lib/draft.ts";
 import { fullDate } from "../lib/format.ts";
 import { flushDraft } from "../lib/notes.ts";
@@ -46,6 +46,35 @@ function shareNote(markdown: string, files: File[]) {
   navigator.share(data).catch(() => {});
 }
 
+function clipboardHtml(html: string) {
+  const doc = new DOMParser().parseFromString(html, "text/html");
+  for (const item of doc.querySelectorAll<HTMLElement>("li[data-checked]")) {
+    item.querySelector(":scope > label")?.remove();
+    (item.querySelector("p") ?? item).prepend(item.dataset.checked === "true" ? "☑ " : "☐ ");
+  }
+  for (const list of doc.querySelectorAll<HTMLElement>('ul[data-type="taskList"]')) list.style.listStyle = "none";
+  for (const img of doc.querySelectorAll("img")) img.remove();
+  for (const link of doc.querySelectorAll<HTMLAnchorElement>('a[href^="/api/files/"]')) link.replaceWith(link.textContent ?? "");
+  return doc.body.innerHTML;
+}
+
+async function copyNote(editor: Editor) {
+  const text = shareText(editor.getMarkdown());
+  if (typeof ClipboardItem === "function" && navigator.clipboard.write) {
+    try {
+      const html = clipboardHtml(editor.getHTML());
+      await navigator.clipboard.write([
+        new ClipboardItem({
+          "text/plain": new Blob([text], { type: "text/plain" }),
+          "text/html": new Blob([html], { type: "text/html" }),
+        }),
+      ]);
+      return;
+    } catch {}
+  }
+  await navigator.clipboard.writeText(text);
+}
+
 function loadDocument(editor: Editor, body: string) {
   editor.commands.setContent(body, { contentType: "markdown", emitUpdate: false });
   const { schema, doc, plugins } = editor.state;
@@ -84,6 +113,7 @@ function replaceKeepingCaret(editor: Editor, markdown: string, scroller: HTMLEle
 
 interface NotePaneProps {
   noteId: string | null;
+  initial?: LocalNote;
   trash: boolean;
   backLabel: string;
   onBack: () => void;
@@ -98,8 +128,9 @@ interface NotePaneProps {
   sticky?: { drag: () => void; close: () => void };
 }
 
-export function NotePane({ noteId, trash, backLabel, onBack, onTogglePin, onTrash, onRestore, onPurge, onHistory, onTag, onCreate, onCompose, sticky }: NotePaneProps) {
-  const note = useLiveQuery(() => (noteId ? db.notes.get(noteId) : undefined), [noteId]);
+export function NotePane({ noteId, initial, trash, backLabel, onBack, onTogglePin, onTrash, onRestore, onPurge, onHistory, onTag, onCreate, onCompose, sticky }: NotePaneProps) {
+  const live = useLiveQuery(() => (noteId ? db.notes.get(noteId) : undefined), [noteId]);
+  const note = live?.id === noteId ? live : initial?.id === noteId ? initial : undefined;
   const loadedId = useRef<string | null>(null);
   const lastBody = useRef("");
   const timer = useRef<number | undefined>(undefined);
@@ -110,6 +141,7 @@ export function NotePane({ noteId, trash, backLabel, onBack, onTogglePin, onTras
   const [lossy, setLossy] = useState<string | null>(null);
   const [unlocked, setUnlocked] = useState<string | null>(null);
   const [viewer, setViewer] = useState<{ src: string; alt: string } | null>(null);
+  const [toast, setToast] = useState(0);
   const [attachError, setAttachError] = useState<string | null>(null);
   const [scrollEl, setScrollEl] = useState<HTMLDivElement | null>(null);
   const attachRef = useRef<(files: File[], at?: number) => void>(() => {});
@@ -270,7 +302,7 @@ export function NotePane({ noteId, trash, backLabel, onBack, onTogglePin, onTras
   if (!noteId) {
     return (
       <div className="note-pane">
-        {onCreate ? <EmptyCreate onCreate={onCreate} /> : <div className="note-empty">Wybierz notatkę albo utwórz nową</div>}
+        {onCreate ? <EmptyCreate onCreate={onCreate} /> : <div className="note-empty">Wybierz notatkę</div>}
       </div>
     );
   }
@@ -278,8 +310,37 @@ export function NotePane({ noteId, trash, backLabel, onBack, onTogglePin, onTras
   return (
     <div className="note-pane" data-focused={focused || undefined} data-sticky={sticky ? "" : undefined}>
       {sticky ? (
-        <header className="sticky-bar" onPointerDown={(event) => event.target === event.currentTarget && sticky.drag()}>
-          <button type="button" className="sticky-close" aria-label="Zamknij karteczkę" onClick={sticky.close}>
+        <header
+          className="sticky-bar"
+          onPointerDown={(event) => event.target === event.currentTarget && sticky.drag()}
+          onPointerEnter={() => {
+            if (!editor || !canShare) return;
+            void noteFiles(editor.getMarkdown()).then((files) => {
+              shareFiles.current = files;
+            });
+          }}
+        >
+          <button
+            type="button"
+            className="sticky-button"
+            aria-label="Kopiuj"
+            title="Kopiuj"
+            onClick={() => editor && void copyNote(editor).then(() => setToast((n) => n + 1))}
+          >
+            <CopyIcon />
+          </button>
+          {canShare && (
+            <button
+              type="button"
+              className="sticky-button"
+              aria-label="Udostępnij"
+              title="Udostępnij"
+              onClick={() => editor && shareNote(editor.getMarkdown(), shareFiles.current)}
+            >
+              <ShareIcon />
+            </button>
+          )}
+          <button type="button" className="sticky-button" aria-label="Zamknij karteczkę" title="Zamknij" onClick={sticky.close}>
             <CloseIcon />
           </button>
         </header>
@@ -303,7 +364,7 @@ export function NotePane({ noteId, trash, backLabel, onBack, onTogglePin, onTras
           ) : (
             <>
               {focused && (
-                <button type="button" className="text-button glass narrow-only" onClick={() => editor?.commands.blur()}>
+                <button type="button" className="text-button glass narrow-only" onMouseDown={(event) => event.preventDefault()} onClick={() => editor?.commands.blur()}>
                   Gotowe
                 </button>
               )}
@@ -365,11 +426,11 @@ export function NotePane({ noteId, trash, backLabel, onBack, onTogglePin, onTras
                   role="menuitem"
                   onClick={() => {
                     closeMenu();
-                    if (editor) void navigator.clipboard.writeText(shareText(editor.getMarkdown()));
+                    if (editor) void copyNote(editor).then(() => setToast((n) => n + 1));
                   }}
                 >
                   <CopyIcon />
-                  <span>Kopiuj tekst</span>
+                  <span>Kopiuj</span>
                 </button>
                 <button
                   type="button"
@@ -413,6 +474,9 @@ export function NotePane({ noteId, trash, backLabel, onBack, onTogglePin, onTras
               </div>
             </>
           )}
+          <button type="button" className="icon-button wide-only" aria-label="Zamknij notatkę" title="Zamknij (Esc)" onClick={onBack}>
+            <CloseIcon />
+          </button>
         </div>
       </header>
       )}
@@ -421,7 +485,7 @@ export function NotePane({ noteId, trash, backLabel, onBack, onTogglePin, onTras
         {sticky && note?.deletedAt && <p className="note-empty">Ta notatka jest w koszu.</p>}
         {!trash && locked && (
           <div className="note-notice" role="status">
-            <span>Ta notatka ma elementy, których edytor nie obsługuje. Edycja może je usunąć.</span>
+            <span>Część tej notatki może zniknąć przy edycji.</span>
             <button type="button" className="text-button" onClick={() => setUnlocked(noteId)}>
               Edytuj mimo to
             </button>
@@ -435,6 +499,11 @@ export function NotePane({ noteId, trash, backLabel, onBack, onTogglePin, onTras
         <button type="button" className="icon-button glass dock-compose narrow-only" aria-label="Nowa notatka" onClick={onCompose}>
           <ComposeIcon />
         </button>
+      )}
+      {toast > 0 && (
+        <div key={toast} className="toast" role="status" onAnimationEnd={() => setToast(0)}>
+          Skopiowano
+        </div>
       )}
       <ImageViewer image={viewer} onClose={() => setViewer(null)} />
       <ConfirmDialog

@@ -133,7 +133,12 @@ export function TableControls({ editor, scroller }: { editor: Editor | null; scr
       frame = requestAnimationFrame(() => {
         const next = measure(editor, scroller);
         setLayout(next);
-        if (!next) setConfirming(false);
+        if (!next) {
+          setConfirming(false);
+          setMenu(null);
+          setDrag(null);
+          gesture.current = null;
+        }
       });
     };
     editor.on("transaction", update);
@@ -267,7 +272,7 @@ export function TableControls({ editor, scroller }: { editor: Editor | null; scr
       type="button"
       className={`table-handle table-handle-${kind}`}
       aria-label={kind === "row" ? "Opcje wiersza" : "Opcje kolumny"}
-      title="Kliknij po opcje, przeciągnij, aby przenieść"
+      title={kind === "row" ? "Opcje wiersza" : "Opcje kolumny"}
       aria-expanded={active === kind}
       data-dragging={drag?.kind === kind || undefined}
       style={kind === "row" ? { top: rowTop, left: Math.max(0, table.left - 18) } : { top: table.top - 18, left: columnLeft }}

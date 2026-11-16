@@ -3,9 +3,9 @@ import { ApiError, api } from "../lib/api.ts";
 import { CloseIcon } from "./icons.tsx";
 import { postHost, useHostTheme } from "./Sticky.tsx";
 const ERRORS: Record<string, string> = {
-  wrong_password: "Nieprawidłowe hasło.",
-  too_many_attempts: "Za dużo prób. Spróbuj ponownie za 15 minut.",
-  server_password_not_configured: "Serwer nie ma ustawionego hasła (APP_PASSWORD).",
+  wrong_password: "Złe hasło",
+  too_many_attempts: "Za dużo prób, spróbuj za 15 minut",
+  server_password_not_configured: "Serwer nie ma hasła",
 };
 
 export function Login({ onSignedIn }: { onSignedIn: () => void }) {
@@ -32,7 +32,7 @@ export function Login({ onSignedIn }: { onSignedIn: () => void }) {
     <main className="login">
       {sticky && (
         <header className="sticky-bar" onPointerDown={(event) => event.target === event.currentTarget && postHost({ type: "drag" })}>
-          <button type="button" className="sticky-close" aria-label="Zamknij karteczkę" onClick={() => postHost({ type: "close" })}>
+          <button type="button" className="sticky-button" aria-label="Zamknij karteczkę" onClick={() => postHost({ type: "close" })}>
             <CloseIcon />
           </button>
         </header>

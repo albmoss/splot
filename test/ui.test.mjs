@@ -239,7 +239,7 @@ def run_engine(browser_name):
         page.wait_for_timeout(70)
         mid_open = page.evaluate("""() => {
             const d = document.querySelector('.modal-settings');
-            return { open: d.open, transform: getComputedStyle(d).transform };
+            return { open: d.open, transform: getComputedStyle(d.querySelector('.modal-body')).transform };
         }""")
         assert mid_open["open"] is True
         assert tx_y(mid_open["transform"]) > 1.0, f"{browser_name}: expected opening slide animation, got {mid_open}"
@@ -252,7 +252,7 @@ def run_engine(browser_name):
             const usageRes = await fetch('/api/usage');
             const usage = await usageRes.json();
             return {
-                transform: getComputedStyle(d).transform,
+                transform: getComputedStyle(d.querySelector('.modal-body')).transform,
                 limitBytes: usage.limitBytes,
                 usageText: document.querySelector('.usage-row')?.textContent || '',
                 rect: d.getBoundingClientRect().toJSON(),
@@ -303,7 +303,7 @@ def run_engine(browser_name):
                 open: d.open,
                 dataOpen: d.getAttribute('data-open'),
                 hasBody: Boolean(d.querySelector('.modal-body')),
-                transform: getComputedStyle(d).transform,
+                transform: d.querySelector('.modal-body') ? getComputedStyle(d.querySelector('.modal-body')).transform : 'none',
             };
         }""")
         assert mid_close["open"] is True and mid_close["dataOpen"] is None and mid_close["hasBody"] is True, f"{browser_name}: mid-close invalid {mid_close}"
@@ -343,7 +343,7 @@ def run_engine(browser_name):
             assert controlled, "Expected SW to control the page after reload"
             page.click('button[aria-label="Ustawienia"]')
             page.wait_for_selector('.modal-settings[data-open="true"]', timeout=5000)
-            update_btn = page.locator('.modal-settings .settings-card button.settings-action', has_text="Dostępna aktualizacja")
+            update_btn = page.locator('.modal-settings .settings-card button.settings-action', has_text="Aktualizuj aplikację")
             try:
                 update_btn.wait_for(state="visible", timeout=5000)
             except Exception:
@@ -366,7 +366,7 @@ def run_engine(browser_name):
             page.click('button[aria-label="Ustawienia"]')
             page.wait_for_selector('.modal-settings[data-open="true"]', timeout=5000)
             page.wait_for_timeout(250)
-            assert page.locator('.modal-settings .settings-card button.settings-action', has_text="Dostępna aktualizacja").count() == 0, "Expected update banner to disappear after reload"
+            assert page.locator('.modal-settings .settings-card button.settings-action', has_text="Aktualizuj aplikację").count() == 0, "Expected update banner to disappear after reload"
             page.click('.modal-settings .modal-header button')
             page.wait_for_timeout(320)
 
