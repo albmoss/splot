@@ -11,7 +11,7 @@ import { flushDraft } from "../lib/notes.ts";
 import { sync } from "../lib/sync.ts";
 import { addFiles, FileTooLargeError, noteFiles } from "../lib/files.ts";
 import { editorExtensions, IMAGE_OPEN_EVENT, markdownSignature, TAG_TAP_EVENT } from "./editor.ts";
-import { BackIcon, ChecklistIcon, CopyIcon, HistoryIcon, MoreIcon, PinIcon, RestoreIcon, ShareIcon, TrashIcon, UnpinIcon } from "./icons.tsx";
+import { BackIcon, ChecklistIcon, CloseIcon, ComposeIcon, CopyIcon, HistoryIcon, MoreIcon, PinIcon, RestoreIcon, ShareIcon, StickyIcon, TrashIcon, UnpinIcon } from "./icons.tsx";
 import { EmptyCreate } from "./EmptyCreate.tsx";
 import { FormatBar } from "./FormatBar.tsx";
 import { ImageViewer } from "./ImageViewer.tsx";
@@ -38,6 +38,7 @@ function moveCheckedDown(editor: Editor) {
 }
 
 const canShare = typeof navigator.share === "function";
+const canPinToDesktop = /Windows/.test(navigator.userAgent) && !window.chrome?.webview;
 
 function shareNote(markdown: string, files: File[]) {
   const data: ShareData = { title: noteTitle(markdown), text: shareText(markdown) };
@@ -93,9 +94,11 @@ interface NotePaneProps {
   onHistory: (id: string) => void;
   onTag: (tag: string) => void;
   onCreate?: () => void;
+  onCompose?: () => void;
+  sticky?: { drag: () => void; close: () => void };
 }
 
-export function NotePane({ noteId, trash, backLabel, onBack, onTogglePin, onTrash, onRestore, onPurge, onHistory, onTag, onCreate }: NotePaneProps) {
+export function NotePane({ noteId, trash, backLabel, onBack, onTogglePin, onTrash, onRestore, onPurge, onHistory, onTag, onCreate, onCompose, sticky }: NotePaneProps) {
   const note = useLiveQuery(() => (noteId ? db.notes.get(noteId) : undefined), [noteId]);
   const loadedId = useRef<string | null>(null);
   const lastBody = useRef("");
@@ -273,9 +276,16 @@ export function NotePane({ noteId, trash, backLabel, onBack, onTogglePin, onTras
   }
 
   return (
-    <div className="note-pane" data-focused={focused || undefined}>
+    <div className="note-pane" data-focused={focused || undefined} data-sticky={sticky ? "" : undefined}>
+      {sticky ? (
+        <header className="sticky-bar" onPointerDown={(event) => event.target === event.currentTarget && sticky.drag()}>
+          <button type="button" className="sticky-close" aria-label="Zamknij karteczkę" onClick={sticky.close}>
+            <CloseIcon />
+          </button>
+        </header>
+      ) : (
       <header className="note-toolbar">
-        <button type="button" className="nav-back narrow-only" onClick={onBack}>
+        <button type="button" className="nav-back glass narrow-only" aria-label={backLabel} onClick={onBack}>
           <BackIcon />
           <span>{backLabel}</span>
         </button>
@@ -293,11 +303,11 @@ export function NotePane({ noteId, trash, backLabel, onBack, onTogglePin, onTras
           ) : (
             <>
               {focused && (
-                <button type="button" className="text-button narrow-only" onClick={() => editor?.commands.blur()}>
+                <button type="button" className="text-button glass narrow-only" onClick={() => editor?.commands.blur()}>
                   Gotowe
                 </button>
               )}
-              <button type="button" className="icon-button more-button" aria-label="Więcej" popoverTarget="note-menu">
+              <button type="button" className="icon-button glass more-button" aria-label="Więcej" popoverTarget="note-menu">
                 <MoreIcon />
               </button>
               <div
@@ -373,6 +383,20 @@ export function NotePane({ noteId, trash, backLabel, onBack, onTogglePin, onTras
                   <HistoryIcon />
                   <span>Historia zmian</span>
                 </button>
+                {canPinToDesktop && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      closeMenu();
+                      flush();
+                      location.href = `notatki-desk://open?note=${noteId}`;
+                    }}
+                  >
+                    <StickyIcon />
+                    <span>Karteczka na pulpicie</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   role="menuitem"
@@ -391,8 +415,10 @@ export function NotePane({ noteId, trash, backLabel, onBack, onTogglePin, onTras
           )}
         </div>
       </header>
+      )}
       <div className="note-scroll" ref={setScroller}>
-        {note && <p className="note-date">{fullDate(note.editedAt)}</p>}
+        {note && !sticky && <p className="note-date">{fullDate(note.editedAt)}</p>}
+        {sticky && note?.deletedAt && <p className="note-empty">Ta notatka jest w koszu.</p>}
         {!trash && locked && (
           <div className="note-notice" role="status">
             <span>Ta notatka ma elementy, których edytor nie obsługuje. Edycja może je usunąć.</span>
@@ -404,7 +430,12 @@ export function NotePane({ noteId, trash, backLabel, onBack, onTogglePin, onTras
         <EditorContent editor={editor} className="note-content" />
         {!trash && <TableControls editor={editor} scroller={scrollEl} />}
       </div>
-      {!trash && <FormatBar editor={editor} disabled={locked} variant="dock" onAttach={attach} />}
+      {!trash && !sticky && <FormatBar editor={editor} disabled={locked} variant="dock" onAttach={attach} />}
+      {!trash && !sticky && onCompose && (
+        <button type="button" className="icon-button glass dock-compose narrow-only" aria-label="Nowa notatka" onClick={onCompose}>
+          <ComposeIcon />
+        </button>
+      )}
       <ImageViewer image={viewer} onClose={() => setViewer(null)} />
       <ConfirmDialog
         open={attachError !== null}

@@ -15,7 +15,6 @@ import {
   TrashIcon,
   UnpinIcon,
 } from "./icons.tsx";
-import { EmptyCreate } from "./EmptyCreate.tsx";
 import { NoteRow } from "./NoteRow.tsx";
 
 export type ListMode = "notes" | "trash";
@@ -115,17 +114,15 @@ export function NoteList(props: NoteListProps) {
     <div className="list-pane">
       <header className="list-header">
         <div className="list-toolbar">
-          {mode === "trash" ? (
-            <button type="button" className="nav-back" onClick={() => props.onMode("notes")}>
+          {mode === "trash" && (
+            <button type="button" className="nav-back glass" aria-label="Notatki" onClick={() => props.onMode("notes")}>
               <BackIcon />
               <span>Notatki</span>
             </button>
-          ) : (
-            <span />
           )}
           <h1 className="large-title">{mode === "trash" ? "Ostatnio usunięte" : "Notatki"}</h1>
           <div className="toolbar-actions">
-            <button type="button" className="icon-button" aria-label="Ustawienia" onClick={props.onSettings}>
+            <button type="button" className="icon-button glass" aria-label="Ustawienia" onClick={props.onSettings}>
               <SettingsIcon />
             </button>
             {mode === "notes" && (
@@ -135,7 +132,7 @@ export function NoteList(props: NoteListProps) {
             )}
           </div>
         </div>
-        <label className="search">
+        <label className="search wide-only">
           <SearchIcon />
           <input
             ref={props.searchRef}
@@ -172,17 +169,9 @@ export function NoteList(props: NoteListProps) {
         <p className="list-caption">Notatki znikają na zawsze po 30 dniach w koszu.</p>
       )}
 
-      {notes.length === 0 &&
-        (mode === "notes" && !searching ? (
-          <>
-            <div className="narrow-only">
-              <EmptyCreate onCreate={props.onCompose} />
-            </div>
-            <p className="list-empty wide-only">Brak notatek</p>
-          </>
-        ) : (
-          <p className="list-empty">{searching ? "Brak wyników" : "Kosz jest pusty"}</p>
-        ))}
+      {notes.length === 0 && (
+        <p className="list-empty">{searching ? "Brak wyników" : mode === "trash" ? "Kosz jest pusty" : "Brak notatek"}</p>
+      )}
 
       {groups.map(
         (group) =>
@@ -223,13 +212,13 @@ export function NoteList(props: NoteListProps) {
           ),
       )}
 
-      {mode === "notes" && !searching && (
+      {mode === "notes" && !searching && props.trashCount > 0 && (
         <ul className="card trash-link-card">
           <li>
             <button type="button" className="trash-link" onClick={() => props.onMode("trash")}>
               <TrashIcon />
               <span>Ostatnio usunięte</span>
-              <span className="trash-count">{props.trashCount || ""}</span>
+              <span className="trash-count">{props.trashCount}</span>
             </button>
           </li>
         </ul>
@@ -267,12 +256,24 @@ export function NoteList(props: NoteListProps) {
     </div>
 
     <footer className="list-footer">
-      <span className="footer-status">
+      <span className="footer-status wide-only">
         <span>{count}</span>
         {sync && <span className="sync-note">{sync}</span>}
       </span>
+      <label className="search glass narrow-only">
+        <SearchIcon />
+        <input
+          type="search"
+          placeholder="Szukaj"
+          value={query}
+          onChange={(e) => props.onQuery(e.target.value)}
+          enterKeyHint="search"
+          autoComplete="off"
+          aria-label="Szukaj w notatkach"
+        />
+      </label>
       {mode === "notes" && (
-        <button type="button" className="icon-button narrow-only" aria-label="Nowa notatka" onClick={props.onCompose}>
+        <button type="button" className="icon-button glass narrow-only" aria-label="Nowa notatka" onClick={props.onCompose}>
           <ComposeIcon />
         </button>
       )}

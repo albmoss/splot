@@ -183,6 +183,13 @@ export const CloseIcon = (p: IconProps) => (
   </Icon>
 );
 
+export const StickyIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M5.5 4.5h13a1 1 0 0 1 1 1V14l-5.5 5.5H5.5a1 1 0 0 1-1-1v-13a1 1 0 0 1 1-1Z" />
+    <path d="M19.5 14H15a1 1 0 0 0-1 1v4.5" />
+  </Icon>
+);
+
 export const ColumnBeforeIcon = (p: IconProps) => (
   <Icon {...p}>
     <rect x="12" y="4" width="8" height="16" rx="1.5" />

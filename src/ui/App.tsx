@@ -13,6 +13,7 @@ import { ConfirmDialog } from "./Modal.tsx";
 import { NoteList, type ListMode } from "./NoteList.tsx";
 import { NotePane } from "./NotePane.tsx";
 import { SettingsDialog } from "./SettingsDialog.tsx";
+import { Sticky } from "./Sticky.tsx";
 
 const SIGNED_IN_KEY = "notatki.signedIn";
 const WIDE_QUERY = "(min-width: 760px)";
@@ -61,6 +62,8 @@ export function App() {
 
   if (auth === "checking") return null;
   if (auth === "out") return <Login onSignedIn={() => setAuth("in")} />;
+  const sticky = new URLSearchParams(location.search).get("sticky");
+  if (sticky) return <Sticky param={sticky} />;
   return <Workspace />;
 }
 
@@ -366,6 +369,7 @@ function Workspace() {
               onPurge={purge}
               onHistory={setHistoryFor}
               onCreate={mode === "notes" && active.length === 0 ? () => void compose() : undefined}
+              onCompose={mode === "notes" ? () => void compose() : undefined}
               onTag={(next) => {
                 setQuery("");
                 setTag(next);

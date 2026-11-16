@@ -43,6 +43,9 @@
   --danger: light-dark(#ff3b30, #ff453a);
   --chrome: light-dark(#f2f2f7d9, #000000c7);
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --glass: light-dark(#ffffffc4, #2c2c2ec4);
+  --glass-edge: light-dark(#0000000d, #ffffff1f);
+  --glass-shadow: 0 4px 16px light-dark(#0000001a, #00000073);
 
   --safe-top: env(safe-area-inset-top, 0px);
   --safe-bottom: env(safe-area-inset-bottom, 0px);
@@ -360,40 +363,34 @@ textarea {
 
 .list-toolbar {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  min-block-size: 44px;
-  margin-inline: -8px;
+  gap: 8px;
+  min-block-size: 52px;
+  margin-block: 6px 10px;
 }
 
 .list-toolbar > .large-title {
-  order: 3;
-  flex-basis: 100%;
-  padding-inline: 8px;
-}
-
-[data-layout="wide"] .list-toolbar {
-  flex-wrap: nowrap;
-  gap: 4px;
-  min-block-size: 52px;
-  margin-block-end: 6px;
-  margin-inline: 0 -8px;
-}
-
-[data-layout="wide"] .list-toolbar > span:empty {
-  display: none;
-}
-
-[data-layout="wide"] .list-toolbar > .large-title {
-  order: 0;
   flex: 1 1 auto;
   min-inline-size: 0;
   margin: 0;
-  padding-inline: 4px 0;
-  font-size: 22px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+[data-layout="narrow"] .list-toolbar > .nav-back + .large-title {
+  font-size: 28px;
+}
+
+[data-layout="wide"] .list-toolbar {
+  gap: 4px;
+  margin-block: 0 6px;
+  margin-inline: 0 -8px;
+}
+
+[data-layout="wide"] .list-toolbar > .large-title {
+  padding-inline: 4px 0;
+  font-size: 22px;
 }
 
 [data-layout="wide"] .list-toolbar > .nav-back + .large-title {
@@ -493,7 +490,8 @@ textarea {
 }
 
 .list-empty {
-  margin-block-start: 48px;
+  margin: auto 4px;
+  padding-block-end: 64px;
   text-align: center;
   font-size: 17px;
 }
@@ -745,71 +743,38 @@ textarea {
 
 .list-footer {
   position: absolute;
-  inset-inline: 0;
-  inset-block-end: 0;
+  inset-inline: max(16px, var(--safe-left)) max(16px, var(--safe-right));
+  inset-block-end: max(16px, calc(var(--safe-bottom) - 6px));
   display: flex;
   align-items: center;
-  justify-content: center;
-  min-block-size: calc(52px + var(--safe-bottom));
-  padding: 4px max(12px, var(--safe-right)) var(--safe-bottom) max(12px, var(--safe-left));
-  background: var(--chrome);
-  backdrop-filter: blur(20px) saturate(180%);
-  -webkit-backdrop-filter: blur(20px) saturate(180%);
-  border-block-start: 0.5px solid transparent;
+  gap: 10px;
   z-index: 5;
 }
 
-@supports (animation-timeline: scroll()) {
-  [data-layout="narrow"] .list-view {
-    timeline-scope: --list;
-  }
-
-  [data-layout="narrow"] .list-pane {
-    scroll-timeline: --list y;
-  }
-
-  [data-layout="narrow"] .list-footer {
-    animation: footer-edge linear both;
-    animation-timeline: --list;
-  }
-
-  @keyframes footer-edge {
-    from,
-    98% {
-      border-block-start-color: var(--separator);
-    }
-    to {
-      border-block-start-color: transparent;
-    }
-  }
+.list-footer .search {
+  flex: 1;
+  block-size: 48px;
+  padding-inline: 16px;
+  border-radius: 24px;
 }
 
-[data-layout="narrow"] .list-footer .icon-button {
-  position: absolute;
-  inset-inline-end: max(8px, var(--safe-right));
-  inset-block-start: 4px;
+.list-footer .icon-button {
+  flex: none;
+  inline-size: 48px;
+  block-size: 48px;
 }
 
 [data-layout="wide"] .list-footer {
   position: static;
   flex-shrink: 0;
-  justify-content: flex-start;
   min-block-size: 36px;
   padding: 0 16px;
   background: var(--bg);
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
 }
 
 .footer-status {
   display: grid;
-  justify-items: center;
   font-size: 12px;
-  color: var(--text);
-}
-
-[data-layout="wide"] .footer-status {
-  justify-items: start;
   color: var(--muted);
 }
 
@@ -817,10 +782,40 @@ textarea {
   color: var(--muted);
 }
 
+[data-layout="narrow"] .glass {
+  background: var(--glass);
+  backdrop-filter: blur(16px) saturate(180%);
+  -webkit-backdrop-filter: blur(16px) saturate(180%);
+  box-shadow: var(--glass-shadow), 0 0 0 0.5px var(--glass-edge);
+}
+
+[data-layout="narrow"] .nav-back.glass {
+  justify-content: center;
+  inline-size: 44px;
+  block-size: 44px;
+  padding: 0;
+  border-radius: 50%;
+}
+
+[data-layout="narrow"] .nav-back.glass span {
+  display: none;
+}
+
+[data-layout="narrow"] .text-button.glass {
+  padding-inline: 16px;
+  border-radius: 22px;
+  font-weight: 600;
+}
+
 @media (prefers-reduced-transparency: reduce) {
-  .list-footer,
+  [data-layout="narrow"] .glass,
+  [data-layout="narrow"] .format-dock {
+    background: var(--card);
+    backdrop-filter: none;
+  }
+
   .note-toolbar {
-    background: var(--bg);
+    background: var(--paper);
     backdrop-filter: none;
   }
 }
@@ -867,8 +862,17 @@ textarea {
   padding-inline: clamp(24px, 6vw, 72px);
 }
 
+[data-layout="narrow"] .note-toolbar {
+  gap: 10px;
+  padding: var(--safe-top) max(16px, var(--safe-right)) 8px max(16px, var(--safe-left));
+  min-block-size: calc(60px + var(--safe-top));
+  background: linear-gradient(var(--paper) 60%, transparent);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
 [data-layout="narrow"] .note-scroll {
-  padding-block-end: calc(40vh + 56px + var(--safe-bottom));
+  padding-block: calc(60px + var(--safe-top)) calc(40vh + 72px + var(--safe-bottom));
 }
 
 .note-scroll > * {
@@ -1037,19 +1041,76 @@ textarea {
 
 .format-dock {
   position: absolute;
-  inset-inline: 0;
-  inset-block-end: 0;
+  inset-inline-start: max(16px, var(--safe-left));
+  inset-block-end: max(16px, calc(var(--safe-bottom) - 6px));
   z-index: 3;
-  justify-content: space-around;
-  padding: 2px max(16px, var(--safe-right)) calc(2px + var(--safe-bottom)) max(16px, var(--safe-left));
-  background: light-dark(#ffffffd9, #000000c7);
-  backdrop-filter: blur(20px) saturate(180%);
-  -webkit-backdrop-filter: blur(20px) saturate(180%);
-  border-block-start: 0.5px solid var(--separator);
+  gap: 0;
+  padding: 2px 6px;
+  border-radius: 24px;
+  background: var(--glass);
+  backdrop-filter: blur(16px) saturate(180%);
+  -webkit-backdrop-filter: blur(16px) saturate(180%);
+  box-shadow: var(--glass-shadow), 0 0 0 0.5px var(--glass-edge);
 }
 
-.note-pane[data-focused] .format-dock {
-  padding-block-end: 2px;
+.dock-compose {
+  position: absolute;
+  inset-inline-end: max(16px, var(--safe-right));
+  inset-block-end: max(16px, calc(var(--safe-bottom) - 6px));
+  z-index: 3;
+  inline-size: 48px;
+  block-size: 48px;
+}
+
+.note-pane[data-focused] :is(.format-dock, .dock-compose) {
+  inset-block-end: 8px;
+}
+
+.sticky-bar {
+  position: absolute;
+  inset: 0 0 auto;
+  z-index: 3;
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  block-size: 28px;
+  padding-inline: 4px;
+  background: var(--paper);
+  user-select: none;
+}
+
+.sticky-close {
+  display: grid;
+  place-items: center;
+  inline-size: 24px;
+  block-size: 24px;
+  border-radius: 50%;
+  color: var(--muted);
+  opacity: 0;
+  transition: opacity 120ms;
+}
+
+.sticky-close svg {
+  inline-size: 12px;
+  block-size: 12px;
+}
+
+.note-pane[data-sticky]:hover .sticky-close,
+.sticky-close:focus-visible {
+  opacity: 1;
+}
+
+.sticky-close:hover {
+  background: var(--fill);
+  color: var(--text);
+}
+
+.note-pane[data-sticky] .note-scroll {
+  padding: 28px 16px 16px;
+}
+
+.note-pane[data-sticky] .note-editor h1 {
+  font-size: 22px;
 }
 
 .format-panel {
