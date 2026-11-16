@@ -92,7 +92,7 @@ curl -X POST "$NOTES_URL/api/v1/files" \
   --data-binary @paragon.jpg
 ```
 
-The answer is `201` with `{ "file": { "id", "name", "mime", "size", "url" }, "markdown": "![paragon.jpg](/api/files/<id>)" }`. Limits: 50 MB per file (`413 file_too_large`), 8 GB for all files together (`507 storage_full`) and a monthly cap on uploads and downloads that keeps the notebook inside the free Cloudflare plan (`429 monthly_limit`). The request needs a `Content-Length` header, which `curl --data-binary` sends. `GET` supports `Range`. Files that no note or saved version mentions are deleted after a day.
+The answer is `201` with `{ "file": { "id", "name", "mime", "size", "url" }, "markdown": "![paragon.jpg](/api/files/<id>)" }`. Limits: 50 MB per file (`413 file_too_large`), 9 GB for all files together (`507 storage_full`) and a monthly cap on uploads and downloads that keeps the notebook inside the free Cloudflare plan (`429 monthly_limit`). The request needs a `Content-Length` header, which `curl --data-binary` sends. `GET` supports `Range`. Files that no note or saved version mentions are deleted after a day.
 
 ## Other endpoints
 
