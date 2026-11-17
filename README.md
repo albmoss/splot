@@ -3,12 +3,14 @@
 A small notes app in the spirit of Apple Notes. One installable web app for iPhone, Windows and the browser, synced through a single Cloudflare Durable Object.
 
 - First line is the title, autosave while typing, search, pinning, `#tags`, checklists
+- Lists: to-do notes that show their progress and move checked items to the bottom
+- Inspiration board: photos, links and short notes in a grid, readable by agents through the API
 - Works offline: edits are stored in IndexedDB and synced when the network returns
 - Last write wins; the overwritten version is kept in the note history
 - Version history with restore, trash that empties itself after 30 days
 - Light and dark theme from the system setting
 - Token-based API for AI agents ([docs/api.md](docs/api.md))
-- No analytics, no third-party requests
+- No analytics, no third-party requests from the app (a link preview on the board is fetched by the server, only when asked)
 
 ## Stack
 

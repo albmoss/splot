@@ -1,4 +1,4 @@
-import type { ApiTokenInfo, FileUsage, NoteRecord, NoteVersion, SyncRequest, SyncResponse, TokenScope } from "../../shared/types.ts";
+import type { ApiTokenInfo, FileUsage, LinkPreview, NoteRecord, NoteVersion, SyncRequest, SyncResponse, TokenScope } from "../../shared/types.ts";
 
 export class ApiError extends Error {
   readonly status: number;
@@ -39,4 +39,5 @@ export const api = {
     call<{ token: ApiTokenInfo; secret: string }>("POST", "/tokens", { name, scope }),
   revokeToken: (id: string) => call<{ ok: true }>("DELETE", `/tokens/${id}`),
   usage: () => call<FileUsage>("GET", "/usage"),
+  preview: (url: string) => call<LinkPreview>("POST", "/preview", { url }),
 };

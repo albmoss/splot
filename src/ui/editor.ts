@@ -1,4 +1,4 @@
-import { Extension, type AnyExtension } from "@tiptap/core";
+import { Extension, type AnyExtension, type Editor } from "@tiptap/core";
 import Image from "@tiptap/extension-image";
 import { TaskItem, TaskList } from "@tiptap/extension-list";
 import { TableCell, TableHeader, TableKit } from "@tiptap/extension-table";
@@ -10,7 +10,10 @@ import type { Node as PMNode } from "@tiptap/pm/model";
 import StarterKit from "@tiptap/starter-kit";
 
 import { TAG_RE } from "../../shared/text.ts";
+import type { NoteKind } from "../../shared/types.ts";
 import { cachedFileUrl, fileId, resolveFileUrl } from "../lib/files.ts";
+
+export const TASK_TOGGLE = "taskToggle";
 
 function toggleTask(view: EditorView, event: Event) {
   const input = event.target;
@@ -26,7 +29,7 @@ function toggleTask(view: EditorView, event: Event) {
   for (let depth = $pos.depth; depth > 0; depth--) {
     const node = $pos.node(depth);
     if (node.type.name !== "taskItem") continue;
-    view.dispatch(view.state.tr.setNodeMarkup($pos.before(depth), undefined, { ...node.attrs, checked: input.checked }));
+    view.dispatch(view.state.tr.setNodeMarkup($pos.before(depth), undefined, { ...node.attrs, checked: input.checked }).setMeta(TASK_TOGGLE, true));
     return;
   }
 }
@@ -160,6 +163,33 @@ const TagHighlight = Extension.create({
   },
 });
 
+interface KindStorage {
+  kind: NoteKind;
+}
+
+export function setEditorKind(editor: Editor, kind: NoteKind) {
+  (editor.storage as unknown as Record<string, KindStorage>).noteKind.kind = kind;
+}
+
+const NoteKindMode = Extension.create<object, KindStorage>({
+  name: "noteKind",
+  priority: 1000,
+  addStorage: () => ({ kind: "note" }),
+  addKeyboardShortcuts() {
+    return {
+      Enter: ({ editor }) => {
+        if (this.storage.kind !== "list") return false;
+        const { $from, empty } = editor.state.selection;
+        const block = $from.parent;
+        if (!empty || $from.depth !== 1 || !block.isTextblock || block.type.name === "codeBlock") return false;
+        if (!block.content.size) return $from.index(0) > 0 ? editor.commands.toggleTaskList() : false;
+        if ($from.parentOffset !== block.content.size) return false;
+        return editor.chain().splitBlock().toggleTaskList().run();
+      },
+    };
+  },
+});
+
 export function editorExtensions(placeholder: string): AnyExtension[] {
   return [
     StarterKit.configure({
@@ -175,7 +205,13 @@ export function editorExtensions(placeholder: string): AnyExtension[] {
     TableCell.extend(CellParagraphs),
     TableHeader.extend(CellParagraphs),
     NoteImage,
-    Placeholder.configure({ placeholder }),
+    Placeholder.configure({
+      placeholder: ({ editor }) => {
+        const { kind } = (editor.storage as unknown as Record<string, KindStorage>).noteKind;
+        return kind === "list" ? "Nowa lista" : kind === "inspiration" ? "Co się podoba?" : placeholder;
+      },
+    }),
+    NoteKindMode,
     Markdown,
     TagHighlight,
     QuietTasks,

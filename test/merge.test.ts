@@ -35,7 +35,7 @@ test("a remote deletion elsewhere applies", () => {
 });
 
 function record(body: string, folderId: string | null, rev = 1): NoteRecord {
-  return { id: "note-0001", body, pinned: false, tags: [], createdAt: 1, editedAt: 1, updatedAt: 1, deletedAt: null, rev, updatedBy: "user", folderId };
+  return { id: "note-0001", body, pinned: false, tags: [], createdAt: 1, editedAt: 1, updatedAt: 1, deletedAt: null, rev, updatedBy: "user", folderId, kind: "note" };
 }
 
 test("a local folder move survives a remote edit", () => {

@@ -125,6 +125,7 @@ class SyncEngine {
       deletedAt: n.deletedAt,
       baseRev: n.rev,
       folderId: n.folderId ?? null,
+      kind: n.kind,
     }));
     const folders: FolderChange[] = dirtyFolders.map((f) => ({
       id: f.id,

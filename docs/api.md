@@ -33,16 +33,17 @@ Query parameters, all optional:
 | `full=1` | include `body` instead of `snippet` |
 | `trash=1` | list the trash instead |
 | `folder` | only notes in this folder id, or `none` for the default folder |
+| `kind` | only `note`, `list` or `inspiration` (`400 invalid_kind` otherwise) |
 | `limit` | 1 to 500, default 50 |
 
 Response:
 
 ```json
-{ "notes": [ { "id": "…", "title": "Zakupy", "snippet": "mleko", "tags": ["dom"], "pinned": false, "folderId": null,
+{ "notes": [ { "id": "…", "kind": "note", "title": "Zakupy", "snippet": "mleko", "tags": ["dom"], "pinned": false, "folderId": null,
   "createdAt": "2026-11-15T13:26:08.256Z", "editedAt": "…", "updatedAt": "…", "deletedAt": null, "updatedBy": "user:3fa2c1d0" } ] }
 ```
 
-`folderId` is `null` for the default folder ("Notatki"), also when the note's folder was deleted.
+`folderId` is `null` for the default folder ("Notatki"), also when the note's folder was deleted. Notes with `"kind": "list"` also carry `"progress": { "done": 1, "total": 3 }`, counted from their checklist items.
 
 ## Read a note
 
@@ -58,7 +59,7 @@ curl -X POST "$NOTES_URL/api/v1/notes" \
   -d '{"body": "Zakupy\n\n- [ ] mleko\n- [ ] chleb\n\n#dom"}'
 ```
 
-Optional fields: `"pinned": true`, `"folderId": "<folder id>"` (default: the default folder). Returns `201` with the created note.
+Optional fields: `"pinned": true`, `"folderId": "<folder id>"` (default: the default folder), `"kind": "list"` or `"inspiration"` (default: `note`). Returns `201` with the created note.
 
 ## Change a note
 
@@ -77,8 +78,25 @@ Fields, any combination:
 | `pinned` | `true` or `false` |
 | `deleted` | `true` moves to the trash, `false` restores |
 | `folderId` | move to this folder, `null` moves to the default folder |
+| `kind` | `note`, `list` or `inspiration` |
 
 A note in the trash cannot be edited: send `"deleted": false` together with `body` or `append`, otherwise the answer is `409 note_in_trash`.
+
+## Lists
+
+A list is a note with `"kind": "list"`. The app shows it with a checklist icon and its progress, and moves checked items below the open ones. The body is ordinary Markdown: the first line is the title, the items are `- [ ] item` and `- [x] item`. To add an item, `PATCH` with `{"append": "- [ ] masło"}`.
+
+## Inspiration board
+
+Notes with `"kind": "inspiration"` make up the owner's board of things they like: photos, links and short texts. They appear only on the board, never in a folder (`folderId` is ignored for them and `folder=none` leaves them out). Read the whole board with:
+
+```bash
+curl -H "Authorization: Bearer $NOTES_TOKEN" "$NOTES_URL/api/v1/notes?kind=inspiration&full=1&limit=500"
+```
+
+A typical body starts with the owner's own words about what they like, followed by the link. When the owner asked for a preview, the page title sits right above the link and the page description and preview image follow it. Photos are `![name](/api/files/<id>)`; download them as described below to look at them.
+
+Keep what you learn about the owner's taste in one pinned inspiration titled `Gust`. Create it once with `{"body": "Gust\n\n…", "kind": "inspiration", "pinned": true}`, then update it with `PATCH`. The owner reads and corrects it on the board, so look at the current text before you write.
 
 ## Folders
 

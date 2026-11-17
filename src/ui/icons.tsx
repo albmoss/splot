@@ -257,3 +257,47 @@ export const CopyIcon = (p: IconProps) => (
     <path d="M15.5 8.5V6.5a2 2 0 0 0-2-2h-7a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h2" />
   </Icon>
 );
+
+export const BoardIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <rect x="4" y="4" width="7" height="9" rx="1.8" />
+    <rect x="13" y="4" width="7" height="5" rx="1.8" />
+    <rect x="4" y="15" width="7" height="5" rx="1.8" />
+    <rect x="13" y="11" width="7" height="9" rx="1.8" />
+  </Icon>
+);
+
+export const LinkIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M10 14a4.2 4.2 0 0 0 6 0l3-3a4.2 4.2 0 0 0-6-6l-1 1" />
+    <path d="M14 10a4.2 4.2 0 0 0-6 0l-3 3a4.2 4.2 0 0 0 6 6l1-1" />
+  </Icon>
+);
+
+export const PhotoIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <rect x="3.5" y="5" width="17" height="14" rx="2.5" />
+    <circle cx="9" cy="10" r="1.6" />
+    <path d="m20.5 15.5-4.2-4.2a1.2 1.2 0 0 0-1.7 0L7 19" />
+  </Icon>
+);
+
+export const TextIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M5 6.5h14M5 11h14M5 15.5h9" />
+  </Icon>
+);
+
+export const ListPlusIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <circle cx="5" cy="6.5" r="1.9" />
+    <circle cx="5" cy="12.5" r="1.9" />
+    <path d="M9.5 6.5h10M9.5 12.5h5M18 15v6M15 18h6" />
+  </Icon>
+);
+
+export const RenameIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M15.6 4.6a2.1 2.1 0 0 1 3 3L8.2 18l-4 1 1-4z" />
+  </Icon>
+);

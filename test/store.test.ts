@@ -121,7 +121,7 @@ test("a trash date far in the past cannot trigger an immediate purge", () => {
 test("history keeps only the newest versions per note", () => {
   const store = makeStore();
   const t0 = 7_000_000;
-  store.createNote("start", false, null, "agent:test", t0, ID);
+  store.createNote("start", false, null, "note", "agent:test", t0, ID);
   for (let i = 1; i <= MAX_VERSIONS + 5; i++) {
     store.updateNote(ID, { body: `wersja ${i}` }, i % 2 ? "agent:a" : "agent:b", t0 + i);
   }
@@ -247,10 +247,10 @@ test("agent folder filter, counts and unknown folders", () => {
   const store = makeStore();
   const t0 = 11_000_000;
   store.createFolder("Praca", t0, FOLDER);
-  assert.ok(typeof store.createNote("W folderze", false, FOLDER, "agent:t", t0, "note-folder") === "object");
-  store.createNote("Domyślna", false, null, "agent:t", t0 + 1, "note-default");
+  assert.ok(typeof store.createNote("W folderze", false, FOLDER, "note", "agent:t", t0, "note-folder") === "object");
+  store.createNote("Domyślna", false, null, "note", "agent:t", t0 + 1, "note-default");
   store.sync({ since: 0, changes: [{ ...change("note-ghost", "Duch", t0 + 2, 0), folderId: "ghost-folder" }] }, "user:a", t0 + 2);
-  store.createNote("W koszu", false, FOLDER, "agent:t", t0 + 3, "note-trashed");
+  store.createNote("W koszu", false, FOLDER, "note", "agent:t", t0 + 3, "note-trashed");
   store.updateNote("note-trashed", { deleted: true }, "agent:t", t0 + 4);
 
   const ids = (folderId: string | null) => {
@@ -262,7 +262,7 @@ test("agent folder filter, counts and unknown folders", () => {
   assert.equal(ids("ghost-folder"), "unknown_folder");
   assert.deepEqual(store.listFolders().map((f) => ({ ...f })), [{ id: FOLDER, name: "Praca", count: 1 }]);
 
-  assert.equal(store.createNote("x", false, "ghost-folder", "agent:t", t0 + 5, "note-x"), "unknown_folder");
+  assert.equal(store.createNote("x", false, "ghost-folder", "note", "agent:t", t0 + 5, "note-x"), "unknown_folder");
   assert.equal(store.getNote("note-x"), null);
   assert.equal(store.updateNote("note-default", { folderId: "ghost-folder" }, "agent:t", t0 + 5), "unknown_folder");
   const moved = store.updateNote("note-default", { folderId: FOLDER }, "agent:t", t0 + 6);
@@ -275,11 +275,11 @@ test("agent folder filter, counts and unknown folders", () => {
   store.sync({ since: 0, changes: [], folders: [{ ...folder("Praca", t0 + 10_000, t0 + 10_000), createdAt: t0 }] }, "user:a", t0 + 10_000);
   assert.equal(ids(FOLDER), "unknown_folder");
   assert.deepEqual(ids(null), ["note-default", "note-folder", "note-ghost"]);
-  assert.equal(store.createNote("y", false, FOLDER, "agent:t", t0 + 11_000, "note-y"), "unknown_folder");
+  assert.equal(store.createNote("y", false, FOLDER, "note", "agent:t", t0 + 11_000, "note-y"), "unknown_folder");
   assert.equal(store.liveFolderIds().size, 0);
 });
 
-test("an existing notes table gains folder_id once", () => {
+test("an existing notes table gains folder_id and kind once", () => {
   const db = new DatabaseSync(":memory:");
   db.exec(`CREATE TABLE notes (
     id TEXT PRIMARY KEY, body TEXT NOT NULL, pinned INTEGER NOT NULL DEFAULT 0, tags TEXT NOT NULL DEFAULT '[]',
@@ -290,5 +290,39 @@ test("an existing notes table gains folder_id once", () => {
   makeStore(db);
   const store = makeStore(db);
   assert.equal(store.getNote(ID)?.folderId, null);
-  assert.equal(db.prepare("PRAGMA table_info(notes)").all().filter((c) => c.name === "folder_id").length, 1);
+  assert.equal(store.getNote(ID)?.kind, "note");
+  const columns = db.prepare("PRAGMA table_info(notes)").all();
+  assert.equal(columns.filter((c) => c.name === "folder_id").length, 1);
+  assert.equal(columns.filter((c) => c.name === "kind").length, 1);
+});
+
+test("kind survives changes from clients that do not send it, inspirations never sit in a folder", () => {
+  const store = makeStore();
+  const t0 = 12_000_000;
+  store.createFolder("Praca", t0, FOLDER);
+  const list = store.sync({ since: 0, changes: [{ ...change("note-list", "Zakupy\n\n- [ ] mleko", t0, 0), kind: "list", folderId: FOLDER }] }, "user:a", t0);
+  assert.equal(list.notes[0].kind, "list");
+  const rev = list.notes[0].rev;
+  const edited = store.sync({ since: rev, changes: [change("note-list", "Zakupy\n\n- [x] mleko", t0 + 1, rev)] }, "user:old", t0 + 1);
+  assert.equal(edited.notes[0].kind, "list");
+  assert.equal(edited.notes[0].folderId, FOLDER);
+
+  const idea = store.sync({ since: 0, changes: [{ ...change("note-idea", "https://example.com", t0 + 2, 0), kind: "inspiration", folderId: FOLDER }] }, "user:a", t0 + 2);
+  assert.equal(idea.notes.find((n) => n.id === "note-idea")?.folderId, null);
+  store.createNote("Gust", true, null, "inspiration", "agent:t", t0 + 3, "note-taste");
+  store.createNote("Zwykła", false, null, "note", "agent:t", t0 + 4, "note-plain");
+
+  const ids = (query: Parameters<Store["listNotes"]>[0]) => {
+    const notes = store.listNotes(query);
+    return notes === "unknown_folder" ? notes : notes.map((n) => n.id).sort();
+  };
+  assert.deepEqual(ids({ kind: "inspiration" }), ["note-idea", "note-taste"]);
+  assert.deepEqual(ids({ kind: "list" }), ["note-list"]);
+  assert.deepEqual(ids({ folder: null }), ["note-plain"]);
+  const moved = store.updateNote("note-taste", { folderId: FOLDER }, "agent:t", t0 + 5);
+  assert.equal(typeof moved === "object" && moved.folderId, null);
+  const converted = store.updateNote("note-plain", { kind: "list" }, "agent:t", t0 + 6);
+  assert.equal(typeof converted === "object" && converted.kind, "list");
+  const bad = store.sync({ since: 0, changes: [{ ...change("note-bad", "x", t0 + 7, 0), kind: "board" as never }] }, "user:a", t0 + 7);
+  assert.equal(bad.applied.includes("note-bad"), false);
 });

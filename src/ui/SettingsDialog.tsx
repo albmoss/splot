@@ -33,6 +33,7 @@ export function SettingsDialog({ open, onClose, onLogout }: { open: boolean; onC
   const [revoking, setRevoking] = useState<ApiTokenInfo | null>(null);
   const [usage, setUsage] = useState<FileUsage | null>(null);
   const [tracing, setTracing] = useState(traceEnabled);
+  const [debugTaps, setDebugTaps] = useState(0);
 
   const load = () => {
     api
@@ -88,7 +89,12 @@ export function SettingsDialog({ open, onClose, onLogout }: { open: boolean; onC
 
   return (
     <Modal open={open} onClose={onClose} label="Ustawienia" className="modal-settings">
-      <header className="modal-header">
+      <header
+        className="modal-header"
+        onClick={(event) => {
+          if (!(event.target as Element).closest("button")) setDebugTaps((n) => n + 1);
+        }}
+      >
         <h2>Ustawienia</h2>
         <button type="button" className="icon-button glass" aria-label="Zamknij" onClick={onClose}>
           <CloseIcon />
@@ -219,20 +225,22 @@ export function SettingsDialog({ open, onClose, onLogout }: { open: boolean; onC
         )}
       </section>
 
-      <section className="settings-section">
-        <div className="settings-card">
-          <button
-            type="button"
-            className="settings-action"
-            onClick={() => {
-              setTraceEnabled(!tracing);
-              setTracing(!tracing);
-            }}
-          >
-            {tracing ? "Zatrzymaj zapis gestów" : "Zapisuj gesty"}
-          </button>
-        </div>
-      </section>
+      {(tracing || debugTaps >= 5) && (
+        <section className="settings-section">
+          <div className="settings-card">
+            <button
+              type="button"
+              className="settings-action"
+              onClick={() => {
+                setTraceEnabled(!tracing);
+                setTracing(!tracing);
+              }}
+            >
+              {tracing ? "Zatrzymaj zapis gestów" : "Zapisuj gesty"}
+            </button>
+          </div>
+        </section>
+      )}
 
       <section className="settings-section">
         <div className="settings-card">

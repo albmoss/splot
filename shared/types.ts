@@ -1,3 +1,11 @@
+export type NoteKind = "note" | "list" | "inspiration";
+
+export const NOTE_KINDS: readonly NoteKind[] = ["note", "list", "inspiration"];
+
+export function isNoteKind(value: unknown): value is NoteKind {
+  return typeof value === "string" && (NOTE_KINDS as readonly string[]).includes(value);
+}
+
 export interface NoteRecord {
   id: string;
   body: string;
@@ -10,6 +18,7 @@ export interface NoteRecord {
   rev: number;
   updatedBy: string;
   folderId: string | null;
+  kind: NoteKind;
 }
 
 export interface NoteChange {
@@ -22,6 +31,14 @@ export interface NoteChange {
   deletedAt: number | null;
   baseRev: number;
   folderId?: string | null;
+  kind?: NoteKind;
+}
+
+export interface LinkPreview {
+  url: string;
+  title: string | null;
+  description: string | null;
+  image: string | null;
 }
 
 export const MAX_FOLDER_NAME = 80;

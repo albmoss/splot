@@ -2,6 +2,7 @@ import { useLiveQuery } from "dexie-react-hooks";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { flushSync } from "react-dom";
 import { matchesQuery } from "../../shared/text.ts";
+import type { NoteKind } from "../../shared/types.ts";
 import { api } from "../lib/api.ts";
 import { db, type LocalFolder, type LocalNote } from "../lib/db.ts";
 import { dropDraft } from "../lib/draft.ts";
@@ -10,6 +11,8 @@ import { plural } from "../lib/format.ts";
 import { createNote, discardIfEmpty, flushDraft, moveToTrash, restoreFromTrash, setPinned } from "../lib/notes.ts";
 import { sync, useSyncStatus } from "../lib/sync.ts";
 import { trace, traceState } from "../lib/trace.ts";
+import { AddInspiration } from "./AddInspiration.tsx";
+import { Board } from "./Board.tsx";
 import { FolderNameDialog, MoveDialog } from "./FolderDialogs.tsx";
 import { FolderList, type FolderItem } from "./FolderList.tsx";
 import { HistoryDialog } from "./HistoryDialog.tsx";
@@ -111,6 +114,7 @@ function Workspace() {
   const [confirm, setConfirm] = useState<Confirm | null>(null);
   const [moveFor, setMoveFor] = useState<string | null>(null);
   const [nameDialog, setNameDialog] = useState<NameDialog | null>(null);
+  const [addOpen, setAddOpen] = useState(false);
 
   const stack = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
@@ -137,26 +141,32 @@ function Workspace() {
   const searching = query.trim().length > 0;
   const listScope = showFolders && searching ? ALL : scope;
   const trashMode = scope.kind === "trash";
+  const boardMode = scope.kind === "board" && !showFolders;
 
   const tags = useMemo(() => {
     const set = new Set<string>();
-    for (const note of all) if (!note.deletedAt) for (const t of note.tags) set.add(t);
+    for (const note of all) if (!note.deletedAt && note.kind !== "inspiration") for (const t of note.tags) set.add(t);
     return [...set].sort((a, b) => a.localeCompare(b, "pl"));
   }, [all]);
   const counts = useMemo(() => {
     const byFolder = new Map<string | null, number>();
     let live = 0;
     let trash = 0;
+    let board = 0;
     for (const note of all) {
       if (note.deletedAt !== null) {
         trash++;
+        continue;
+      }
+      if (note.kind === "inspiration") {
+        board++;
         continue;
       }
       live++;
       const folder = folderOf(note, liveIds);
       byFolder.set(folder, (byFolder.get(folder) ?? 0) + 1);
     }
-    return { live, trash, byFolder };
+    return { live, trash, board, byFolder };
   }, [all, liveIds]);
   const folderItems = useMemo<FolderItem[]>(
     () => folders.map((f) => ({ id: f.id, name: f.name, count: counts.byFolder.get(f.id) ?? 0 })),
@@ -414,9 +424,13 @@ function Workspace() {
     traceState({ screen: showFolders ? "folders" : "list", note: selectedId?.slice(0, 8) ?? null, scope: scope.kind, wide, sidebar });
   }, [showFolders, selectedId, scope.kind, wide, sidebar]);
 
-  const compose = async () => {
+  const compose = async (kind: NoteKind = "note") => {
+    if (boardMode && kind !== "list") {
+      setAddOpen(true);
+      return;
+    }
     const folderId = scope.kind === "folder" && !showFolders ? scope.id : null;
-    if (trashMode || showFolders) {
+    if (trashMode || showFolders || boardMode) {
       const next: Scope = folderId === null && folders.length ? { kind: "folder", id: null } : ALL;
       if (!sidebar) {
         if (showFolders) pushNav({ screen: "list", scope: next });
@@ -427,7 +441,7 @@ function Workspace() {
       setScreen("list");
     }
     setQuery("");
-    const id = await createNote("", folderId);
+    const id = await createNote("", folderId, kind);
     justCreated.current = id;
     open(id);
   };
@@ -456,9 +470,9 @@ function Workspace() {
         event.preventDefault();
         searchRef.current?.focus();
         searchRef.current?.select();
-      } else if (mod && event.altKey && event.code === "KeyN") {
+      } else if (mod && event.altKey && (event.code === "KeyN" || event.code === "KeyL")) {
         event.preventDefault();
-        void composeRef.current();
+        void composeRef.current(event.code === "KeyL" ? "list" : "note");
       } else if (event.key === "Escape" && event.target === searchRef.current && searchRef.current?.value) {
         setQuery("");
       } else if (
@@ -481,7 +495,7 @@ function Workspace() {
         const index = list.findIndex((n) => n.id === selectedRef.current);
         const next = Math.min(Math.max(index + (event.key === "ArrowDown" ? 1 : -1), 0), list.length - 1);
         selectRefFn.current(list[next].id);
-        requestAnimationFrame(() => document.querySelector('.row[aria-current="true"]')?.scrollIntoView({ block: "nearest" }));
+        requestAnimationFrame(() => document.querySelector('.list-view [aria-current="true"]')?.scrollIntoView({ block: "nearest" }));
       }
     };
     window.addEventListener("keydown", onKey, true);
@@ -613,6 +627,7 @@ function Workspace() {
       allCount={counts.live}
       defaultCount={counts.byFolder.get(null) ?? 0}
       trashCount={counts.trash}
+      boardCount={counts.board}
       tags={tags}
       onOpen={openScope}
       onSettings={() => setSettingsOpen(true)}
@@ -623,13 +638,33 @@ function Workspace() {
   );
 
   return (
-    <div className="app" data-layout={wide ? "wide" : "narrow"} data-sidebar={sidebar ? "" : undefined}>
+    <div
+      className="app"
+      data-layout={wide ? "wide" : "narrow"}
+      data-sidebar={sidebar ? "" : undefined}
+      data-board={wide && boardMode ? "" : undefined}
+    >
       <div className="status-strip" aria-hidden="true" />
       <div className="stack" ref={stack}>
         {sidebar && <aside className="stack-view folder-view">{folderList(true)}</aside>}
         <section className="stack-view list-view" ref={listView} inert={!wide && selectedId !== null ? true : undefined}>
           {showFolders && !searching ? (
             folderList(false)
+          ) : listScope.kind === "board" ? (
+            <Board
+              searchRef={searchRef}
+              title={title}
+              backLabel={sidebar ? null : "Foldery"}
+              notes={visible}
+              selectedId={selectedId}
+              query={query}
+              onQuery={setQuery}
+              onBack={backToFolders}
+              onOpen={open}
+              onAdd={() => setAddOpen(true)}
+              onTogglePin={(note) => togglePin(note.id, !note.pinned)}
+              onTrash={trashNote}
+            />
           ) : (
             <NoteList
               searchRef={searchRef}
@@ -642,7 +677,8 @@ function Workspace() {
               onQuery={setQuery}
               onBack={backToFolders}
               onOpen={open}
-              onCompose={compose}
+              onCompose={() => void compose()}
+              onComposeList={() => void compose("list")}
               onTogglePin={(note) => togglePin(note.id, !note.pinned)}
               onTrash={trashNote}
               onMove={setMoveFor}
@@ -652,11 +688,19 @@ function Workspace() {
             />
           )}
           <ListFooter
-            count={showFolders ? null : plural(visible.length, "notatka", "notatki", "notatek")}
+            count={
+              showFolders
+                ? null
+                : boardMode
+                  ? plural(visible.length, "inspiracja", "inspiracje", "inspiracji")
+                  : plural(visible.length, "notatka", "notatki", "notatek")
+            }
             sync={statusText(status, pendingCount)}
             query={query}
             onQuery={setQuery}
             onCompose={trashMode && !showFolders ? null : () => void compose()}
+            onComposeList={(trashMode || boardMode) && !showFolders ? null : () => void compose("list")}
+            addLabel={boardMode ? "Dodaj inspirację" : null}
           />
           <div className="stack-dim" aria-hidden="true" />
         </section>
@@ -674,6 +718,7 @@ function Workspace() {
               onRestore={restore}
               onPurge={purge}
               onHistory={setHistoryFor}
+              createLabel={boardMode ? "Dodaj inspirację" : null}
               onCreate={trashMode ? undefined : () => void compose()}
               onCompose={trashMode ? undefined : () => void compose()}
               onTag={(tag) => {
@@ -695,6 +740,15 @@ function Workspace() {
         )}
       </div>
       <HistoryDialog noteId={historyFor} onClose={() => setHistoryFor(null)} />
+      <AddInspiration
+        open={addOpen}
+        onClose={() => setAddOpen(false)}
+        onCreated={(id, edit) => {
+          if (!edit) return;
+          justCreated.current = id;
+          open(id);
+        }}
+      />
       <SettingsDialog open={settingsOpen} onClose={() => setSettingsOpen(false)} onLogout={logout} />
       <MoveDialog
         open={moveFor !== null}

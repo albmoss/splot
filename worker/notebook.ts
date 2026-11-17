@@ -2,9 +2,20 @@ import { DurableObject } from "cloudflare:workers";
 import { Hono, type Context, type MiddlewareHandler } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
-import { DAY_MS, MAX_BODY, normalizeAgentMarkdown, noteSnippet, noteTitle } from "../shared/text.ts";
-import { MAX_FOLDER_NAME, type ApiTokenInfo, type FileUsage, type NoteRecord, type SyncRequest, type TokenScope } from "../shared/types.ts";
+import { DAY_MS, MAX_BODY, normalizeAgentMarkdown, noteSnippet, noteTitle, taskProgress } from "../shared/text.ts";
+import {
+  isNoteKind,
+  MAX_FOLDER_NAME,
+  type ApiTokenInfo,
+  type FileUsage,
+  type LinkPreview,
+  type NoteKind,
+  type NoteRecord,
+  type SyncRequest,
+  type TokenScope,
+} from "../shared/types.ts";
 import { passwordMatches, randomToken, sha256Hex } from "./crypto.ts";
+import { previewUrl, readImage, readPage } from "./preview.ts";
 import { folderName, SESSION_TTL_MS, Store, type NotePatch, type Sql, type StoredFile } from "./store.ts";
 
 const SESSION_COOKIE = "__Host-notatki_session";
@@ -38,6 +49,11 @@ function fileName(value: string | undefined): string {
 
 function fileInfo(file: StoredFile) {
   return { id: file.id, name: file.name, mime: file.mime, size: file.size, url: `/api/files/${file.id}` };
+}
+
+function fileMarkdown(file: StoredFile): string {
+  const label = file.name.replace(/[[\]]/g, "");
+  return /^image\//.test(file.mime) && INLINE_TYPES.test(file.mime) ? `![${label}](/api/files/${file.id})` : `[${label}](/api/files/${file.id})`;
 }
 
 function fileResponse(file: StoredFile, object: R2ObjectBody, ranged: boolean): Response {
@@ -85,8 +101,10 @@ function iso(ms: number | null): string | null {
 function agentNote(note: NoteRecord, full: boolean, folders: ReadonlySet<string>) {
   return {
     id: note.id,
+    kind: note.kind,
     title: noteTitle(note.body),
     ...(full ? { body: note.body } : { snippet: noteSnippet(note.body) }),
+    ...(note.kind === "list" ? { progress: taskProgress(note.body) } : {}),
     tags: note.tags,
     pinned: note.pinned,
     folderId: note.folderId !== null && folders.has(note.folderId) ? note.folderId : null,
@@ -96,6 +114,11 @@ function agentNote(note: NoteRecord, full: boolean, folders: ReadonlySet<string>
     deletedAt: iso(note.deletedAt),
     updatedBy: note.updatedBy,
   };
+}
+
+function kindParam(value: unknown): NoteKind | undefined | "invalid" {
+  if (value === undefined) return undefined;
+  return isNoteKind(value) ? value : "invalid";
 }
 
 async function readJson<T>(c: Context): Promise<T | null> {
@@ -226,34 +249,37 @@ export class Notebook extends DurableObject<Env> {
     const fileBody = bodyLimit({ maxSize: MAX_FILE, onError: (c) => c.json({ error: "file_too_large", maxBytes: MAX_FILE }, 413) });
     app.use("*", (c, next) => (/^\/api(\/v1)?\/files(\/|$)/.test(c.req.path) ? fileBody(c, next) : smallBody(c, next)));
 
+    const putFile = async (
+      id: string,
+      body: ReadableStream | ArrayBuffer | null,
+      length: number,
+      name: string,
+      mime: string,
+    ): Promise<StoredFile | "storage_full" | "monthly_limit"> => {
+      const existing = this.store.getFile(id);
+      if (existing) return existing;
+      if (this.store.fileStats().bytes + this.reservedBytes + length > STORAGE_LIMIT) return "storage_full";
+      if (!this.store.takeR2Operation("write", usageMonth(), R2_WRITE_LIMIT)) return "monthly_limit";
+      this.reservedBytes += length;
+      try {
+        const object = await this.env.FILES.put(id, body, { httpMetadata: { contentType: mime }, customMetadata: { name } });
+        const file = { id, name, mime, size: object.size, createdAt: Date.now() };
+        this.store.addFile(file);
+        return file;
+      } finally {
+        this.reservedBytes -= length;
+      }
+    };
+
     const storeUpload = async (c: Context<AppEnv>, id: string) => {
       const length = Number(c.req.header("Content-Length"));
       if (!Number.isFinite(length)) return c.json({ error: "length_required" }, 411);
       if (length === 0) return c.json({ error: "empty_file" }, 400);
       if (length > MAX_FILE) return c.json({ error: "file_too_large", maxBytes: MAX_FILE }, 413);
-      let file = this.store.getFile(id);
-      if (!file) {
-        if (this.store.fileStats().bytes + this.reservedBytes + length > STORAGE_LIMIT) {
-          return c.json({ error: "storage_full", limitBytes: STORAGE_LIMIT }, 507);
-        }
-        if (!this.store.takeR2Operation("write", usageMonth(), R2_WRITE_LIMIT)) return c.json({ error: "monthly_limit" }, 429);
-        const name = fileName(c.req.header("X-File-Name"));
-        const mime = fileMime(c.req.header("Content-Type"));
-        this.reservedBytes += length;
-        try {
-          const object = await this.env.FILES.put(id, c.req.raw.body, {
-            httpMetadata: { contentType: mime },
-            customMetadata: { name },
-          });
-          file = { id, name, mime, size: object.size, createdAt: Date.now() };
-          this.store.addFile(file);
-        } finally {
-          this.reservedBytes -= length;
-        }
-      }
-      const label = file.name.replace(/[[\]]/g, "");
-      const markdown = /^image\//.test(file.mime) && INLINE_TYPES.test(file.mime) ? `![${label}](/api/files/${file.id})` : `[${label}](/api/files/${file.id})`;
-      return c.json({ file: fileInfo(file), markdown }, 201);
+      const file = await putFile(id, c.req.raw.body, length, fileName(c.req.header("X-File-Name")), fileMime(c.req.header("Content-Type")));
+      if (file === "storage_full") return c.json({ error: "storage_full", limitBytes: STORAGE_LIMIT }, 507);
+      if (file === "monthly_limit") return c.json({ error: "monthly_limit" }, 429);
+      return c.json({ file: fileInfo(file), markdown: fileMarkdown(file) }, 201);
     };
 
     const serveFile = async (c: Context<AppEnv>) => {
@@ -413,6 +439,21 @@ export class Notebook extends DurableObject<Env> {
       return c.json({ ok: true });
     });
 
+    session.post("/preview", async (c) => {
+      const body = await readJson<{ url?: unknown }>(c);
+      const url = previewUrl(body?.url);
+      if (!url) return c.json({ error: "bad_url" }, 400);
+      const page = await readPage(url);
+      const preview: LinkPreview = { url, title: page?.title ?? null, description: page?.description ?? null, image: null };
+      const image = page?.image ? await readImage(page.image) : null;
+      if (image) {
+        const name = `${new URL(url).hostname.replace(/^www\./, "")}.${image.mime.slice(6).replace("jpeg", "jpg")}`;
+        const file = await putFile(crypto.randomUUID(), image.data, image.data.byteLength, name, image.mime);
+        if (typeof file !== "string") preview.image = fileMarkdown(file);
+      }
+      return c.json(preview);
+    });
+
     session.get("/files/:id", serveFile);
 
     const agent = new Hono<AppEnv>();
@@ -422,12 +463,15 @@ export class Notebook extends DurableObject<Env> {
     agent.get("/notes", (c) => {
       const limit = Number(c.req.query("limit") ?? 50);
       const folder = c.req.query("folder");
+      const kind = kindParam(c.req.query("kind"));
+      if (kind === "invalid") return c.json({ error: "invalid_kind" }, 400);
       const notes = this.store.listNotes({
         q: c.req.query("q"),
         tag: c.req.query("tag"),
         trash: c.req.query("trash") === "1",
         limit: Number.isFinite(limit) ? limit : 50,
         folder: folder === "none" ? null : folder,
+        kind,
       });
       if (notes === "unknown_folder") return c.json({ error: "unknown_folder" }, 400);
       const full = c.req.query("full") === "1";
@@ -441,13 +485,15 @@ export class Notebook extends DurableObject<Env> {
     });
 
     agent.post("/notes", async (c) => {
-      const body = await readJson<{ body?: unknown; pinned?: unknown; folderId?: unknown }>(c);
+      const body = await readJson<{ body?: unknown; pinned?: unknown; folderId?: unknown; kind?: unknown }>(c);
       if (typeof body?.body !== "string" || !body.body.trim()) return c.json({ error: "body_required" }, 400);
       const folderId = body.folderId ?? null;
       if (folderId !== null && typeof folderId !== "string") return c.json({ error: "unknown_folder" }, 400);
+      const kind = kindParam(body.kind);
+      if (kind === "invalid") return c.json({ error: "invalid_kind" }, 400);
       const text = normalizeAgentMarkdown(body.body);
       if (text.length > MAX_BODY) return c.json({ error: "body_too_large", maxLength: MAX_BODY }, 413);
-      const note = this.store.createNote(text, body.pinned === true, folderId, author(c), Date.now(), crypto.randomUUID());
+      const note = this.store.createNote(text, body.pinned === true, folderId, kind ?? "note", author(c), Date.now(), crypto.randomUUID());
       if (note === "unknown_folder") return c.json({ error: "unknown_folder" }, 400);
       this.broadcast();
       return c.json({ note: agentNote(note, true, this.store.liveFolderIds()) }, 201);
@@ -465,18 +511,21 @@ export class Notebook extends DurableObject<Env> {
     };
 
     agent.patch("/notes/:id", async (c) => {
-      const body = await readJson<{ body?: unknown; append?: unknown; pinned?: unknown; deleted?: unknown; folderId?: unknown }>(c);
+      const body = await readJson<{ body?: unknown; append?: unknown; pinned?: unknown; deleted?: unknown; folderId?: unknown; kind?: unknown }>(c);
       if (!body) return c.json({ error: "bad_request" }, 400);
       const folderId = body.folderId;
       if (folderId !== undefined && folderId !== null && typeof folderId !== "string") {
         return c.json({ error: "unknown_folder" }, 400);
       }
+      const kind = kindParam(body.kind);
+      if (kind === "invalid") return c.json({ error: "invalid_kind" }, 400);
       const patch: NotePatch = {
         body: typeof body.body === "string" ? normalizeAgentMarkdown(body.body) : undefined,
         append: typeof body.append === "string" && body.append.trim() ? normalizeAgentMarkdown(body.append) : undefined,
         pinned: typeof body.pinned === "boolean" ? body.pinned : undefined,
         deleted: typeof body.deleted === "boolean" ? body.deleted : undefined,
         folderId,
+        kind,
       };
       if (Object.values(patch).every((v) => v === undefined)) return c.json({ error: "nothing_to_update" }, 400);
       return update(c, patch);

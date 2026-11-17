@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { useFileUrl } from "../lib/files.ts";
+import { menuOnContext } from "./ContextMenu.tsx";
 
 export interface SwipeAction {
   label: string;
@@ -13,6 +14,7 @@ interface NoteRowProps {
   title: string;
   date: string;
   detail: string;
+  badge: ReactNode;
   selected: boolean;
   thumb: string | null;
   onOpen: () => void;
@@ -41,7 +43,7 @@ function Thumb({ src }: { src: string }) {
   return url ? <img className="row-thumb" src={url} alt="" loading="lazy" decoding="async" draggable={false} /> : <span className="row-thumb" />;
 }
 
-export function NoteRow({ id, title, date, detail, selected, thumb, onOpen, onMenu, leading, trailing }: NoteRowProps) {
+export function NoteRow({ id, title, date, detail, badge, selected, thumb, onOpen, onMenu, leading, trailing }: NoteRowProps) {
   const scroller = useRef<HTMLDivElement>(null);
   const lead = useRef<HTMLDivElement>(null);
   const touchedAt = useRef(0);
@@ -133,16 +135,7 @@ export function NoteRow({ id, title, date, detail, selected, thumb, onOpen, onMe
     <li
       className="row-item vt"
       style={{ "--vt": `n-${id}` } as CSSProperties}
-      onContextMenu={(event) => {
-        event.preventDefault();
-        const { clientX, clientY } = event;
-        if (!event.buttons) {
-          onMenu(clientX, clientY);
-          return;
-        }
-        const release = () => requestAnimationFrame(() => onMenu(clientX, clientY));
-        document.addEventListener("pointerup", release, { once: true, capture: true });
-      }}
+      onContextMenu={menuOnContext(onMenu)}
     >
       <div
         className="swipe"
@@ -177,6 +170,7 @@ export function NoteRow({ id, title, date, detail, selected, thumb, onOpen, onMe
               <span className="row-title">{title}</span>
               <span className="row-meta">
                 <span className="row-date">{date}</span>
+                {badge}
                 {detail && <span className="row-detail">{detail}</span>}
               </span>
             </span>

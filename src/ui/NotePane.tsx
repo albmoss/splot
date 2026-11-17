@@ -10,7 +10,7 @@ import { fullDate } from "../lib/format.ts";
 import { flushDraft } from "../lib/notes.ts";
 import { sync } from "../lib/sync.ts";
 import { addFiles, FileTooLargeError, noteFiles } from "../lib/files.ts";
-import { editorExtensions, IMAGE_OPEN_EVENT, markdownSignature, TAG_TAP_EVENT } from "./editor.ts";
+import { editorExtensions, IMAGE_OPEN_EVENT, markdownSignature, setEditorKind, TAG_TAP_EVENT, TASK_TOGGLE } from "./editor.ts";
 import {
   BackIcon,
   CheckIcon,
@@ -22,6 +22,7 @@ import {
   HistoryIcon,
   MoreIcon,
   PinIcon,
+  PlusIcon,
   RestoreIcon,
   ShareIcon,
   StickyIcon,
@@ -35,6 +36,7 @@ import { ConfirmDialog } from "./Modal.tsx";
 import { TableControls } from "./TableControls.tsx";
 
 const SAVE_DELAY = 350;
+const SINK_DELAY = 650;
 
 function moveCheckedDown(editor: Editor) {
   const { state } = editor;
@@ -142,6 +144,7 @@ interface NotePaneProps {
   onTag: (tag: string) => void;
   onCreate?: () => void;
   onCompose?: () => void;
+  createLabel?: string | null;
   sticky?: { drag: () => void; close: () => void; sharing: (active: boolean) => void };
 }
 
@@ -160,6 +163,7 @@ export function NotePane({
   onTag,
   onCreate,
   onCompose,
+  createLabel,
   sticky,
 }: NotePaneProps) {
   const live = useLiveQuery(() => (noteId ? db.notes.get(noteId) : undefined), [noteId]);
@@ -167,6 +171,8 @@ export function NotePane({
   const loadedId = useRef<string | null>(null);
   const lastBody = useRef("");
   const timer = useRef<number | undefined>(undefined);
+  const sinkTimer = useRef<number | undefined>(undefined);
+  const kind = useRef(note?.kind ?? "note");
   const scroller = useRef<HTMLDivElement>(null);
   const menu = useRef<HTMLDivElement>(null);
   const shareFiles = useRef<File[]>([]);
@@ -223,6 +229,12 @@ export function NotePane({
       writeDraft(id, body);
       clearTimeout(timer.current);
       timer.current = window.setTimeout(flush, SAVE_DELAY);
+      if (transaction.getMeta(TASK_TOGGLE) && kind.current === "list") {
+        clearTimeout(sinkTimer.current);
+        sinkTimer.current = window.setTimeout(() => {
+          if (loadedId.current === id && !ed.isDestroyed) moveCheckedDown(ed);
+        }, SINK_DELAY);
+      }
     },
     onFocus: () => setFocused(true),
     onBlur: () => {
@@ -295,6 +307,9 @@ export function NotePane({
     if (loadedId.current !== note.id) {
       loadedId.current = note.id;
       lastBody.current = note.body;
+      kind.current = note.kind;
+      clearTimeout(sinkTimer.current);
+      setEditorKind(editor, note.kind);
       loadDocument(editor, note.body);
       setLossy(markdownSignature(editor.getMarkdown()) === markdownSignature(note.body) ? null : note.id);
       editor.commands.setTextSelection(0);
@@ -335,7 +350,7 @@ export function NotePane({
   if (!noteId) {
     return (
       <div className="note-pane">
-        {onCreate ? <EmptyCreate onCreate={onCreate} /> : <div className="note-empty">Wybierz notatkę</div>}
+        {onCreate ? <EmptyCreate onCreate={onCreate} label={createLabel ?? "Nowa notatka"} /> : <div className="note-empty">Wybierz notatkę</div>}
       </div>
     );
   }
@@ -466,30 +481,34 @@ export function NotePane({
                     </button>
                   )}
                 </div>
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    closeMenu();
-                    flush();
-                    onMove(noteId);
-                  }}
-                >
-                  <FolderIcon />
-                  <span>Przenieś</span>
-                </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  disabled={!/^[ \t]*[-*+][ \t]+\[[xX]\]/m.test(note?.body ?? "")}
-                  onClick={() => {
-                    closeMenu();
-                    if (editor) moveCheckedDown(editor);
-                  }}
-                >
-                  <ChecklistIcon />
-                  <span>Odhaczone na dół</span>
-                </button>
+                {note?.kind !== "inspiration" && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      closeMenu();
+                      flush();
+                      onMove(noteId);
+                    }}
+                  >
+                    <FolderIcon />
+                    <span>Przenieś</span>
+                  </button>
+                )}
+                {note?.kind !== "list" && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    disabled={!/^[ \t]*[-*+][ \t]+\[[xX]\]/m.test(note?.body ?? "")}
+                    onClick={() => {
+                      closeMenu();
+                      if (editor) moveCheckedDown(editor);
+                    }}
+                  >
+                    <ChecklistIcon />
+                    <span>Odhaczone na dół</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   role="menuitem"
@@ -554,8 +573,13 @@ export function NotePane({
       </div>
       {!trash && !sticky && <FormatBar editor={editor} disabled={locked} variant="dock" onAttach={attach} />}
       {!trash && !sticky && onCompose && (
-        <button type="button" className="icon-button glass dock-compose narrow-only" aria-label="Nowa notatka" onClick={onCompose}>
-          <ComposeIcon />
+        <button
+          type="button"
+          className="icon-button glass dock-compose narrow-only"
+          aria-label={createLabel ?? "Nowa notatka"}
+          onClick={onCompose}
+        >
+          {createLabel ? <PlusIcon /> : <ComposeIcon />}
         </button>
       )}
       {toast > 0 && (

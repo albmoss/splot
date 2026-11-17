@@ -25,7 +25,7 @@ export function baseOf(note: NoteRecord): NoteBase {
 }
 
 export function fromServer(note: NoteRecord): LocalNote {
-  return { ...note, folderId: note.folderId ?? null, dirty: 0, base: baseOf(note) };
+  return { ...note, folderId: note.folderId ?? null, kind: note.kind ?? "note", dirty: 0, base: baseOf(note) };
 }
 
 export function mergeNote(note: LocalNote, remote: NoteRecord, localBody: string, normalize = (text: string) => text): LocalNote {
@@ -42,6 +42,7 @@ export function mergeNote(note: LocalNote, remote: NoteRecord, localBody: string
   const now = Date.now();
   return {
     ...remote,
+    kind: remote.kind ?? note.kind,
     body,
     tags: extractTags(body),
     pinned,
@@ -90,6 +91,17 @@ db.version(3)
     folders: "id, dirty",
   })
   .upgrade((tx) => tx.table("meta").put({ key: "lastRev", value: 0 }));
+
+db.version(4)
+  .stores({})
+  .upgrade((tx) =>
+    tx
+      .table("notes")
+      .toCollection()
+      .modify((note: Partial<LocalNote>) => {
+        note.kind ??= "note";
+      }),
+  );
 
 export async function getMeta<T extends MetaEntry["value"]>(key: string, fallback: T): Promise<T> {
   return ((await db.meta.get(key))?.value as T | undefined) ?? fallback;

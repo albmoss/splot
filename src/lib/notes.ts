@@ -1,4 +1,5 @@
 import { extractTags, MAX_BODY } from "../../shared/text.ts";
+import type { NoteKind } from "../../shared/types.ts";
 import { db, type LocalNote } from "./db.ts";
 import { clearDraft, readDraft } from "./draft.ts";
 import { sync } from "./sync.ts";
@@ -15,7 +16,7 @@ export async function change(id: string, patch: (note: LocalNote) => Partial<Loc
   if (updated) sync.schedule();
 }
 
-export async function createNote(body = "", folderId: string | null = null): Promise<string> {
+export async function createNote(body = "", folderId: string | null = null, kind: NoteKind = "note"): Promise<string> {
   const id = crypto.randomUUID();
   const now = Date.now();
   await db.notes.add({
@@ -29,7 +30,8 @@ export async function createNote(body = "", folderId: string | null = null): Pro
     deletedAt: null,
     rev: 0,
     updatedBy: "user",
-    folderId,
+    folderId: kind === "inspiration" ? null : folderId,
+    kind,
     dirty: body ? 1 : 0,
   });
   if (body) sync.schedule();

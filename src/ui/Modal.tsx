@@ -3,6 +3,7 @@ import { useEffect, useRef, useState, type PointerEvent, type ReactNode } from "
 interface ModalProps {
   open: boolean;
   onClose: () => void;
+  onClosed?: () => void;
   label: string;
   className?: string;
   children: ReactNode;
@@ -20,7 +21,7 @@ interface Drag {
   v: number;
 }
 
-export function Modal({ open, onClose, label, className, children }: ModalProps) {
+export function Modal({ open, onClose, onClosed, label, className, children }: ModalProps) {
   const ref = useRef<HTMLDialogElement>(null);
   const touch = useRef({ x: 0, y: 0 });
   const drag = useRef<Drag | null>(null);
@@ -123,7 +124,9 @@ export function Modal({ open, onClose, label, className, children }: ModalProps)
         onClose();
       }}
       onClose={(event) => {
-        if (event.target === ref.current && open) onClose();
+        if (event.target !== ref.current) return;
+        if (open) onClose();
+        else onClosed?.();
       }}
       onTransitionEnd={(event) => {
         const dialog = ref.current;

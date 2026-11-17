@@ -1,15 +1,19 @@
-import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type Ref } from "react";
-import { matchingLine, noteSnippet, noteTitle } from "../../shared/text.ts";
+import { useLayoutEffect, useState, type CSSProperties, type Ref } from "react";
+import { matchingLine, noteSnippet, noteTitle, taskProgress } from "../../shared/text.ts";
 import type { LocalNote } from "../lib/db.ts";
 import { firstImage } from "../lib/files.ts";
 import { groupLabel, plural, rowDate, trashDaysLeft } from "../lib/format.ts";
 import type { SyncStatus } from "../lib/sync.ts";
+import { ContextMenu, placeMenu, type MenuState } from "./ContextMenu.tsx";
 import {
   BackIcon,
+  ChecklistIcon,
   ComposeIcon,
+  ListPlusIcon,
   FolderFillIcon,
   FolderIcon,
   PinIcon,
+  PlusIcon,
   RestoreIcon,
   SearchIcon,
   TrashFillIcon,
@@ -34,6 +38,7 @@ interface NoteListProps {
   onBack: () => void;
   onOpen: (id: string) => void;
   onCompose: () => void;
+  onComposeList: () => void;
   onTogglePin: (note: LocalNote) => void;
   onTrash: (id: string) => void;
   onMove: (id: string) => void;
@@ -68,10 +73,15 @@ export function statusText(status: SyncStatus, pending: number): string | null {
   return null;
 }
 
-interface ContextMenu {
-  x: number;
-  y: number;
-  items: { label: string; icon: ReactNode; danger: boolean; run: () => void }[];
+function listBadge(note: LocalNote) {
+  if (note.kind !== "list") return null;
+  const { done, total } = taskProgress(note.body);
+  return (
+    <span className="row-badge">
+      <ChecklistIcon />
+      {total > 0 && `${done}/${total}`}
+    </span>
+  );
 }
 
 export function vtName(prefix: string, key: string): CSSProperties {
@@ -84,20 +94,15 @@ export function NoteList(props: NoteListProps) {
   const mode: ListMode = scope.kind === "trash" ? "trash" : "notes";
   const searching = query.trim().length > 0;
   const groups = groupNotes(notes, mode, searching);
-  const [context, setContext] = useState<ContextMenu | null>(null);
-  const contextRef = useRef<HTMLDivElement>(null);
-
-  useLayoutEffect(() => {
-    if (context) contextRef.current?.showPopover();
-  }, [context]);
+  const [context, setContext] = useState<MenuState | null>(null);
 
   useLayoutEffect(listCommitted, [notes]);
 
   const openMenu = (note: LocalNote, x: number, y: number) =>
-    setContext({
-      x: Math.min(x, innerWidth - 236),
-      y: Math.min(y, innerHeight - 160),
-      items:
+    setContext(
+      placeMenu(
+        x,
+        y,
         mode === "trash"
           ? [
               { label: "Przywróć", icon: <RestoreIcon />, danger: false, run: () => props.onRestore(note.id) },
@@ -113,7 +118,8 @@ export function NoteList(props: NoteListProps) {
               { label: "Przenieś", icon: <FolderIcon />, danger: false, run: () => props.onMove(note.id) },
               { label: "Usuń", icon: <TrashIcon />, danger: true, run: () => props.onTrash(note.id) },
             ],
-    });
+      ),
+    );
 
   return (
     <>
@@ -129,9 +135,14 @@ export function NoteList(props: NoteListProps) {
           <h1 className="large-title">{props.title}</h1>
           <div className="toolbar-actions">
             {mode === "notes" && (
-              <button type="button" className="icon-button wide-only" aria-label="Nowa notatka" onClick={props.onCompose}>
-                <ComposeIcon />
-              </button>
+              <>
+                <button type="button" className="icon-button wide-only" aria-label="Nowa lista" title="Nowa lista" onClick={props.onComposeList}>
+                  <ListPlusIcon />
+                </button>
+                <button type="button" className="icon-button wide-only" aria-label="Nowa notatka" title="Nowa notatka" onClick={props.onCompose}>
+                  <ComposeIcon />
+                </button>
+              </>
             )}
           </div>
         </div>
@@ -166,9 +177,10 @@ export function NoteList(props: NoteListProps) {
                   <NoteRow
                     key={note.id}
                     id={note.id}
-                    title={noteTitle(note.body) || "Nowa notatka"}
+                    title={noteTitle(note.body) || (note.kind === "list" ? "Nowa lista" : "Nowa notatka")}
                     date={mode === "trash" && note.deletedAt ? `Zostało ${plural(trashDaysLeft(note.deletedAt), "dzień", "dni", "dni")}` : rowDate(note.editedAt)}
-                    detail={searching ? matchingLine(note.body, query) : noteSnippet(note.body)}
+                    badge={searching ? null : listBadge(note)}
+                    detail={searching ? matchingLine(note.body, query) : note.kind === "list" ? "" : noteSnippet(note.body)}
                     thumb={firstImage(note.body)}
                     selected={note.id === selectedId}
                     onOpen={() => props.onOpen(note.id)}
@@ -205,29 +217,7 @@ export function NoteList(props: NoteListProps) {
       )}
     </div>
 
-    <div
-      className="menu context-menu"
-      popover="auto"
-      role="menu"
-      ref={contextRef}
-      style={context ? { insetBlockStart: context.y, insetInlineStart: context.x } : undefined}
-    >
-      {context?.items.map((item) => (
-        <button
-          key={item.label}
-          type="button"
-          role="menuitem"
-          className={item.danger ? "danger" : undefined}
-          onClick={() => {
-            contextRef.current?.hidePopover();
-            item.run();
-          }}
-        >
-          {item.icon}
-          <span>{item.label}</span>
-        </button>
-      ))}
-    </div>
+    <ContextMenu menu={context} />
     </>
   );
 }
@@ -238,6 +228,8 @@ interface ListFooterProps {
   query: string;
   onQuery: (query: string) => void;
   onCompose: (() => void) | null;
+  onComposeList: (() => void) | null;
+  addLabel: string | null;
 }
 
 export function ListFooter(props: ListFooterProps) {
@@ -259,9 +251,19 @@ export function ListFooter(props: ListFooterProps) {
           aria-label="Szukaj w notatkach"
         />
       </label>
+      {props.onComposeList && (
+        <button type="button" className="icon-button glass narrow-only" aria-label="Nowa lista" onClick={props.onComposeList}>
+          <ListPlusIcon />
+        </button>
+      )}
       {props.onCompose && (
-        <button type="button" className="icon-button glass narrow-only" aria-label="Nowa notatka" onClick={props.onCompose}>
-          <ComposeIcon />
+        <button
+          type="button"
+          className="icon-button glass narrow-only"
+          aria-label={props.addLabel ?? "Nowa notatka"}
+          onClick={props.onCompose}
+        >
+          {props.addLabel ? <PlusIcon /> : <ComposeIcon />}
         </button>
       )}
     </footer>

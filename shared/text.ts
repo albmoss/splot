@@ -37,6 +37,7 @@ function stripInline(line: string): string {
   return line
     .replace(/!\[([^[\]]*)\]\([^()]*\)/g, "")
     .replace(/\[([^[\]]*)\]\([^()]*\)/g, "$1")
+    .replace(/<((?:https?:\/\/|mailto:)[^<>\s]+)>/g, "$1")
     .replace(/(\*\*|__|~~|`)/g, "")
     .replace(/(^|\s)[*_](\S[^*_]*\S|\S)[*_](?=\s|$)/g, "$1$2")
     .replace(/&nbsp;|&#160;/g, " ")
@@ -110,6 +111,21 @@ export function noteTitle(body: string): string {
 
 export function noteSnippet(body: string): string {
   return (plainLines(body, 2)[1] ?? "").slice(0, 200);
+}
+
+export function taskProgress(body: string): { done: number; total: number } {
+  let done = 0;
+  let total = 0;
+  let fence = false;
+  for (const line of body.split("\n")) {
+    if (/^\s*(```|~~~)/.test(line)) fence = !fence;
+    if (fence) continue;
+    const match = /^\s*[-*+]\s+\[([ xX])\]/.exec(line);
+    if (!match) continue;
+    total++;
+    if (match[1] !== " ") done++;
+  }
+  return { done, total };
 }
 
 export const TRASH_DAYS = 30;
