@@ -2,7 +2,12 @@ import { useEffect, useState } from "react";
 import { createNote, discardIfEmpty } from "../lib/notes.ts";
 import { NotePane } from "./NotePane.tsx";
 
-type HostMessage = { type: "drag" } | { type: "close" } | { type: "created"; id: string } | { type: "theme"; background: string };
+type HostMessage =
+  | { type: "drag" }
+  | { type: "close" }
+  | { type: "created"; id: string }
+  | { type: "theme"; background: string }
+  | { type: "share"; active: boolean };
 
 let pendingNote: Promise<string> | null = null;
 
@@ -61,6 +66,7 @@ export function Sticky({ param }: { param: string }) {
         backLabel=""
         onBack={noop}
         onTogglePin={noop}
+        onMove={noop}
         onTrash={noop}
         onRestore={noop}
         onPurge={noop}
@@ -68,6 +74,7 @@ export function Sticky({ param }: { param: string }) {
         onTag={noop}
         sticky={{
           drag: () => postHost({ type: "drag" }),
+          sharing: (active) => postHost({ type: "share", active }),
           close: () => {
             void discardIfEmpty(id).finally(() => postHost({ type: "close" }));
           },

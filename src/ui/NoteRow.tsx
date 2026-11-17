@@ -4,7 +4,7 @@ import { useFileUrl } from "../lib/files.ts";
 export interface SwipeAction {
   label: string;
   icon: ReactNode;
-  tone: "pin" | "danger" | "accent";
+  tone: "pin" | "danger" | "accent" | "move";
   run: () => void;
 }
 
@@ -18,7 +18,7 @@ interface NoteRowProps {
   onOpen: () => void;
   onMenu: (x: number, y: number) => void;
   leading: SwipeAction;
-  trailing: SwipeAction;
+  trailing: SwipeAction[];
 }
 
 function ActionButton({ action, onRun }: { action: SwipeAction; onRun: () => void }) {
@@ -184,7 +184,9 @@ export function NoteRow({ id, title, date, detail, selected, thumb, onOpen, onMe
           </button>
         </div>
         <div className="swipe-panel trail">
-          <ActionButton action={trailing} onRun={() => run(trailing)} />
+          {trailing.map((action) => (
+            <ActionButton key={action.label} action={action} onRun={() => run(action)} />
+          ))}
         </div>
       </div>
     </li>

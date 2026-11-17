@@ -154,6 +154,40 @@ export const TrashFillIcon = (p: IconProps) => (
   </Icon>
 );
 
+const folderPath = "M3.5 7.5v10a2 2 0 0 0 2 2h13a2 2 0 0 0 2-2v-8a2 2 0 0 0-2-2h-6.6l-1.8-2.2a1.5 1.5 0 0 0-1.2-.6H5.5a2 2 0 0 0-2 2z";
+
+export const FolderIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d={folderPath} />
+    <path d="M3.5 10h17" />
+  </Icon>
+);
+
+export const FolderPlusIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d={folderPath} />
+    <path d="M12 11v6M9 14h6" />
+  </Icon>
+);
+
+export const FolderFillIcon = (p: IconProps) => (
+  <Icon strokeWidth="2" {...p}>
+    <path d={folderPath} fill="currentColor" />
+  </Icon>
+);
+
+export const ChevronIcon = (p: IconProps) => (
+  <Icon strokeWidth="2.2" {...p}>
+    <path d="m9.5 5.5 6.5 6.5-6.5 6.5" />
+  </Icon>
+);
+
+export const CheckIcon = (p: IconProps) => (
+  <Icon strokeWidth="2.4" {...p}>
+    <path d="m5 12.5 4.5 4.5L19 7.5" />
+  </Icon>
+);
+
 export const HistoryIcon = (p: IconProps) => (
   <Icon {...p}>
     <path d="M3.5 12a8.5 8.5 0 1 0 2.5-6" />

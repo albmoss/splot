@@ -3,22 +3,29 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, use
 import { flushSync } from "react-dom";
 import { matchesQuery } from "../../shared/text.ts";
 import { api } from "../lib/api.ts";
-import { db, type LocalNote } from "../lib/db.ts";
+import { db, type LocalFolder, type LocalNote } from "../lib/db.ts";
 import { dropDraft } from "../lib/draft.ts";
+import { createFolder, deleteFolder, moveToFolder, renameFolder } from "../lib/folders.ts";
 import { plural } from "../lib/format.ts";
 import { createNote, discardIfEmpty, flushDraft, moveToTrash, restoreFromTrash, setPinned } from "../lib/notes.ts";
 import { sync, useSyncStatus } from "../lib/sync.ts";
+import { trace, traceState } from "../lib/trace.ts";
+import { FolderNameDialog, MoveDialog } from "./FolderDialogs.tsx";
+import { FolderList, type FolderItem } from "./FolderList.tsx";
 import { HistoryDialog } from "./HistoryDialog.tsx";
 import { Login } from "./Login.tsx";
 import { ConfirmDialog } from "./Modal.tsx";
 import { nextListCommit, transitionActive, viewTransition } from "./motion.ts";
-import { NoteList, type ListMode } from "./NoteList.tsx";
+import { ListFooter, NoteList, statusText } from "./NoteList.tsx";
 import { NotePane } from "./NotePane.tsx";
+import { currentNav, parseNav, pushNav, replaceNav, type Nav } from "./nav.ts";
+import { ALL, folderOf, inScope, sameScope, scopeTitle, type Scope } from "./scope.ts";
 import { SettingsDialog } from "./SettingsDialog.tsx";
 import { Sticky } from "./Sticky.tsx";
 
 const SIGNED_IN_KEY = "notatki.signedIn";
 const WIDE_QUERY = "(min-width: 760px)";
+const SIDEBAR_QUERY = "(min-width: 1000px)";
 
 function useMediaQuery(query: string): boolean {
   const subscribe = useCallback(
@@ -69,11 +76,9 @@ export function App() {
   return <Workspace />;
 }
 
-function sortNotes(notes: LocalNote[], mode: ListMode): LocalNote[] {
+function sortNotes(notes: LocalNote[], trash: boolean): LocalNote[] {
   return [...notes].sort((a, b) =>
-    mode === "trash"
-      ? (b.deletedAt ?? 0) - (a.deletedAt ?? 0)
-      : Number(b.pinned) - Number(a.pinned) || b.editedAt - a.editedAt,
+    trash ? (b.deletedAt ?? 0) - (a.deletedAt ?? 0) : Number(b.pinned) - Number(a.pinned) || b.editedAt - a.editedAt,
   );
 }
 
@@ -84,17 +89,28 @@ interface Confirm {
   run: () => void;
 }
 
+type NameDialog = { kind: "create"; moveNote: string | null } | { kind: "rename"; id: string };
+
+type PendingBack = { kind: "note"; after?: () => Promise<unknown> } | { kind: "folders" } | { kind: "silent" };
+
 function Workspace() {
   const wide = useMediaQuery(WIDE_QUERY);
+  const sidebar = useMediaQuery(SIDEBAR_QUERY);
   const status = useSyncStatus();
   const all = useLiveQuery(() => db.notes.toArray(), [], [] as LocalNote[]);
-  const [mode, setMode] = useState<ListMode>("notes");
+  const folderRows = useLiveQuery(() => db.folders.toArray(), [], [] as LocalFolder[]);
+  const [scope, setScope] = useState<Scope>(() => {
+    const nav = currentNav();
+    return nav?.screen === "list" ? nav.scope : ALL;
+  });
+  const [screen, setScreen] = useState<"folders" | "list">(() => currentNav()?.screen ?? "folders");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [query, setQuery] = useState("");
-  const [tag, setTag] = useState<string | null>(null);
   const [historyFor, setHistoryFor] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [confirm, setConfirm] = useState<Confirm | null>(null);
+  const [moveFor, setMoveFor] = useState<string | null>(null);
+  const [nameDialog, setNameDialog] = useState<NameDialog | null>(null);
 
   const stack = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
@@ -104,55 +120,103 @@ function Workspace() {
   const justCreated = useRef<string | null>(null);
   const selectedRef = useRef<string | null>(null);
   selectedRef.current = selectedId;
+  const screenRef = useRef(screen);
+  screenRef.current = screen;
+  const scopeRef = useRef(scope);
+  scopeRef.current = scope;
+  const allRef = useRef(all);
+  allRef.current = all;
+  const pendingBack = useRef<PendingBack | null>(null);
 
-  const active = useMemo(() => all.filter((n) => (mode === "trash" ? n.deletedAt !== null : n.deletedAt === null)), [all, mode]);
+  const folders = useMemo(
+    () => folderRows.filter((f) => f.deletedAt === null).sort((a, b) => a.name.localeCompare(b.name, "pl")),
+    [folderRows],
+  );
+  const liveIds = useMemo(() => new Set(folders.map((f) => f.id)), [folders]);
+  const showFolders = !sidebar && screen === "folders";
+  const searching = query.trim().length > 0;
+  const listScope = showFolders && searching ? ALL : scope;
+  const trashMode = scope.kind === "trash";
+
   const tags = useMemo(() => {
     const set = new Set<string>();
     for (const note of all) if (!note.deletedAt) for (const t of note.tags) set.add(t);
     return [...set].sort((a, b) => a.localeCompare(b, "pl"));
   }, [all]);
+  const counts = useMemo(() => {
+    const byFolder = new Map<string | null, number>();
+    let live = 0;
+    let trash = 0;
+    for (const note of all) {
+      if (note.deletedAt !== null) {
+        trash++;
+        continue;
+      }
+      live++;
+      const folder = folderOf(note, liveIds);
+      byFolder.set(folder, (byFolder.get(folder) ?? 0) + 1);
+    }
+    return { live, trash, byFolder };
+  }, [all, liveIds]);
+  const folderItems = useMemo<FolderItem[]>(
+    () => folders.map((f) => ({ id: f.id, name: f.name, count: counts.byFolder.get(f.id) ?? 0 })),
+    [folders, counts],
+  );
   const visible = useMemo(() => {
-    let list = active;
-    if (mode === "notes" && tag) list = list.filter((n) => n.tags.includes(tag));
-    if (query.trim()) list = list.filter((n) => matchesQuery(n.body, query));
-    return sortNotes(list, mode);
-  }, [active, mode, tag, query]);
-  const trashCount = useMemo(() => all.filter((n) => n.deletedAt !== null).length, [all]);
+    let list = all.filter((n) => inScope(n, listScope, liveIds));
+    if (searching) list = list.filter((n) => matchesQuery(n.body, query));
+    return sortNotes(list, listScope.kind === "trash");
+  }, [all, listScope, liveIds, searching, query]);
   const pendingCount = useMemo(() => all.filter((n) => n.dirty).length, [all]);
+  const title = showFolders ? "Foldery" : scopeTitle(scope, folders);
 
   useEffect(() => {
-    if (tag && !tags.includes(tag)) setTag(null);
-  }, [tag, tags]);
+    if (scope.kind === "folder" && scope.id && !liveIds.has(scope.id)) setScope(ALL);
+    if (scope.kind === "tag" && !tags.includes(scope.tag)) setScope(ALL);
+  }, [scope, liveIds, tags]);
 
-  const finishClose = useCallback(() => {
+  const closeNote = useCallback(() => {
     const id = selectedRef.current;
+    trace("closeNote", { note: id?.slice(0, 8) ?? null });
     settledOnNote.current = false;
     setSelectedId(null);
     if (id) void discardIfEmpty(id);
-    if (history.state?.note) history.back();
   }, []);
+
+  const finishClose = useCallback(() => {
+    closeNote();
+    const nav = currentNav();
+    if (nav?.screen === "list" && nav.note) {
+      pendingBack.current = { kind: "silent" };
+      history.back();
+    }
+  }, [closeNote]);
 
   const select = useCallback(
     (id: string | null) => {
       const previous = selectedRef.current;
       if (previous && previous !== id) void discardIfEmpty(previous);
       setSelectedId(id);
-      if (id && !wide && !history.state?.note) history.pushState({ note: id }, "");
+      if (!id || wide) return;
+      const nav: Nav = { screen: "list", scope: scopeRef.current, note: id };
+      const current = currentNav();
+      if (current?.screen === "list" && current.note) replaceNav(nav);
+      else pushNav(nav);
     },
     [wide],
   );
 
-  const goBack = useCallback(
+  const animateClose = useCallback(
     (after?: () => Promise<unknown>) => {
       const root = stack.current;
-      if (wide || !root) {
-        finishClose();
+      if (!root) {
+        closeNote();
         void after?.();
         return;
       }
       void viewTransition("pop", async () => {
         root.scrollTo({ left: 0, behavior: "instant" });
-        flushSync(finishClose);
+        flushSync(closeNote);
         if (after) {
           const committed = nextListCommit();
           await after();
@@ -160,11 +224,31 @@ function Workspace() {
         }
       });
     },
-    [wide, finishClose],
+    [closeNote],
+  );
+
+  const goBack = useCallback(
+    (after?: () => Promise<unknown>) => {
+      trace("goBack", { wide });
+      if (wide) {
+        closeNote();
+        void after?.();
+        return;
+      }
+      const nav = currentNav();
+      if (nav?.screen === "list" && nav.note) {
+        pendingBack.current = { kind: "note", after };
+        history.back();
+        return;
+      }
+      animateClose(after);
+    },
+    [wide, closeNote, animateClose],
   );
 
   const open = useCallback(
     (id: string) => {
+      trace("open", { note: id.slice(0, 8), wide });
       if (wide) select(id);
       else void viewTransition("push", () => flushSync(() => select(id)));
     },
@@ -189,6 +273,7 @@ function Workspace() {
     const observer = new IntersectionObserver(
       (entries) => {
         for (const entry of entries) {
+          trace("io", { view: entry.target === note ? "note" : "list", ratio: Math.round(entry.intersectionRatio * 100) / 100, settled: settledOnNote.current });
           if (entry.intersectionRatio < 0.98) continue;
           if (entry.target === note) settledOnNote.current = true;
           if (entry.target === list && settledOnNote.current && selectedRef.current) finishClose();
@@ -202,22 +287,69 @@ function Workspace() {
   }, [wide, selectedId, finishClose]);
 
   useEffect(() => {
+    const nav = currentNav();
     if (wide) {
-      if (history.state?.note) history.back();
-    } else if (selectedRef.current && !history.state?.note) {
-      history.pushState({ note: selectedRef.current }, "");
+      if (nav?.screen === "list" && nav.note) {
+        pendingBack.current = { kind: "silent" };
+        history.back();
+      }
+    } else if (selectedRef.current && !(nav?.screen === "list" && nav.note)) {
+      pushNav({ screen: "list", scope: scopeRef.current, note: selectedRef.current });
     }
   }, [wide]);
 
+  useEffect(() => {
+    const nav = currentNav();
+    if (!nav) replaceNav(screenRef.current === "list" ? { screen: "list", scope: scopeRef.current } : { screen: "folders" });
+    else if (nav.screen === "list" && nav.note) replaceNav({ screen: "list", scope: nav.scope });
+  }, []);
+
+  const animateCloseRef = useRef(animateClose);
+  animateCloseRef.current = animateClose;
   const goBackRef = useRef(goBack);
   goBackRef.current = goBack;
   useEffect(() => {
     const onPop = (event: PopStateEvent) => {
-      if (!event.state?.note && selectedRef.current && stack.current && !matchMedia(WIDE_QUERY).matches) goBackRef.current();
+      const nav = parseNav(event.state) ?? { screen: "folders" };
+      const pending = pendingBack.current;
+      pendingBack.current = null;
+      trace("nav", { to: nav.screen, note: nav.screen === "list" ? (nav.note?.slice(0, 8) ?? null) : null, pending: pending?.kind ?? null });
+      if (pending?.kind === "silent") return;
+      const narrow = !matchMedia(WIDE_QUERY).matches;
+      const target = nav.screen === "list" ? (nav.note ?? null) : null;
+      if (narrow && selectedRef.current && target !== selectedRef.current) {
+        if (pending?.kind === "note") animateCloseRef.current(pending.after);
+        else {
+          stack.current?.scrollTo({ left: 0, behavior: "instant" });
+          flushSync(closeNote);
+        }
+      }
+      if (nav.screen === "folders") {
+        if (screenRef.current === "folders") return;
+        const apply = () =>
+          flushSync(() => {
+            setQuery("");
+            setScreen("folders");
+          });
+        if (pending?.kind === "folders") void viewTransition("mode-out", apply);
+        else apply();
+        return;
+      }
+      if (screenRef.current !== "list" || !sameScope(scopeRef.current, nav.scope)) {
+        flushSync(() => {
+          setQuery("");
+          setScope(nav.scope);
+          setScreen("list");
+        });
+        listView.current?.querySelector<HTMLElement>(".list-pane")?.scrollTo({ top: 0, behavior: "instant" });
+      }
+      if (!narrow || !target || target === selectedRef.current) return;
+      if (allRef.current.some((n) => n.id === target)) flushSync(() => setSelectedId(target));
+      else replaceNav({ screen: "list", scope: nav.scope });
     };
     window.addEventListener("popstate", onPop);
     return () => window.removeEventListener("popstate", onPop);
-  }, []);
+  }, [closeNote]);
 
   useEffect(() => {
     if (!wide || !selectedId) return;
@@ -227,9 +359,9 @@ function Workspace() {
   }, [wide, visible, selectedId, all]);
 
   useEffect(() => {
-    if (wide || mode !== "notes" || !selectedId) return;
+    if (wide || trashMode || !selectedId) return;
     if (all.find((n) => n.id === selectedId)?.deletedAt) goBack();
-  }, [wide, mode, selectedId, all, goBack]);
+  }, [wide, trashMode, selectedId, all, goBack]);
 
   const listChange = (change: () => Promise<unknown>) =>
     viewTransition("list", async () => {
@@ -238,11 +370,64 @@ function Workspace() {
       await committed;
     });
 
+  const resetListScroll = () => listView.current?.querySelector<HTMLElement>(".list-pane")?.scrollTo({ top: 0, behavior: "instant" });
+
+  const openScope = (next: Scope) => {
+    if (selectedRef.current) void discardIfEmpty(selectedRef.current);
+    const fromFolders = screenRef.current === "folders";
+    const apply = () => {
+      flushSync(() => {
+        setSelectedId(null);
+        setQuery("");
+        setScope(next);
+        setScreen("list");
+      });
+      resetListScroll();
+    };
+    if (sidebar) {
+      void viewTransition("list", apply);
+      return;
+    }
+    if (fromFolders) pushNav({ screen: "list", scope: next });
+    else replaceNav({ screen: "list", scope: next });
+    void viewTransition("mode-in", apply);
+  };
+
+  const backToFolders = () => {
+    if (selectedRef.current) void discardIfEmpty(selectedRef.current);
+    if (currentNav()?.screen === "list") {
+      pendingBack.current = { kind: "folders" };
+      history.back();
+      return;
+    }
+    replaceNav({ screen: "folders" });
+    void viewTransition("mode-out", () => {
+      flushSync(() => {
+        setSelectedId(null);
+        setQuery("");
+        setScreen("folders");
+      });
+    });
+  };
+
+  useEffect(() => {
+    traceState({ screen: showFolders ? "folders" : "list", note: selectedId?.slice(0, 8) ?? null, scope: scope.kind, wide, sidebar });
+  }, [showFolders, selectedId, scope.kind, wide, sidebar]);
+
   const compose = async () => {
-    if (mode !== "notes") setMode("notes");
+    const folderId = scope.kind === "folder" && !showFolders ? scope.id : null;
+    if (trashMode || showFolders) {
+      const next: Scope = folderId === null && folders.length ? { kind: "folder", id: null } : ALL;
+      if (!sidebar) {
+        if (showFolders) pushNav({ screen: "list", scope: next });
+        else replaceNav({ screen: "list", scope: next });
+      }
+      scopeRef.current = next;
+      setScope(next);
+      setScreen("list");
+    }
     setQuery("");
-    setTag(null);
-    const id = await createNote();
+    const id = await createNote("", folderId);
     justCreated.current = id;
     open(id);
   };
@@ -323,6 +508,14 @@ function Workspace() {
 
   const togglePin = (id: string, pinned: boolean) => void listChange(() => setPinned(id, pinned));
 
+  const move = (id: string, folderId: string | null) => {
+    const follow = wide && id === selectedRef.current && scope.kind === "folder";
+    void listChange(async () => {
+      await moveToFolder(id, folderId);
+      if (follow) flushSync(() => setScope({ kind: "folder", id: folderId }));
+    });
+  };
+
   const purge = (id: string) =>
     setConfirm({
       title: "Usunąć na zawsze?",
@@ -351,25 +544,34 @@ function Workspace() {
       },
     });
 
-  const alertOffline = (message: string) =>
-    setConfirm({ title: "Nie udało się", message, action: "", run: () => undefined });
-
-  const notesScroll = useRef(0);
-  const changeMode = (next: ListMode) => {
-    if (selectedRef.current) void discardIfEmpty(selectedRef.current);
-    const pane = listView.current?.querySelector<HTMLElement>(".list-pane");
-    if (pane && next === "trash") notesScroll.current = pane.scrollTop;
-    void viewTransition(next === "trash" ? "mode-in" : "mode-out", () => {
-      flushSync(() => {
-        setSelectedId(null);
-        setQuery("");
-        setMode(next);
-      });
-      pane?.scrollTo({ top: next === "trash" ? 0 : notesScroll.current, behavior: "instant" });
+  const removeFolder = (id: string) => {
+    const folder = folders.find((f) => f.id === id);
+    const count = counts.byFolder.get(id) ?? 0;
+    setConfirm({
+      title: `Usunąć „${folder?.name ?? ""}”?`,
+      message: count ? `${plural(count, "notatka trafi", "notatki trafią", "notatek trafi")} do Ostatnio usuniętych` : "Folder jest pusty",
+      action: "Usuń",
+      run: () => {
+        const selected = selectedRef.current ? all.find((n) => n.id === selectedRef.current) : undefined;
+        if (selected && selected.folderId === id) setSelectedId(null);
+        void deleteFolder(id);
+      },
     });
   };
 
-  const changeTag = (next: string | null) => void viewTransition("list", () => flushSync(() => setTag(next)));
+  const saveName = async (name: string) => {
+    const dialog = nameDialog;
+    if (!dialog) return;
+    if (dialog.kind === "rename") {
+      await renameFolder(dialog.id, name);
+      return;
+    }
+    const id = await createFolder(name);
+    if (dialog.moveNote) move(dialog.moveNote, id);
+  };
+
+  const alertOffline = (message: string) =>
+    setConfirm({ title: "Nie udało się", message, action: "", run: () => undefined });
 
   const logout = () => {
     const synced = flushDraft()
@@ -401,34 +603,60 @@ function Workspace() {
   };
 
   const showNote = wide || selectedId !== null;
+  const moving = moveFor ? all.find((n) => n.id === moveFor) : undefined;
+  const renaming = nameDialog?.kind === "rename" ? folders.find((f) => f.id === nameDialog.id) : undefined;
+  const folderList = (inSidebar: boolean) => (
+    <FolderList
+      sidebar={inSidebar}
+      scope={inSidebar ? scope : null}
+      folders={folderItems}
+      allCount={counts.live}
+      defaultCount={counts.byFolder.get(null) ?? 0}
+      trashCount={counts.trash}
+      tags={tags}
+      onOpen={openScope}
+      onSettings={() => setSettingsOpen(true)}
+      onCreate={() => setNameDialog({ kind: "create", moveNote: null })}
+      onRename={(id) => setNameDialog({ kind: "rename", id })}
+      onDelete={removeFolder}
+    />
+  );
 
   return (
-    <div className="app" data-layout={wide ? "wide" : "narrow"}>
+    <div className="app" data-layout={wide ? "wide" : "narrow"} data-sidebar={sidebar ? "" : undefined}>
       <div className="status-strip" aria-hidden="true" />
       <div className="stack" ref={stack}>
+        {sidebar && <aside className="stack-view folder-view">{folderList(true)}</aside>}
         <section className="stack-view list-view" ref={listView} inert={!wide && selectedId !== null ? true : undefined}>
-          <NoteList
-            searchRef={searchRef}
-            mode={mode}
-            notes={visible}
-            tags={tags}
-            selectedId={selectedId}
+          {showFolders && !searching ? (
+            folderList(false)
+          ) : (
+            <NoteList
+              searchRef={searchRef}
+              scope={listScope}
+              title={title}
+              backLabel={sidebar || showFolders ? null : "Foldery"}
+              notes={visible}
+              selectedId={selectedId}
+              query={query}
+              onQuery={setQuery}
+              onBack={backToFolders}
+              onOpen={open}
+              onCompose={compose}
+              onTogglePin={(note) => togglePin(note.id, !note.pinned)}
+              onTrash={trashNote}
+              onMove={setMoveFor}
+              onRestore={restore}
+              onPurge={purge}
+              onEmptyTrash={emptyTrash}
+            />
+          )}
+          <ListFooter
+            count={showFolders ? null : plural(visible.length, "notatka", "notatki", "notatek")}
+            sync={statusText(status, pendingCount)}
             query={query}
-            tag={tag}
-            trashCount={trashCount}
-            pendingCount={pendingCount}
-            status={status}
             onQuery={setQuery}
-            onTag={changeTag}
-            onOpen={open}
-            onCompose={compose}
-            onMode={changeMode}
-            onSettings={() => setSettingsOpen(true)}
-            onTogglePin={(note) => togglePin(note.id, !note.pinned)}
-            onTrash={trashNote}
-            onRestore={restore}
-            onPurge={purge}
-            onEmptyTrash={emptyTrash}
+            onCompose={trashMode && !showFolders ? null : () => void compose()}
           />
           <div className="stack-dim" aria-hidden="true" />
         </section>
@@ -437,22 +665,30 @@ function Workspace() {
             <NotePane
               noteId={selectedId}
               initial={all.find((n) => n.id === selectedId)}
-              trash={mode === "trash"}
-              backLabel={mode === "trash" ? "Usunięte" : "Notatki"}
+              trash={trashMode}
+              backLabel={title}
               onBack={() => goBack()}
               onTogglePin={togglePin}
               onTrash={trashNote}
+              onMove={setMoveFor}
               onRestore={restore}
               onPurge={purge}
               onHistory={setHistoryFor}
-              onCreate={mode === "notes" ? () => void compose() : undefined}
-              onCompose={mode === "notes" ? () => void compose() : undefined}
-              onTag={(next) => {
-                const unchanged = next === tag && !query;
+              onCreate={trashMode ? undefined : () => void compose()}
+              onCompose={trashMode ? undefined : () => void compose()}
+              onTag={(tag) => {
+                const next: Scope = { kind: "tag", tag };
+                const unchanged = sameScope(next, scope) && !query && !showFolders;
                 setQuery("");
-                if (wide) changeTag(next);
-                else if (unchanged) goBack();
-                else goBack(async () => setTag(next));
+                if (wide) {
+                  if (!unchanged) openScope(next);
+                } else if (unchanged) goBack();
+                else
+                  goBack(async () => {
+                    setScope(next);
+                    setScreen("list");
+                    replaceNav({ screen: "list", scope: next });
+                  });
               }}
             />
           </section>
@@ -460,6 +696,25 @@ function Workspace() {
       </div>
       <HistoryDialog noteId={historyFor} onClose={() => setHistoryFor(null)} />
       <SettingsDialog open={settingsOpen} onClose={() => setSettingsOpen(false)} onLogout={logout} />
+      <MoveDialog
+        open={moveFor !== null}
+        folders={folders}
+        current={moving ? folderOf(moving, liveIds) : null}
+        onMove={(folderId) => moveFor && move(moveFor, folderId)}
+        onCreate={() => {
+          const id = moveFor;
+          setMoveFor(null);
+          setNameDialog({ kind: "create", moveNote: id });
+        }}
+        onClose={() => setMoveFor(null)}
+      />
+      <FolderNameDialog
+        open={nameDialog !== null}
+        title={nameDialog?.kind === "rename" ? "Zmień nazwę" : "Nowy folder"}
+        initial={renaming?.name ?? ""}
+        onSave={(name) => void saveName(name)}
+        onClose={() => setNameDialog(null)}
+      />
       <ConfirmDialog
         open={confirm !== null}
         title={confirm?.title ?? ""}

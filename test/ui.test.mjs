@@ -211,6 +211,86 @@ def tx_y(transform_value):
     m = re.match(r"matrix\([^,]+,\s*[^,]+,\s*[^,]+,\s*[^,]+,\s*[^,]+,\s*([^)]+)\)", transform_value or "")
     return float(m.group(1)) if m else 0.0
 
+def open_settings(page):
+    page.wait_for_selector('.list-pane', timeout=10000)
+    if not page.locator('button[aria-label="Ustawienia"]:visible').count():
+        page.click('.list-view .nav-back')
+    page.wait_for_selector('button[aria-label="Ustawienia"]:visible', timeout=10000)
+    page.wait_for_timeout(450)
+    page.click('button[aria-label="Ustawienia"]:visible')
+
+NAV_STATE = """() => {
+    const nav = history.state && history.state.nav;
+    const stack = document.querySelector('.stack');
+    return {
+        nav: nav ? nav.screen + (nav.note ? '+note' : '') : null,
+        screen: document.querySelector('.folder-pane') ? 'folders' : 'list',
+        note: Boolean(document.querySelector('.note-view')),
+        sx: stack ? Math.round(stack.scrollLeft) : 0,
+        max: stack ? stack.scrollWidth - stack.clientWidth : 0,
+        len: history.length,
+        vt: document.documentElement.hasAttribute('data-vt'),
+    };
+}"""
+
+def expect_nav(page, browser_name, label, screen, note):
+    want = screen + ('+note' if note else '')
+    state = None
+    for _ in range(40):
+        page.wait_for_timeout(100)
+        state = page.evaluate(NAV_STATE)
+        settled = state["sx"] >= state["max"] - 1 if note else state["sx"] == 0
+        shown = state["screen"] + ('+note' if state["note"] and state["sx"] > 0 else '')
+        if state["nav"] == want and shown == want and settled and not state["vt"]:
+            page.wait_for_timeout(100)
+            return state
+    raise AssertionError(f"{browser_name} nav '{label}': expected {want}, got {state}")
+
+def check_history_nav(page, browser_name):
+    js_back = "() => history.back()"
+    js_forward = "() => history.forward()"
+    expect_nav(page, browser_name, "start", "folders", False)
+    page.click('.list-footer button[aria-label="Nowa notatka"]')
+    expect_nav(page, browser_name, "compose", "list", True)
+    page.click('.note-content .ProseMirror')
+    page.keyboard.type("Historia")
+    page.wait_for_timeout(500)
+    page.click('.note-pane .nav-back')
+    expect_nav(page, browser_name, "note back button", "list", False)
+    page.click('.list-view .nav-back')
+    expect_nav(page, browser_name, "list back button", "folders", False)
+    page.evaluate(js_forward)
+    expect_nav(page, browser_name, "forward to list", "list", False)
+    page.evaluate(js_forward)
+    expect_nav(page, browser_name, "forward to note", "list", True)
+    page.evaluate(js_back)
+    expect_nav(page, browser_name, "system back from note", "list", False)
+    page.evaluate(js_forward)
+    expect_nav(page, browser_name, "forward before scroll close", "list", True)
+    page.mouse.move(200, 400)
+    page.mouse.wheel(-400, 0)
+    expect_nav(page, browser_name, "scroll close", "list", False)
+    page.evaluate(js_back)
+    expect_nav(page, browser_name, "system back to folders", "folders", False)
+    lengths = []
+    for cycle in range(3):
+        page.click('.folder-row >> nth=0')
+        expect_nav(page, browser_name, f"cycle {cycle} open folder", "list", False)
+        page.click('button.row >> nth=0')
+        expect_nav(page, browser_name, f"cycle {cycle} open note", "list", True)
+        page.evaluate(js_forward)
+        expect_nav(page, browser_name, f"cycle {cycle} forward at top", "list", True)
+        page.click('.note-pane .nav-back')
+        expect_nav(page, browser_name, f"cycle {cycle} note back", "list", False)
+        page.evaluate(js_back)
+        state = expect_nav(page, browser_name, f"cycle {cycle} system back", "folders", False)
+        page.evaluate(js_forward)
+        expect_nav(page, browser_name, f"cycle {cycle} forward again", "list", False)
+        page.click('.list-view .nav-back')
+        state = expect_nav(page, browser_name, f"cycle {cycle} list back", "folders", False)
+        lengths.append(state["len"])
+    assert len(set(lengths)) == 1, f"{browser_name}: history grows per cycle {lengths}"
+
 def run_engine(browser_name):
     print(f"[test:ui] running {browser_name}...", flush=True)
     url = urls[browser_name]
@@ -232,9 +312,8 @@ def run_engine(browser_name):
             page.wait_for_selector('.list-pane', timeout=15000)
 
         console_errors.clear()
-        page.wait_for_selector('button[aria-label="Ustawienia"]', timeout=10000)
-
-        page.click('button[aria-label="Ustawienia"]')
+        check_history_nav(page, browser_name)
+        open_settings(page)
         page.wait_for_selector('.modal-settings[open]', timeout=5000)
         page.wait_for_timeout(70)
         mid_open = page.evaluate("""() => {
@@ -316,14 +395,14 @@ def run_engine(browser_name):
         assert end_close == {"open": False, "hasBody": False}, f"{browser_name}: modal did not finish closing {end_close}"
 
         page.set_viewport_size({"width": 1280, "height": 800})
-        page.click('button[aria-label="Ustawienia"]')
+        open_settings(page)
         page.wait_for_selector('.modal-settings[data-open="true"]', timeout=5000)
         page.wait_for_timeout(260)
         wide = page.evaluate("""() => {
             const d = document.querySelector('.modal-settings');
             return { width: d.getBoundingClientRect().width, radius: getComputedStyle(d).borderRadius };
         }""")
-        assert abs(wide["width"] - 560) < 1.0 and wide["radius"] == "16px", f"{browser_name}: wide modal invalid {wide}"
+        assert abs(wide["width"] - 560) < 1.0 and wide["radius"] == "22px", f"{browser_name}: wide modal invalid {wide}"
         page.click('.modal-settings .modal-header button')
         page.wait_for_timeout(280)
 
@@ -334,14 +413,15 @@ def run_engine(browser_name):
                 if (!reg.active) throw new Error('SW did not become active');
             }""")
             page.reload(wait_until="networkidle")
-            page.wait_for_selector('button[aria-label="Ustawienia"]', timeout=10000)
+            page.wait_for_selector('.list-pane', timeout=10000)
+            page.wait_for_timeout(6500)
             controlled = page.evaluate("""async () => {
                 await navigator.serviceWorker.ready;
                 await fetch('/__test_bump_sw', { method: 'POST' });
                 return Boolean(navigator.serviceWorker.controller);
             }""")
             assert controlled, "Expected SW to control the page after reload"
-            page.click('button[aria-label="Ustawienia"]')
+            open_settings(page)
             page.wait_for_selector('.modal-settings[data-open="true"]', timeout=5000)
             update_btn = page.locator('.modal-settings .settings-card button.settings-action', has_text="Aktualizuj aplikację")
             try:
@@ -362,8 +442,7 @@ def run_engine(browser_name):
                 raise AssertionError(f"SW update button missing: {sw_diag}")
             with page.expect_navigation(timeout=10000):
                 update_btn.click()
-            page.wait_for_selector('button[aria-label="Ustawienia"]', timeout=10000)
-            page.click('button[aria-label="Ustawienia"]')
+            open_settings(page)
             page.wait_for_selector('.modal-settings[data-open="true"]', timeout=5000)
             page.wait_for_timeout(250)
             assert page.locator('.modal-settings .settings-card button.settings-action', has_text="Aktualizuj aplikację").count() == 0, "Expected update banner to disappear after reload"

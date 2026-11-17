@@ -11,7 +11,23 @@ import { flushDraft } from "../lib/notes.ts";
 import { sync } from "../lib/sync.ts";
 import { addFiles, FileTooLargeError, noteFiles } from "../lib/files.ts";
 import { editorExtensions, IMAGE_OPEN_EVENT, markdownSignature, TAG_TAP_EVENT } from "./editor.ts";
-import { BackIcon, ChecklistIcon, CloseIcon, ComposeIcon, CopyIcon, HistoryIcon, MoreIcon, PinIcon, RestoreIcon, ShareIcon, StickyIcon, TrashIcon, UnpinIcon } from "./icons.tsx";
+import {
+  BackIcon,
+  CheckIcon,
+  ChecklistIcon,
+  CloseIcon,
+  ComposeIcon,
+  CopyIcon,
+  FolderIcon,
+  HistoryIcon,
+  MoreIcon,
+  PinIcon,
+  RestoreIcon,
+  ShareIcon,
+  StickyIcon,
+  TrashIcon,
+  UnpinIcon,
+} from "./icons.tsx";
 import { EmptyCreate } from "./EmptyCreate.tsx";
 import { FormatBar } from "./FormatBar.tsx";
 import { ImageViewer } from "./ImageViewer.tsx";
@@ -43,7 +59,7 @@ const canPinToDesktop = /Windows/.test(navigator.userAgent) && !window.chrome?.w
 function shareNote(markdown: string, files: File[]) {
   const data: ShareData = { title: noteTitle(markdown), text: shareText(markdown) };
   if (files.length > 0 && navigator.canShare?.({ files })) data.files = files;
-  navigator.share(data).catch(() => {});
+  return navigator.share(data).catch(() => {});
 }
 
 function clipboardHtml(html: string) {
@@ -118,6 +134,7 @@ interface NotePaneProps {
   backLabel: string;
   onBack: () => void;
   onTogglePin: (id: string, pinned: boolean) => void;
+  onMove: (id: string) => void;
   onTrash: (id: string) => void;
   onRestore: (id: string) => void;
   onPurge: (id: string) => void;
@@ -125,10 +142,26 @@ interface NotePaneProps {
   onTag: (tag: string) => void;
   onCreate?: () => void;
   onCompose?: () => void;
-  sticky?: { drag: () => void; close: () => void };
+  sticky?: { drag: () => void; close: () => void; sharing: (active: boolean) => void };
 }
 
-export function NotePane({ noteId, initial, trash, backLabel, onBack, onTogglePin, onTrash, onRestore, onPurge, onHistory, onTag, onCreate, onCompose, sticky }: NotePaneProps) {
+export function NotePane({
+  noteId,
+  initial,
+  trash,
+  backLabel,
+  onBack,
+  onTogglePin,
+  onTrash,
+  onMove,
+  onRestore,
+  onPurge,
+  onHistory,
+  onTag,
+  onCreate,
+  onCompose,
+  sticky,
+}: NotePaneProps) {
   const live = useLiveQuery(() => (noteId ? db.notes.get(noteId) : undefined), [noteId]);
   const note = live?.id === noteId ? live : initial?.id === noteId ? initial : undefined;
   const loadedId = useRef<string | null>(null);
@@ -335,7 +368,11 @@ export function NotePane({ noteId, initial, trash, backLabel, onBack, onTogglePi
               className="sticky-button"
               aria-label="Udostępnij"
               title="Udostępnij"
-              onClick={() => editor && shareNote(editor.getMarkdown(), shareFiles.current)}
+              onClick={() => {
+                if (!editor) return;
+                sticky.sharing(true);
+                void shareNote(editor.getMarkdown(), shareFiles.current).finally(() => sticky.sharing(false));
+              }}
             >
               <ShareIcon />
             </button>
@@ -364,8 +401,15 @@ export function NotePane({ noteId, initial, trash, backLabel, onBack, onTogglePi
           ) : (
             <>
               {focused && (
-                <button type="button" className="text-button glass narrow-only" onMouseDown={(event) => event.preventDefault()} onClick={() => editor?.commands.blur()}>
-                  Gotowe
+                <button
+                  type="button"
+                  className="icon-button glass done-button narrow-only"
+                  aria-label="Gotowe"
+                  title="Gotowe"
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={() => editor?.commands.blur()}
+                >
+                  <CheckIcon />
                 </button>
               )}
               <button type="button" className="icon-button glass more-button" aria-label="Więcej" popoverTarget="note-menu">
@@ -385,16 +429,54 @@ export function NotePane({ noteId, initial, trash, backLabel, onBack, onTogglePi
                   });
                 }}
               >
+                <div className="menu-tiles">
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      closeMenu();
+                      if (note) onTogglePin(note.id, !note.pinned);
+                    }}
+                  >
+                    {note?.pinned ? <UnpinIcon /> : <PinIcon />}
+                    <span>{note?.pinned ? "Odepnij" : "Przypnij"}</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      closeMenu();
+                      if (editor) void copyNote(editor).then(() => setToast((n) => n + 1));
+                    }}
+                  >
+                    <CopyIcon />
+                    <span>Kopiuj</span>
+                  </button>
+                  {canShare && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        closeMenu();
+                        if (editor) shareNote(editor.getMarkdown(), shareFiles.current);
+                      }}
+                    >
+                      <ShareIcon />
+                      <span>Udostępnij</span>
+                    </button>
+                  )}
+                </div>
                 <button
                   type="button"
                   role="menuitem"
                   onClick={() => {
                     closeMenu();
-                    if (note) onTogglePin(note.id, !note.pinned);
+                    flush();
+                    onMove(noteId);
                   }}
                 >
-                  {note?.pinned ? <UnpinIcon /> : <PinIcon />}
-                  <span>{note?.pinned ? "Odepnij" : "Przypnij"}</span>
+                  <FolderIcon />
+                  <span>Przenieś</span>
                 </button>
                 <button
                   type="button"
@@ -407,30 +489,6 @@ export function NotePane({ noteId, initial, trash, backLabel, onBack, onTogglePi
                 >
                   <ChecklistIcon />
                   <span>Odhaczone na dół</span>
-                </button>
-                {canShare && (
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      closeMenu();
-                      if (editor) shareNote(editor.getMarkdown(), shareFiles.current);
-                    }}
-                  >
-                    <ShareIcon />
-                    <span>Udostępnij</span>
-                  </button>
-                )}
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    closeMenu();
-                    if (editor) void copyNote(editor).then(() => setToast((n) => n + 1));
-                  }}
-                >
-                  <CopyIcon />
-                  <span>Kopiuj</span>
                 </button>
                 <button
                   type="button"

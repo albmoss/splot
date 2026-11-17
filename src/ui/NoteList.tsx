@@ -7,38 +7,36 @@ import type { SyncStatus } from "../lib/sync.ts";
 import {
   BackIcon,
   ComposeIcon,
+  FolderFillIcon,
+  FolderIcon,
   PinIcon,
   RestoreIcon,
   SearchIcon,
-  SettingsIcon,
   TrashFillIcon,
   TrashIcon,
   UnpinIcon,
 } from "./icons.tsx";
 import { listCommitted } from "./motion.ts";
 import { NoteRow } from "./NoteRow.tsx";
+import type { Scope } from "./scope.ts";
 
-export type ListMode = "notes" | "trash";
+type ListMode = "notes" | "trash";
 
 interface NoteListProps {
   searchRef: Ref<HTMLInputElement>;
-  mode: ListMode;
+  scope: Scope;
+  title: string;
+  backLabel: string | null;
   notes: LocalNote[];
-  tags: string[];
   selectedId: string | null;
   query: string;
-  tag: string | null;
-  trashCount: number;
-  pendingCount: number;
-  status: SyncStatus;
   onQuery: (query: string) => void;
-  onTag: (tag: string | null) => void;
+  onBack: () => void;
   onOpen: (id: string) => void;
   onCompose: () => void;
-  onMode: (mode: ListMode) => void;
-  onSettings: () => void;
   onTogglePin: (note: LocalNote) => void;
   onTrash: (id: string) => void;
+  onMove: (id: string) => void;
   onRestore: (id: string) => void;
   onPurge: (id: string) => void;
   onEmptyTrash: () => void;
@@ -64,7 +62,7 @@ function groupNotes(notes: LocalNote[], mode: ListMode, searching: boolean): Gro
   return groups;
 }
 
-function statusText(status: SyncStatus, pending: number): string | null {
+export function statusText(status: SyncStatus, pending: number): string | null {
   if (status === "offline") return pending ? `Offline · ${plural(pending, "zmiana czeka", "zmiany czekają", "zmian czeka")}` : "Offline";
   if (status === "error") return "Błąd synchronizacji";
   return null;
@@ -76,17 +74,16 @@ interface ContextMenu {
   items: { label: string; icon: ReactNode; danger: boolean; run: () => void }[];
 }
 
-function vtName(prefix: string, key: string): CSSProperties {
+export function vtName(prefix: string, key: string): CSSProperties {
   const ident = [...key].map((c) => c.codePointAt(0)!.toString(36)).join("-");
   return { "--vt": `${prefix}-${ident}` } as CSSProperties;
 }
 
 export function NoteList(props: NoteListProps) {
-  const { mode, notes, selectedId, query } = props;
+  const { scope, notes, selectedId, query } = props;
+  const mode: ListMode = scope.kind === "trash" ? "trash" : "notes";
   const searching = query.trim().length > 0;
   const groups = groupNotes(notes, mode, searching);
-  const sync = statusText(props.status, props.pendingCount);
-  const count = plural(notes.length, "notatka", "notatki", "notatek");
   const [context, setContext] = useState<ContextMenu | null>(null);
   const contextRef = useRef<HTMLDivElement>(null);
 
@@ -99,7 +96,7 @@ export function NoteList(props: NoteListProps) {
   const openMenu = (note: LocalNote, x: number, y: number) =>
     setContext({
       x: Math.min(x, innerWidth - 236),
-      y: Math.min(y, innerHeight - 112),
+      y: Math.min(y, innerHeight - 160),
       items:
         mode === "trash"
           ? [
@@ -113,6 +110,7 @@ export function NoteList(props: NoteListProps) {
                 danger: false,
                 run: () => props.onTogglePin(note),
               },
+              { label: "Przenieś", icon: <FolderIcon />, danger: false, run: () => props.onMove(note.id) },
               { label: "Usuń", icon: <TrashIcon />, danger: true, run: () => props.onTrash(note.id) },
             ],
     });
@@ -122,17 +120,14 @@ export function NoteList(props: NoteListProps) {
     <div className="list-pane">
       <header className="list-header">
         <div className="list-toolbar">
-          {mode === "trash" && (
-            <button type="button" className="nav-back glass" aria-label="Notatki" onClick={() => props.onMode("notes")}>
+          {props.backLabel !== null && (
+            <button type="button" className="nav-back glass" aria-label={props.backLabel} onClick={props.onBack}>
               <BackIcon />
-              <span>Notatki</span>
+              <span>{props.backLabel}</span>
             </button>
           )}
-          <h1 className="large-title">{mode === "trash" ? "Ostatnio usunięte" : "Notatki"}</h1>
+          <h1 className="large-title">{props.title}</h1>
           <div className="toolbar-actions">
-            <button type="button" className="icon-button glass" aria-label="Ustawienia" onClick={props.onSettings}>
-              <SettingsIcon />
-            </button>
             {mode === "notes" && (
               <button type="button" className="icon-button wide-only" aria-label="Nowa notatka" onClick={props.onCompose}>
                 <ComposeIcon />
@@ -153,28 +148,12 @@ export function NoteList(props: NoteListProps) {
             aria-label="Szukaj w notatkach"
           />
         </label>
-        {mode === "notes" && props.tags.length > 0 && (
-          <div className="tag-bar" role="group" aria-label="Filtruj po tagu">
-            <button type="button" className="chip" aria-pressed={props.tag === null} onClick={() => props.onTag(null)}>
-              Wszystkie
-            </button>
-            {props.tags.map((tag) => (
-              <button
-                key={tag}
-                type="button"
-                className="chip"
-                aria-pressed={props.tag === tag}
-                onClick={() => props.onTag(props.tag === tag ? null : tag)}
-              >
-                #{tag}
-              </button>
-            ))}
-          </div>
-        )}
       </header>
 
       {notes.length === 0 && (
-        <p className="list-empty vt" style={vtName("empty", mode)}>{searching ? "Brak wyników" : mode === "trash" ? "Kosz jest pusty" : "Brak notatek"}</p>
+        <p className="list-empty vt" style={vtName("empty", mode)}>
+          {searching ? "Brak wyników" : mode === "trash" ? "Kosz jest pusty" : "Brak notatek"}
+        </p>
       )}
 
       {groups.map(
@@ -204,29 +183,19 @@ export function NoteList(props: NoteListProps) {
                             run: () => props.onTogglePin(note),
                           }
                     }
-                    trailing={{
-                      label: mode === "trash" ? "Usuń na zawsze" : "Usuń",
-                      icon: <TrashFillIcon />,
-                      tone: "danger",
-                      run: () => (mode === "trash" ? props.onPurge(note.id) : props.onTrash(note.id)),
-                    }}
+                    trailing={
+                      mode === "trash"
+                        ? [{ label: "Usuń na zawsze", icon: <TrashFillIcon />, tone: "danger", run: () => props.onPurge(note.id) }]
+                        : [
+                            { label: "Przenieś", icon: <FolderFillIcon />, tone: "move", run: () => props.onMove(note.id) },
+                            { label: "Usuń", icon: <TrashFillIcon />, tone: "danger", run: () => props.onTrash(note.id) },
+                          ]
+                    }
                   />
                 ))}
               </ul>
             </section>
           ),
-      )}
-
-      {mode === "notes" && !searching && props.trashCount > 0 && (
-        <ul className="card trash-link-card vt" style={vtName("card", "trash")}>
-          <li>
-            <button type="button" className="trash-link" onClick={() => props.onMode("trash")}>
-              <TrashIcon />
-              <span>Ostatnio usunięte</span>
-              <span className="trash-count">{props.trashCount}</span>
-            </button>
-          </li>
-        </ul>
       )}
 
       {mode === "trash" && notes.length > 0 && (
@@ -259,30 +228,42 @@ export function NoteList(props: NoteListProps) {
         </button>
       ))}
     </div>
+    </>
+  );
+}
 
+interface ListFooterProps {
+  count: string | null;
+  sync: string | null;
+  query: string;
+  onQuery: (query: string) => void;
+  onCompose: (() => void) | null;
+}
+
+export function ListFooter(props: ListFooterProps) {
+  return (
     <footer className="list-footer">
       <span className="footer-status wide-only">
-        <span>{count}</span>
-        {sync && <span className="sync-note">{sync}</span>}
+        {props.count && <span>{props.count}</span>}
+        {props.sync && <span className="sync-note">{props.sync}</span>}
       </span>
       <label className="search glass narrow-only">
         <SearchIcon />
         <input
           type="search"
           placeholder="Szukaj"
-          value={query}
+          value={props.query}
           onChange={(e) => props.onQuery(e.target.value)}
           enterKeyHint="search"
           autoComplete="off"
           aria-label="Szukaj w notatkach"
         />
       </label>
-      {mode === "notes" && (
+      {props.onCompose && (
         <button type="button" className="icon-button glass narrow-only" aria-label="Nowa notatka" onClick={props.onCompose}>
           <ComposeIcon />
         </button>
       )}
     </footer>
-    </>
   );
 }
