@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import type { NoteChange } from "../../shared/types.ts";
+import type { FolderChange, NoteChange } from "../../shared/types.ts";
 import { ApiError, api } from "./api.ts";
 import { baseOf, db, fromServer, getMeta, mergeNote, setMeta } from "./db.ts";
 import { hasDraft } from "./draft.ts";
@@ -114,6 +114,7 @@ class SyncEngine {
     await uploadPendingFiles();
     const since = await getMeta("lastRev", 0);
     const dirty = await db.notes.where("dirty").equals(1).toArray();
+    const dirtyFolders = await db.folders.where("dirty").equals(1).toArray();
     const changes: NoteChange[] = dirty.map((n) => ({
       id: n.id,
       body: n.body,
@@ -123,14 +124,31 @@ class SyncEngine {
       updatedAt: n.updatedAt,
       deletedAt: n.deletedAt,
       baseRev: n.rev,
+      folderId: n.folderId ?? null,
     }));
-    const res = await api.sync({ since, changes, merge: true });
+    const folders: FolderChange[] = dirtyFolders.map((f) => ({
+      id: f.id,
+      name: f.name,
+      createdAt: f.createdAt,
+      updatedAt: f.updatedAt,
+      deletedAt: f.deletedAt,
+    }));
+    const res = await api.sync({ since, changes, merge: true, folders });
     if (!this.started) return;
     const pushedAt = new Map(dirty.map((n) => [n.id, n.updatedAt]));
+    const foldersPushedAt = new Map(dirtyFolders.map((f) => [f.id, f.updatedAt]));
     const applied = new Set(res.applied);
     let followUp = false;
 
-    await db.transaction("rw", db.notes, db.meta, async () => {
+    await db.transaction("rw", db.notes, db.folders, db.meta, async () => {
+      for (const remote of res.folders) {
+        const local = await db.folders.get(remote.id);
+        if (local?.dirty === 1 && local.updatedAt !== foldersPushedAt.get(remote.id)) {
+          followUp = true;
+          continue;
+        }
+        await db.folders.put({ ...remote, dirty: 0 });
+      }
       for (const remote of res.notes) {
         const local = await db.notes.get(remote.id);
         if (!local) {

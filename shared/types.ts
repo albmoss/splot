@@ -9,6 +9,7 @@ export interface NoteRecord {
   deletedAt: number | null;
   rev: number;
   updatedBy: string;
+  folderId: string | null;
 }
 
 export interface NoteChange {
@@ -20,12 +21,33 @@ export interface NoteChange {
   updatedAt: number;
   deletedAt: number | null;
   baseRev: number;
+  folderId?: string | null;
+}
+
+export const MAX_FOLDER_NAME = 80;
+
+export interface FolderRecord {
+  id: string;
+  name: string;
+  createdAt: number;
+  updatedAt: number;
+  deletedAt: number | null;
+  rev: number;
+}
+
+export interface FolderChange {
+  id: string;
+  name: string;
+  createdAt: number;
+  updatedAt: number;
+  deletedAt: number | null;
 }
 
 export interface SyncRequest {
   since: number;
   changes: NoteChange[];
   merge?: boolean;
+  folders?: FolderChange[];
 }
 
 export interface SyncResponse {
@@ -33,6 +55,7 @@ export interface SyncResponse {
   notes: NoteRecord[];
   purged: string[];
   applied: string[];
+  folders: FolderRecord[];
 }
 
 export type VersionReason = "auto" | "conflict" | "restore" | "agent";

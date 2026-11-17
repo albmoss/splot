@@ -2,11 +2,10 @@ import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { DAY_MS, normalizeAgentMarkdown, TRASH_DAYS } from "../shared/text.ts";
-import type { NoteChange } from "../shared/types.ts";
+import type { FolderChange, NoteChange } from "../shared/types.ts";
 import { MAX_VERSIONS, SNAPSHOT_GAP_MS, Store, type Sql } from "../worker/store.ts";
 
-function makeStore(): Store {
-  const db = new DatabaseSync(":memory:");
+function makeStore(db = new DatabaseSync(":memory:")): Store {
   const sql: Sql = {
     all: <T>(query: string, ...params: unknown[]) => db.prepare(query).all(...(params as never[])) as T[],
     run: (query, ...params) => {
@@ -122,7 +121,7 @@ test("a trash date far in the past cannot trigger an immediate purge", () => {
 test("history keeps only the newest versions per note", () => {
   const store = makeStore();
   const t0 = 7_000_000;
-  store.createNote("start", false, "agent:test", t0, ID);
+  store.createNote("start", false, null, "agent:test", t0, ID);
   for (let i = 1; i <= MAX_VERSIONS + 5; i++) {
     store.updateNote(ID, { body: `wersja ${i}` }, i % 2 ? "agent:a" : "agent:b", t0 + i);
   }
@@ -174,4 +173,122 @@ test("R2 operations stop at the monthly cap and start again next month", () => {
   assert.equal(store.takeR2Operation("read", "2026-11", 2), true);
   assert.deepEqual(store.r2Operations("2026-11"), { write: 2, read: 1 });
   assert.equal(store.takeR2Operation("write", "2026-12", 2), true);
+});
+
+const FOLDER = "folder-0001";
+
+function folder(name: string, updatedAt: number, deletedAt: number | null = null): FolderChange {
+  return { id: FOLDER, name, createdAt: updatedAt, updatedAt, deletedAt };
+}
+
+test("folders sync last writer wins, clamp future dates and stay as deleted rows", () => {
+  const store = makeStore();
+  const t0 = 9_000_000;
+  const created = store.sync({ since: 0, changes: [], folders: [folder("  Praca  ", t0)] }, "user:a", t0);
+  assert.equal(created.folders.length, 1);
+  assert.equal(created.folders[0].name, "Praca");
+  assert.equal(created.folders[0].rev, created.rev);
+
+  const stale = store.sync({ since: created.rev, changes: [], folders: [folder("Stara", t0 - 1_000)] }, "user:b", t0 + 1_000);
+  assert.equal(stale.rev, created.rev);
+  assert.deepEqual(stale.folders.map((f) => f.name), ["Praca"]);
+
+  const renamed = store.sync({ since: created.rev, changes: [], folders: [folder("Projekty", t0 + 2_000)] }, "user:b", t0 + 2_000);
+  assert.ok(renamed.rev > created.rev);
+  assert.equal(renamed.folders[0].name, "Projekty");
+
+  const future = store.sync({ since: renamed.rev, changes: [], folders: [folder("Jutro", t0 + 10 * DAY_MS)] }, "user:c", t0 + 3_000);
+  assert.equal(future.folders[0].updatedAt, t0 + 63_000);
+
+  const invalid = store.sync({ since: future.rev, changes: [], folders: [folder("   ", t0 + 90_000)] }, "user:c", t0 + 90_000);
+  assert.equal(invalid.rev, future.rev);
+  assert.deepEqual(invalid.folders, []);
+
+  const deleted = store.sync({ since: future.rev, changes: [], folders: [folder("Jutro", t0 + 100_000, t0 + 100_000)] }, "user:a", t0 + 100_000);
+  assert.equal(deleted.folders[0].deletedAt, t0 + 100_000);
+  assert.deepEqual(store.listFolders(), []);
+  const fresh = store.sync({ since: 0, changes: [] }, "user:d", t0 + 200_000);
+  assert.deepEqual(fresh.folders.map((f) => [f.id, f.deletedAt]), [[FOLDER, t0 + 100_000]]);
+});
+
+test("a note change without folderId keeps the server folder, null moves it back", () => {
+  const store = makeStore();
+  const t0 = 10_000_000;
+  store.sync({ since: 0, changes: [], folders: [folder("Praca", t0)] }, "user:a", t0);
+  const rev = store.sync({ since: 0, changes: [{ ...change(ID, "Plan", t0, 0), folderId: FOLDER }] }, "user:a", t0).notes[0].rev;
+  assert.equal(store.getNote(ID)?.folderId, FOLDER);
+
+  const old = store.sync({ since: rev, changes: [change(ID, "Plan B", t0 + 1_000, rev)] }, "user:old", t0 + 1_000);
+  assert.deepEqual(old.applied, [ID]);
+  assert.equal(store.getNote(ID)?.folderId, FOLDER);
+  assert.equal(store.getNote(ID)?.body, "Plan B");
+
+  store.updateNote(ID, { append: "agent" }, "agent:test", t0 + 2_000);
+  assert.equal(store.getNote(ID)?.folderId, FOLDER);
+  const version = store.listVersions(ID)[0];
+  store.restoreVersion(ID, version.id, "user:a", t0 + 3_000);
+  assert.equal(store.getNote(ID)?.folderId, FOLDER);
+
+  const current = store.getNote(ID)!;
+  store.sync({ since: 0, changes: [{ ...change(ID, current.body, t0 + 4_000, current.rev), folderId: null }] }, "user:a", t0 + 4_000);
+  assert.equal(store.getNote(ID)?.folderId, null);
+
+  const moved = store.getNote(ID)!;
+  const ghost = store.sync(
+    { since: 0, changes: [{ ...change(ID, moved.body, t0 + 5_000, moved.rev), folderId: "ghost-folder" }], merge: true },
+    "user:a",
+    t0 + 5_000,
+  );
+  assert.deepEqual(ghost.applied, [ID]);
+  assert.equal(store.getNote(ID)?.folderId, "ghost-folder");
+});
+
+test("agent folder filter, counts and unknown folders", () => {
+  const store = makeStore();
+  const t0 = 11_000_000;
+  store.createFolder("Praca", t0, FOLDER);
+  assert.ok(typeof store.createNote("W folderze", false, FOLDER, "agent:t", t0, "note-folder") === "object");
+  store.createNote("Domyślna", false, null, "agent:t", t0 + 1, "note-default");
+  store.sync({ since: 0, changes: [{ ...change("note-ghost", "Duch", t0 + 2, 0), folderId: "ghost-folder" }] }, "user:a", t0 + 2);
+  store.createNote("W koszu", false, FOLDER, "agent:t", t0 + 3, "note-trashed");
+  store.updateNote("note-trashed", { deleted: true }, "agent:t", t0 + 4);
+
+  const ids = (folderId: string | null) => {
+    const notes = store.listNotes({ folder: folderId });
+    return notes === "unknown_folder" ? notes : notes.map((n) => n.id).sort();
+  };
+  assert.deepEqual(ids(FOLDER), ["note-folder"]);
+  assert.deepEqual(ids(null), ["note-default", "note-ghost"]);
+  assert.equal(ids("ghost-folder"), "unknown_folder");
+  assert.deepEqual(store.listFolders().map((f) => ({ ...f })), [{ id: FOLDER, name: "Praca", count: 1 }]);
+
+  assert.equal(store.createNote("x", false, "ghost-folder", "agent:t", t0 + 5, "note-x"), "unknown_folder");
+  assert.equal(store.getNote("note-x"), null);
+  assert.equal(store.updateNote("note-default", { folderId: "ghost-folder" }, "agent:t", t0 + 5), "unknown_folder");
+  const moved = store.updateNote("note-default", { folderId: FOLDER }, "agent:t", t0 + 6);
+  assert.equal(typeof moved === "object" && moved.folderId, FOLDER);
+  const kept = store.updateNote("note-default", { append: "dalej" }, "agent:t", t0 + 7);
+  assert.equal(typeof kept === "object" && kept.folderId, FOLDER);
+  const back = store.updateNote("note-default", { folderId: null }, "agent:t", t0 + 8);
+  assert.equal(typeof back === "object" && back.folderId, null);
+
+  store.sync({ since: 0, changes: [], folders: [{ ...folder("Praca", t0 + 10_000, t0 + 10_000), createdAt: t0 }] }, "user:a", t0 + 10_000);
+  assert.equal(ids(FOLDER), "unknown_folder");
+  assert.deepEqual(ids(null), ["note-default", "note-folder", "note-ghost"]);
+  assert.equal(store.createNote("y", false, FOLDER, "agent:t", t0 + 11_000, "note-y"), "unknown_folder");
+  assert.equal(store.liveFolderIds().size, 0);
+});
+
+test("an existing notes table gains folder_id once", () => {
+  const db = new DatabaseSync(":memory:");
+  db.exec(`CREATE TABLE notes (
+    id TEXT PRIMARY KEY, body TEXT NOT NULL, pinned INTEGER NOT NULL DEFAULT 0, tags TEXT NOT NULL DEFAULT '[]',
+    created_at INTEGER NOT NULL, edited_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, deleted_at INTEGER,
+    rev INTEGER NOT NULL, updated_by TEXT NOT NULL
+  )`);
+  db.exec(`INSERT INTO notes VALUES ('${ID}', 'stara', 0, '[]', 1, 1, 1, NULL, 1, 'user')`);
+  makeStore(db);
+  const store = makeStore(db);
+  assert.equal(store.getNote(ID)?.folderId, null);
+  assert.equal(db.prepare("PRAGMA table_info(notes)").all().filter((c) => c.name === "folder_id").length, 1);
 });

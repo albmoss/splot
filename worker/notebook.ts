@@ -3,9 +3,9 @@ import { Hono, type Context, type MiddlewareHandler } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { DAY_MS, MAX_BODY, normalizeAgentMarkdown, noteSnippet, noteTitle } from "../shared/text.ts";
-import type { ApiTokenInfo, FileUsage, NoteRecord, SyncRequest, TokenScope } from "../shared/types.ts";
+import { MAX_FOLDER_NAME, type ApiTokenInfo, type FileUsage, type NoteRecord, type SyncRequest, type TokenScope } from "../shared/types.ts";
 import { passwordMatches, randomToken, sha256Hex } from "./crypto.ts";
-import { SESSION_TTL_MS, Store, type NotePatch, type Sql, type StoredFile } from "./store.ts";
+import { folderName, SESSION_TTL_MS, Store, type NotePatch, type Sql, type StoredFile } from "./store.ts";
 
 const SESSION_COOKIE = "__Host-notatki_session";
 const MAX_LOGIN_FAILURES_PER_IP = 10;
@@ -82,13 +82,14 @@ function iso(ms: number | null): string | null {
   return ms === null ? null : new Date(ms).toISOString();
 }
 
-function agentNote(note: NoteRecord, full: boolean) {
+function agentNote(note: NoteRecord, full: boolean, folders: ReadonlySet<string>) {
   return {
     id: note.id,
     title: noteTitle(note.body),
     ...(full ? { body: note.body } : { snippet: noteSnippet(note.body) }),
     tags: note.tags,
     pinned: note.pinned,
+    folderId: note.folderId !== null && folders.has(note.folderId) ? note.folderId : null,
     createdAt: iso(note.createdAt),
     editedAt: iso(note.editedAt),
     updatedAt: iso(note.updatedAt),
@@ -320,7 +321,9 @@ export class Notebook extends DurableObject<Env> {
     session.post("/sync", async (c) => {
       const req = await readJson<SyncRequest>(c);
       if (!req || !Array.isArray(req.changes)) return c.json({ error: "bad_request" }, 400);
-      if (req.changes.length > MAX_SYNC_CHANGES) return c.json({ error: "too_many_changes" }, 413);
+      if (req.changes.length > MAX_SYNC_CHANGES || (Array.isArray(req.folders) && req.folders.length > MAX_SYNC_CHANGES)) {
+        return c.json({ error: "too_many_changes" }, 413);
+      }
       const before = this.store.currentRev();
       const res = this.store.sync(req, device(c), Date.now());
       if (res.rev !== before) this.broadcast();
@@ -401,29 +404,36 @@ export class Notebook extends DurableObject<Env> {
 
     agent.get("/notes", (c) => {
       const limit = Number(c.req.query("limit") ?? 50);
+      const folder = c.req.query("folder");
       const notes = this.store.listNotes({
         q: c.req.query("q"),
         tag: c.req.query("tag"),
         trash: c.req.query("trash") === "1",
         limit: Number.isFinite(limit) ? limit : 50,
+        folder: folder === "none" ? null : folder,
       });
+      if (notes === "unknown_folder") return c.json({ error: "unknown_folder" }, 400);
       const full = c.req.query("full") === "1";
-      return c.json({ notes: notes.map((n) => agentNote(n, full)) });
+      const folders = this.store.liveFolderIds();
+      return c.json({ notes: notes.map((n) => agentNote(n, full, folders)) });
     });
 
     agent.get("/notes/:id", (c) => {
       const note = this.store.getNote(c.req.param("id"));
-      return note ? c.json({ note: agentNote(note, true) }) : c.json({ error: "not_found" }, 404);
+      return note ? c.json({ note: agentNote(note, true, this.store.liveFolderIds()) }) : c.json({ error: "not_found" }, 404);
     });
 
     agent.post("/notes", async (c) => {
-      const body = await readJson<{ body?: unknown; pinned?: unknown }>(c);
+      const body = await readJson<{ body?: unknown; pinned?: unknown; folderId?: unknown }>(c);
       if (typeof body?.body !== "string" || !body.body.trim()) return c.json({ error: "body_required" }, 400);
+      const folderId = body.folderId ?? null;
+      if (folderId !== null && typeof folderId !== "string") return c.json({ error: "unknown_folder" }, 400);
       const text = normalizeAgentMarkdown(body.body);
       if (text.length > MAX_BODY) return c.json({ error: "body_too_large", maxLength: MAX_BODY }, 413);
-      const note = this.store.createNote(text, body.pinned === true, author(c), Date.now(), crypto.randomUUID());
+      const note = this.store.createNote(text, body.pinned === true, folderId, author(c), Date.now(), crypto.randomUUID());
+      if (note === "unknown_folder") return c.json({ error: "unknown_folder" }, 400);
       this.broadcast();
-      return c.json({ note: agentNote(note, true) }, 201);
+      return c.json({ note: agentNote(note, true, this.store.liveFolderIds()) }, 201);
     });
 
     const update = (c: Context<AppEnv>, patch: NotePatch) => {
@@ -432,21 +442,43 @@ export class Notebook extends DurableObject<Env> {
       if (result === "not_found") return c.json({ error: "not_found" }, 404);
       if (result === "too_large") return c.json({ error: "body_too_large", maxLength: MAX_BODY }, 413);
       if (result === "in_trash") return c.json({ error: "note_in_trash" }, 409);
+      if (result === "unknown_folder") return c.json({ error: "unknown_folder" }, 400);
       if (this.store.currentRev() !== before) this.broadcast();
-      return c.json({ note: agentNote(result, patch.deleted !== true) });
+      return c.json({ note: agentNote(result, patch.deleted !== true, this.store.liveFolderIds()) });
     };
 
     agent.patch("/notes/:id", async (c) => {
-      const body = await readJson<{ body?: unknown; append?: unknown; pinned?: unknown; deleted?: unknown }>(c);
+      const body = await readJson<{ body?: unknown; append?: unknown; pinned?: unknown; deleted?: unknown; folderId?: unknown }>(c);
       if (!body) return c.json({ error: "bad_request" }, 400);
+      const folderId = body.folderId;
+      if (folderId !== undefined && folderId !== null && typeof folderId !== "string") {
+        return c.json({ error: "unknown_folder" }, 400);
+      }
       const patch: NotePatch = {
         body: typeof body.body === "string" ? normalizeAgentMarkdown(body.body) : undefined,
         append: typeof body.append === "string" && body.append.trim() ? normalizeAgentMarkdown(body.append) : undefined,
         pinned: typeof body.pinned === "boolean" ? body.pinned : undefined,
         deleted: typeof body.deleted === "boolean" ? body.deleted : undefined,
+        folderId,
       };
       if (Object.values(patch).every((v) => v === undefined)) return c.json({ error: "nothing_to_update" }, 400);
       return update(c, patch);
+    });
+
+    agent.get("/folders", (c) => c.json({ folders: this.store.listFolders() }));
+
+    agent.post("/folders", async (c) => {
+      const body = await readJson<{ name?: unknown }>(c);
+      const name = folderName(body?.name);
+      if (!name) {
+        const tooLong = typeof body?.name === "string" && body.name.trim().length > MAX_FOLDER_NAME;
+        return tooLong
+          ? c.json({ error: "name_too_long", maxLength: MAX_FOLDER_NAME }, 400)
+          : c.json({ error: "name_required" }, 400);
+      }
+      const folder = this.store.createFolder(name, Date.now(), crypto.randomUUID());
+      this.broadcast();
+      return c.json({ folder: { id: folder.id, name: folder.name, count: 0 } }, 201);
     });
 
     agent.delete("/notes/:id", (c) => update(c, { deleted: true }));

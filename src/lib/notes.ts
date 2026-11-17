@@ -3,7 +3,7 @@ import { db, type LocalNote } from "./db.ts";
 import { clearDraft, readDraft } from "./draft.ts";
 import { sync } from "./sync.ts";
 
-async function change(id: string, patch: (note: LocalNote) => Partial<LocalNote> | null) {
+export async function change(id: string, patch: (note: LocalNote) => Partial<LocalNote> | null) {
   const updated = await db.transaction("rw", db.notes, async () => {
     const note = await db.notes.get(id);
     if (!note) return false;
@@ -15,7 +15,7 @@ async function change(id: string, patch: (note: LocalNote) => Partial<LocalNote>
   if (updated) sync.schedule();
 }
 
-export async function createNote(body = ""): Promise<string> {
+export async function createNote(body = "", folderId: string | null = null): Promise<string> {
   const id = crypto.randomUUID();
   const now = Date.now();
   await db.notes.add({
@@ -29,6 +29,7 @@ export async function createNote(body = ""): Promise<string> {
     deletedAt: null,
     rev: 0,
     updatedBy: "user",
+    folderId,
     dirty: body ? 1 : 0,
   });
   if (body) sync.schedule();

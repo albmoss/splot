@@ -1,13 +1,16 @@
 import { DAY_MS, extractTags, matchesQuery, MAX_BODY, MAX_QUERY, TRASH_DAYS } from "../shared/text.ts";
-import type {
-  ApiTokenInfo,
-  NoteChange,
-  NoteRecord,
-  NoteVersion,
-  SyncRequest,
-  SyncResponse,
-  TokenScope,
-  VersionReason,
+import {
+  MAX_FOLDER_NAME,
+  type ApiTokenInfo,
+  type FolderChange,
+  type FolderRecord,
+  type NoteChange,
+  type NoteRecord,
+  type NoteVersion,
+  type SyncRequest,
+  type SyncResponse,
+  type TokenScope,
+  type VersionReason,
 } from "../shared/types.ts";
 
 export interface Sql {
@@ -27,9 +30,19 @@ const SCHEMA = [
     updated_at INTEGER NOT NULL,
     deleted_at INTEGER,
     rev INTEGER NOT NULL,
-    updated_by TEXT NOT NULL
+    updated_by TEXT NOT NULL,
+    folder_id TEXT
   )`,
   `CREATE INDEX IF NOT EXISTS notes_rev ON notes(rev)`,
+  `CREATE TABLE IF NOT EXISTS folders (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    deleted_at INTEGER,
+    rev INTEGER NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS folders_rev ON folders(rev)`,
   `CREATE TABLE IF NOT EXISTS note_versions (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     note_id TEXT NOT NULL,
@@ -92,6 +105,7 @@ export const SESSION_TTL_MS = 400 * DAY_MS;
 export const MAX_VERSIONS = 200;
 const FUTURE_SKEW_MS = 60_000;
 const LOGIN_WINDOW_MS = 15 * 60_000;
+const ID_PATTERN = /^[A-Za-z0-9-]{8,64}$/;
 
 interface NoteRow {
   id: string;
@@ -104,6 +118,22 @@ interface NoteRow {
   deleted_at: number | null;
   rev: number;
   updated_by: string;
+  folder_id: string | null;
+}
+
+interface FolderRow {
+  id: string;
+  name: string;
+  created_at: number;
+  updated_at: number;
+  deleted_at: number | null;
+  rev: number;
+}
+
+export interface FolderSummary {
+  id: string;
+  name: string;
+  count: number;
 }
 
 interface VersionRow {
@@ -129,6 +159,7 @@ export interface NoteQuery {
   tag?: string;
   trash?: boolean;
   limit?: number;
+  folder?: string | null;
 }
 
 export interface NotePatch {
@@ -136,6 +167,13 @@ export interface NotePatch {
   append?: string;
   pinned?: boolean;
   deleted?: boolean;
+  folderId?: string | null;
+}
+
+export function folderName(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const name = value.trim();
+  return name.length >= 1 && name.length <= MAX_FOLDER_NAME ? name : null;
 }
 
 function toRecord(row: NoteRow): NoteRecord {
@@ -150,6 +188,18 @@ function toRecord(row: NoteRow): NoteRecord {
     deletedAt: row.deleted_at,
     rev: row.rev,
     updatedBy: row.updated_by,
+    folderId: row.folder_id,
+  };
+}
+
+function toFolder(row: FolderRow): FolderRecord {
+  return {
+    id: row.id,
+    name: row.name,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+    deletedAt: row.deleted_at,
+    rev: row.rev,
   };
 }
 
@@ -168,7 +218,7 @@ function toVersion(row: VersionRow): NoteVersion {
 function isValidChange(c: NoteChange): boolean {
   return (
     typeof c?.id === "string" &&
-    /^[A-Za-z0-9-]{8,64}$/.test(c.id) &&
+    ID_PATTERN.test(c.id) &&
     typeof c.body === "string" &&
     c.body.length <= MAX_BODY &&
     typeof c.pinned === "boolean" &&
@@ -176,7 +226,19 @@ function isValidChange(c: NoteChange): boolean {
     Number.isFinite(c.editedAt) &&
     Number.isFinite(c.updatedAt) &&
     (c.deletedAt === null || Number.isFinite(c.deletedAt)) &&
-    Number.isInteger(c.baseRev)
+    Number.isInteger(c.baseRev) &&
+    (c.folderId === undefined || c.folderId === null || (typeof c.folderId === "string" && ID_PATTERN.test(c.folderId)))
+  );
+}
+
+function isValidFolder(f: FolderChange): boolean {
+  return (
+    typeof f?.id === "string" &&
+    ID_PATTERN.test(f.id) &&
+    folderName(f.name) !== null &&
+    Number.isFinite(f.createdAt) &&
+    Number.isFinite(f.updatedAt) &&
+    (f.deletedAt === null || Number.isFinite(f.deletedAt))
   );
 }
 
@@ -186,6 +248,9 @@ export class Store {
   constructor(sql: Sql) {
     this.sql = sql;
     for (const statement of SCHEMA) sql.run(statement);
+    if (!sql.all<{ name: string }>("PRAGMA table_info(notes)").some((column) => column.name === "folder_id")) {
+      sql.run("ALTER TABLE notes ADD COLUMN folder_id TEXT");
+    }
   }
 
   currentRev(): number {
@@ -241,11 +306,11 @@ export class Store {
     const rev = this.nextRev();
     const tags = JSON.stringify(extractTags(row.body));
     this.sql.run(
-      `INSERT INTO notes (id, body, pinned, tags, created_at, edited_at, updated_at, deleted_at, rev, updated_by)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO notes (id, body, pinned, tags, created_at, edited_at, updated_at, deleted_at, rev, updated_by, folder_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(id) DO UPDATE SET body = excluded.body, pinned = excluded.pinned, tags = excluded.tags,
          edited_at = excluded.edited_at, updated_at = excluded.updated_at, deleted_at = excluded.deleted_at,
-         rev = excluded.rev, updated_by = excluded.updated_by`,
+         rev = excluded.rev, updated_by = excluded.updated_by, folder_id = excluded.folder_id`,
       row.id,
       row.body,
       row.pinned,
@@ -256,8 +321,43 @@ export class Store {
       row.deleted_at,
       rev,
       row.updated_by,
+      row.folder_id,
     );
     return { ...row, tags, rev };
+  }
+
+  private folderRow(id: string): FolderRow | undefined {
+    return this.sql.all<FolderRow>("SELECT * FROM folders WHERE id = ?", id)[0];
+  }
+
+  private writeFolder(row: Omit<FolderRow, "rev">): FolderRow {
+    const rev = this.nextRev();
+    this.sql.run(
+      `INSERT INTO folders (id, name, created_at, updated_at, deleted_at, rev) VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET name = excluded.name, updated_at = excluded.updated_at,
+         deleted_at = excluded.deleted_at, rev = excluded.rev`,
+      row.id,
+      row.name,
+      row.created_at,
+      row.updated_at,
+      row.deleted_at,
+      rev,
+    );
+    return { ...row, rev };
+  }
+
+  private applyFolder(f: FolderChange, now: number) {
+    const ceiling = now + FUTURE_SKEW_MS;
+    const existing = this.folderRow(f.id);
+    const updatedAt = Math.min(f.updatedAt, ceiling);
+    if (existing && updatedAt <= existing.updated_at) return;
+    this.writeFolder({
+      id: f.id,
+      name: folderName(f.name) ?? "",
+      created_at: existing?.created_at ?? Math.min(f.createdAt, ceiling),
+      updated_at: updatedAt,
+      deleted_at: f.deletedAt === null ? null : Math.min(f.deletedAt, ceiling),
+    });
   }
 
   private applyChange(c: NoteChange, author: string, now: number, merge: boolean): boolean {
@@ -276,6 +376,7 @@ export class Store {
           ? c.deletedAt
           : Math.min(Math.max(c.deletedAt, now - DAY_MS), ceiling),
       updated_by: author,
+      folder_id: c.folderId === undefined ? (existing?.folder_id ?? null) : c.folderId,
     };
     if (!existing) {
       this.write(next);
@@ -308,6 +409,12 @@ export class Store {
         if (this.applyChange(change, author, now, req.merge === true)) applied.push(change.id);
         pushed.push(change.id);
       }
+      const pushedFolders: string[] = [];
+      for (const folder of Array.isArray(req.folders) ? req.folders : []) {
+        if (!isValidFolder(folder)) continue;
+        this.applyFolder(folder, now);
+        pushedFolders.push(folder.id);
+      }
       const since = Number.isInteger(req.since) ? req.since : 0;
       const rows = this.sql.all<NoteRow>("SELECT * FROM notes WHERE rev > ? ORDER BY rev", since);
       const seen = new Set(rows.map((r) => r.id));
@@ -319,7 +426,23 @@ export class Store {
         if (row) rows.push(row);
         else if (!purgedSet.has(id) && this.isPurged(id)) purged.push(id);
       }
-      return { rev: this.currentRev(), notes: rows.map(toRecord), purged, applied };
+      const folderRows = this.sql.all<FolderRow>("SELECT * FROM folders WHERE rev > ? ORDER BY rev", since);
+      const seenFolders = new Set(folderRows.map((r) => r.id));
+      for (const id of pushedFolders) {
+        if (seenFolders.has(id)) continue;
+        const row = this.folderRow(id);
+        if (row) {
+          folderRows.push(row);
+          seenFolders.add(id);
+        }
+      }
+      return {
+        rev: this.currentRev(),
+        notes: rows.map(toRecord),
+        purged,
+        applied,
+        folders: folderRows.map(toFolder),
+      };
     });
   }
 
@@ -328,7 +451,8 @@ export class Store {
     return row ? toRecord(row) : null;
   }
 
-  listNotes(query: NoteQuery = {}): NoteRecord[] {
+  listNotes(query: NoteQuery = {}): NoteRecord[] | "unknown_folder" {
+    if (typeof query.folder === "string" && !this.isLiveFolder(query.folder)) return "unknown_folder";
     const limit = Math.min(Math.max(Math.trunc(query.limit ?? 100) || 100, 1), 500);
     const tag = query.tag?.replace(/^#/, "").toLowerCase().slice(0, MAX_QUERY);
     const q = query.q?.trim().slice(0, MAX_QUERY);
@@ -337,6 +461,14 @@ export class Store {
     if (tag) {
       where.push("EXISTS (SELECT 1 FROM json_each(notes.tags) WHERE value = ?)");
       params.push(tag);
+    }
+    if (query.folder === null) {
+      where.push(
+        "(folder_id IS NULL OR NOT EXISTS (SELECT 1 FROM folders WHERE folders.id = notes.folder_id AND folders.deleted_at IS NULL))",
+      );
+    } else if (query.folder !== undefined) {
+      where.push("folder_id = ?");
+      params.push(query.folder);
     }
     const order = `ORDER BY pinned DESC, edited_at DESC`;
     if (!q) {
@@ -361,9 +493,38 @@ export class Store {
     );
   }
 
-  createNote(body: string, pinned: boolean, author: string, now: number, id: string): NoteRecord {
+  listFolders(): FolderSummary[] {
+    return this.sql.all<FolderSummary>(
+      `SELECT f.id, f.name, (SELECT COUNT(*) FROM notes WHERE notes.folder_id = f.id AND notes.deleted_at IS NULL) AS count
+       FROM folders AS f WHERE f.deleted_at IS NULL ORDER BY f.created_at, f.id`,
+    );
+  }
+
+  liveFolderIds(): Set<string> {
+    return new Set(this.sql.all<{ id: string }>("SELECT id FROM folders WHERE deleted_at IS NULL").map((r) => r.id));
+  }
+
+  private isLiveFolder(id: string): boolean {
+    return this.sql.all("SELECT 1 FROM folders WHERE id = ? AND deleted_at IS NULL", id).length > 0;
+  }
+
+  createFolder(name: string, now: number, id: string): FolderRecord {
     return this.sql.tx(() =>
-      toRecord(
+      toFolder(this.writeFolder({ id, name, created_at: now, updated_at: now, deleted_at: null })),
+    );
+  }
+
+  createNote(
+    body: string,
+    pinned: boolean,
+    folderId: string | null,
+    author: string,
+    now: number,
+    id: string,
+  ): NoteRecord | "unknown_folder" {
+    return this.sql.tx(() => {
+      if (folderId !== null && !this.isLiveFolder(folderId)) return "unknown_folder";
+      return toRecord(
         this.write({
           id,
           body,
@@ -373,15 +534,22 @@ export class Store {
           updated_at: now,
           deleted_at: null,
           updated_by: author,
+          folder_id: folderId,
         }),
-      ),
-    );
+      );
+    });
   }
 
-  updateNote(id: string, patch: NotePatch, author: string, now: number): NoteRecord | "not_found" | "too_large" | "in_trash" {
+  updateNote(
+    id: string,
+    patch: NotePatch,
+    author: string,
+    now: number,
+  ): NoteRecord | "not_found" | "too_large" | "in_trash" | "unknown_folder" {
     return this.sql.tx(() => {
       const existing = this.row(id);
       if (!existing) return "not_found";
+      if (typeof patch.folderId === "string" && !this.isLiveFolder(patch.folderId)) return "unknown_folder";
       let body = existing.body;
       if (typeof patch.body === "string") body = patch.body;
       if (typeof patch.append === "string" && patch.append) {
@@ -393,7 +561,15 @@ export class Store {
         patch.deleted === undefined ? existing.deleted_at : patch.deleted ? (existing.deleted_at ?? now) : null;
       if (bodyChanged && deletedAt !== null) return "in_trash";
       const pinned = patch.pinned === undefined ? existing.pinned : patch.pinned ? 1 : 0;
-      if (!bodyChanged && deletedAt === existing.deleted_at && pinned === existing.pinned) return toRecord(existing);
+      const folderId = patch.folderId === undefined ? existing.folder_id : patch.folderId;
+      if (
+        !bodyChanged &&
+        deletedAt === existing.deleted_at &&
+        pinned === existing.pinned &&
+        folderId === existing.folder_id
+      ) {
+        return toRecord(existing);
+      }
       if (bodyChanged) {
         this.addVersion(existing.id, existing.body, existing.edited_at, "agent", existing.updated_by, now);
       }
@@ -407,6 +583,7 @@ export class Store {
           updated_at: Math.max(now, existing.updated_at + 1),
           deleted_at: deletedAt,
           updated_by: author,
+          folder_id: folderId,
         }),
       );
     });
@@ -438,6 +615,7 @@ export class Store {
           updated_at: Math.max(now, existing.updated_at + 1),
           deleted_at: existing.deleted_at,
           updated_by: author,
+          folder_id: existing.folder_id,
         }),
       );
     });

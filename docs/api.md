@@ -32,14 +32,17 @@ Query parameters, all optional:
 | `tag` | only notes with this tag (`zakupy` or `#zakupy`) |
 | `full=1` | include `body` instead of `snippet` |
 | `trash=1` | list the trash instead |
+| `folder` | only notes in this folder id, or `none` for the default folder |
 | `limit` | 1 to 500, default 50 |
 
 Response:
 
 ```json
-{ "notes": [ { "id": "…", "title": "Zakupy", "snippet": "mleko", "tags": ["dom"], "pinned": false,
+{ "notes": [ { "id": "…", "title": "Zakupy", "snippet": "mleko", "tags": ["dom"], "pinned": false, "folderId": null,
   "createdAt": "2026-11-15T13:26:08.256Z", "editedAt": "…", "updatedAt": "…", "deletedAt": null, "updatedBy": "user:3fa2c1d0" } ] }
 ```
+
+`folderId` is `null` for the default folder ("Notatki"), also when the note's folder was deleted.
 
 ## Read a note
 
@@ -55,7 +58,7 @@ curl -X POST "$NOTES_URL/api/v1/notes" \
   -d '{"body": "Zakupy\n\n- [ ] mleko\n- [ ] chleb\n\n#dom"}'
 ```
 
-Optional field: `"pinned": true`. Returns `201` with the created note.
+Optional fields: `"pinned": true`, `"folderId": "<folder id>"` (default: the default folder). Returns `201` with the created note.
 
 ## Change a note
 
@@ -73,8 +76,29 @@ Fields, any combination:
 | `append` | add text at the end, after a blank line |
 | `pinned` | `true` or `false` |
 | `deleted` | `true` moves to the trash, `false` restores |
+| `folderId` | move to this folder, `null` moves to the default folder |
 
 A note in the trash cannot be edited: send `"deleted": false` together with `body` or `append`, otherwise the answer is `409 note_in_trash`.
+
+## Folders
+
+Folders are flat. Every note is in exactly one folder; `folderId: null` is the built-in default folder, which cannot be renamed or deleted.
+
+```bash
+curl -H "Authorization: Bearer $NOTES_TOKEN" "$NOTES_URL/api/v1/folders"
+```
+
+Response: `{ "folders": [ { "id": "…", "name": "Praca", "count": 3 } ] }`, where `count` is the number of notes in the folder, not counting the trash.
+
+```bash
+curl -X POST "$NOTES_URL/api/v1/folders" \
+  -H "Authorization: Bearer $NOTES_TOKEN" -H "Content-Type: application/json" \
+  -d '{"name": "Praca"}'
+```
+
+The name is trimmed and must be 1 to 80 characters (`400 name_required`, `400 name_too_long`). Returns `201` with `{ "folder": { "id", "name", "count": 0 } }`. Agents cannot rename or delete folders.
+
+A `folderId` or `folder` that does not name an existing folder gets `400 unknown_folder`.
 
 ## Photos and files
 
