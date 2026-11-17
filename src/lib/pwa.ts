@@ -3,6 +3,7 @@ import { registerSW } from "virtual:pwa-register";
 import { flushDraft } from "./notes.ts";
 
 const UPDATE_CHECK_MS = 60 * 60_000;
+const LAUNCH_WINDOW_MS = 6_000;
 
 interface PwaUpdateState {
   ready: boolean;
@@ -39,6 +40,10 @@ export function initPwa() {
     immediate: true,
     onNeedRefresh() {
       setState({ ready: true });
+      if (performance.now() < LAUNCH_WINDOW_MS && !document.activeElement?.closest("input, textarea, [contenteditable='true']")) {
+        void applyPwaUpdate();
+        return;
+      }
       const applyOnHide = () => {
         if (document.visibilityState !== "hidden") return;
         document.removeEventListener("visibilitychange", applyOnHide);
@@ -54,6 +59,9 @@ export function initPwa() {
       setInterval(() => {
         if (navigator.onLine) void reg.update();
       }, UPDATE_CHECK_MS);
+      document.addEventListener("visibilitychange", () => {
+        if (document.visibilityState === "visible" && navigator.onLine) void reg.update();
+      });
     },
   });
 }
