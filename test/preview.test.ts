@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { parseMeta, previewUrl } from "../worker/preview.ts";
+import { parseMeta, previewUrl, readImage, readPage } from "../worker/preview.ts";
 
 test("link preview reads Open Graph tags in any attribute order and resolves relative images", () => {
   const html = `<html><head><title>Fallback</title>
@@ -16,4 +16,71 @@ test("link preview reads Open Graph tags in any attribute order and resolves rel
   assert.equal(parseMeta("<title>\n  Tylko tytuł </title>", "https://example.com").title, "Tylko tytuł");
   assert.equal(previewUrl("javascript:alert(1)"), null);
   assert.equal(previewUrl(" https://example.com/a "), "https://example.com/a");
+});
+
+test("previewUrl rejects localhost, local names and private IP ranges", () => {
+  for (const bad of [
+    "http://localhost:5173/",
+    "http://LOCALHOST./",
+    "http://127.0.0.1/admin",
+    "http://0.0.0.0/",
+    "http://0x7f000001/",
+    "http://10.0.0.5/",
+    "http://172.16.0.1/",
+    "http://192.168.1.1/",
+    "http://169.254.169.254/latest/meta-data",
+    "http://100.64.0.1/",
+    "http://[::1]/",
+    "http://[::ffff:127.0.0.1]/",
+    "http://intranet/secret",
+    "http://printer.local/",
+  ]) {
+    assert.equal(previewUrl(bad), null, bad);
+  }
+  assert.equal(previewUrl("https://172.32.0.1/ok"), "https://172.32.0.1/ok");
+  assert.equal(previewUrl("https://93.184.216.34/page"), "https://93.184.216.34/page");
+  assert.equal(parseMeta('<meta property="og:image" content="http://127.0.0.1/a.png">', "https://example.com").image, null);
+});
+
+test("readPage and readImage stop redirects into private hosts and follow public ones", async () => {
+  const realFetch = globalThis.fetch;
+  const seen: string[] = [];
+  globalThis.fetch = (async (input: Parameters<typeof fetch>[0]) => {
+    const url = String(input);
+    seen.push(url);
+    if (url === "https://example.com/ssrf") {
+      return new Response(null, { status: 302, headers: { Location: "http://127.0.0.1/secret" } });
+    }
+    if (url === "https://example.com/img-ssrf") {
+      return new Response(null, { status: 302, headers: { Location: "http://169.254.169.254/latest" } });
+    }
+    if (url === "https://example.com/start") {
+      return new Response(null, { status: 302, headers: { Location: "/blog/post" } });
+    }
+    if (url === "https://example.com/blog/post") {
+      return new Response('<meta property="og:title" content="OK"><meta property="og:image" content="cover.jpg">', {
+        status: 200,
+        headers: { "Content-Type": "text/html; charset=utf-8" },
+      });
+    }
+    return new Response(null, { status: 404 });
+  }) as typeof fetch;
+
+  try {
+    assert.equal(await readPage("https://example.com/ssrf"), null);
+    assert.equal(await readImage("https://example.com/img-ssrf"), null);
+    assert.deepEqual(await readPage("https://example.com/start"), {
+      title: "OK",
+      description: null,
+      image: "https://example.com/blog/cover.jpg",
+    });
+    assert.deepEqual(seen, [
+      "https://example.com/ssrf",
+      "https://example.com/img-ssrf",
+      "https://example.com/start",
+      "https://example.com/blog/post",
+    ]);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
 });

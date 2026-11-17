@@ -34,6 +34,14 @@ for (const path of [...liveAssets.js, ...liveAssets.css, "/sw.js", "/manifest.we
   if (!res.ok) throw new Error(`GET ${targetUrl}${path} returned ${res.status}`);
 }
 
+for (const [method, path] of [
+  ["POST", "/api/preview"],
+  ["GET", "/api/notes?kind=inspiration"],
+]) {
+  const res = await fetch(`${targetUrl}${path}`, { method, cache: "no-store" });
+  if (res.status !== 401) throw new Error(`${method} ${targetUrl}${path} returned ${res.status}, expected 401`);
+}
+
 const pyCheck = String.raw`
 import json
 import os

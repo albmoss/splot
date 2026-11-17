@@ -1,4 +1,5 @@
 import { DAY_MS, TRASH_DAYS } from "../../shared/text.ts";
+import type { SyncStatus } from "./sync.ts";
 
 const time = new Intl.DateTimeFormat("pl", { hour: "2-digit", minute: "2-digit" });
 const weekday = new Intl.DateTimeFormat("pl", { weekday: "long" });
@@ -59,4 +60,10 @@ export function fileSize(bytes: number): string {
   if (mb >= 1024) return `${(mb / 1024).toLocaleString("pl", { maximumFractionDigits: 1 })} GB`;
   if (mb >= 1) return `${mb.toLocaleString("pl", { maximumFractionDigits: mb < 10 ? 1 : 0 })} MB`;
   return `${Math.ceil(bytes / 1024)} KB`;
+}
+
+export function statusText(status: SyncStatus, pending: number): string | null {
+  if (status === "offline") return pending ? `Offline · ${plural(pending, "zmiana czeka", "zmiany czekają", "zmian czeka")}` : "Offline";
+  if (status === "error") return "Błąd synchronizacji";
+  return null;
 }

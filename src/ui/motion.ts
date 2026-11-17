@@ -1,3 +1,4 @@
+import type { CSSProperties } from "react";
 import { trace } from "../lib/trace.ts";
 
 export type TransitionKind = "push" | "pop" | "list" | "mode-in" | "mode-out";
@@ -38,4 +39,9 @@ export function viewTransition(kind: TransitionKind, update: () => void | Promis
   transition.ready.catch(() => undefined);
   transition.finished.then(settle, settle);
   return transition.updateCallbackDone;
+}
+
+export function vtName(prefix: string, key: string): CSSProperties {
+  const ident = [...key].map((c) => c.codePointAt(0)!.toString(36)).join("-");
+  return { "--vt": `${prefix}-${ident}` } as CSSProperties;
 }

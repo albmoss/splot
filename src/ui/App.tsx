@@ -7,7 +7,7 @@ import { api } from "../lib/api.ts";
 import { db, type LocalFolder, type LocalNote } from "../lib/db.ts";
 import { dropDraft } from "../lib/draft.ts";
 import { createFolder, deleteFolder, moveToFolder, renameFolder } from "../lib/folders.ts";
-import { plural } from "../lib/format.ts";
+import { plural, statusText } from "../lib/format.ts";
 import { createNote, discardIfEmpty, flushDraft, moveToTrash, restoreFromTrash, setPinned } from "../lib/notes.ts";
 import { sync, useSyncStatus } from "../lib/sync.ts";
 import { trace, traceState } from "../lib/trace.ts";
@@ -19,7 +19,7 @@ import { HistoryDialog } from "./HistoryDialog.tsx";
 import { Login } from "./Login.tsx";
 import { ConfirmDialog } from "./Modal.tsx";
 import { nextListCommit, transitionActive, viewTransition } from "./motion.ts";
-import { ListFooter, NoteList, statusText } from "./NoteList.tsx";
+import { ListFooter, NoteList } from "./NoteList.tsx";
 import { NotePane } from "./NotePane.tsx";
 import { currentNav, parseNav, pushNav, replaceNav, type Nav } from "./nav.ts";
 import { ALL, folderOf, inScope, sameScope, scopeTitle, type Scope } from "./scope.ts";
@@ -621,6 +621,7 @@ function Workspace() {
   const renaming = nameDialog?.kind === "rename" ? folders.find((f) => f.id === nameDialog.id) : undefined;
   const folderList = (inSidebar: boolean) => (
     <FolderList
+      wide={wide}
       sidebar={inSidebar}
       scope={inSidebar ? scope : null}
       folders={folderItems}

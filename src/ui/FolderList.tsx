@@ -10,6 +10,7 @@ export interface FolderItem {
 }
 
 interface FolderListProps {
+  wide: boolean;
   sidebar: boolean;
   scope: Scope | null;
   folders: FolderItem[];
@@ -55,15 +56,15 @@ function FolderRow({ icon, name, count, current, tone, onClick, onDelete, onMenu
 }
 
 export function FolderList(props: FolderListProps) {
-  const { folders, scope } = props;
+  const { folders, scope, wide } = props;
   const [editing, setEditing] = useState(false);
   const [menu, setMenu] = useState<MenuState | null>(null);
   const is = (target: Scope) => scope !== null && sameScope(scope, target);
+  const isEditing = editing && !wide;
 
   useEffect(() => {
-    if (!folders.length) setEditing(false);
-  }, [folders.length]);
-
+    if (!folders.length || wide) setEditing(false);
+  }, [folders.length, wide]);
   return (
     <>
     <div className="list-pane folder-pane">
@@ -71,8 +72,8 @@ export function FolderList(props: FolderListProps) {
         <div className="list-toolbar">
           <h1 className="large-title">Foldery</h1>
           <div className="toolbar-actions">
-            {folders.length > 0 &&
-              (editing ? (
+            {!wide && folders.length > 0 &&
+              (isEditing ? (
                 <button type="button" className="icon-button glass done-button narrow-only" aria-label="Gotowe" title="Gotowe" onClick={() => setEditing(false)}>
                   <CheckIcon />
                 </button>
@@ -116,8 +117,8 @@ export function FolderList(props: FolderListProps) {
               name={folder.name}
               count={folder.count}
               current={is({ kind: "folder", id: folder.id })}
-              onClick={() => (editing ? props.onRename(folder.id) : props.onOpen({ kind: "folder", id: folder.id }))}
-              onDelete={editing ? () => props.onDelete(folder.id) : undefined}
+              onClick={() => (isEditing ? props.onRename(folder.id) : props.onOpen({ kind: "folder", id: folder.id }))}
+              onDelete={isEditing ? () => props.onDelete(folder.id) : undefined}
               onMenu={(x, y) =>
                 setMenu(
                   placeMenu(x, y, [

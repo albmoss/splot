@@ -1,9 +1,8 @@
-import { useLayoutEffect, useState, type CSSProperties, type Ref } from "react";
+import { useLayoutEffect, useState, type Ref } from "react";
 import { matchingLine, noteSnippet, noteTitle, taskProgress } from "../../shared/text.ts";
 import type { LocalNote } from "../lib/db.ts";
 import { firstImage } from "../lib/files.ts";
 import { groupLabel, plural, rowDate, trashDaysLeft } from "../lib/format.ts";
-import type { SyncStatus } from "../lib/sync.ts";
 import { ContextMenu, placeMenu, type MenuState } from "./ContextMenu.tsx";
 import {
   BackIcon,
@@ -20,10 +19,9 @@ import {
   TrashIcon,
   UnpinIcon,
 } from "./icons.tsx";
-import { listCommitted } from "./motion.ts";
+import { listCommitted, vtName } from "./motion.ts";
 import { NoteRow } from "./NoteRow.tsx";
 import type { Scope } from "./scope.ts";
-
 type ListMode = "notes" | "trash";
 
 interface NoteListProps {
@@ -67,12 +65,6 @@ function groupNotes(notes: LocalNote[], mode: ListMode, searching: boolean): Gro
   return groups;
 }
 
-export function statusText(status: SyncStatus, pending: number): string | null {
-  if (status === "offline") return pending ? `Offline · ${plural(pending, "zmiana czeka", "zmiany czekają", "zmian czeka")}` : "Offline";
-  if (status === "error") return "Błąd synchronizacji";
-  return null;
-}
-
 function listBadge(note: LocalNote) {
   if (note.kind !== "list") return null;
   const { done, total } = taskProgress(note.body);
@@ -82,11 +74,6 @@ function listBadge(note: LocalNote) {
       {total > 0 && `${done}/${total}`}
     </span>
   );
-}
-
-export function vtName(prefix: string, key: string): CSSProperties {
-  const ident = [...key].map((c) => c.codePointAt(0)!.toString(36)).join("-");
-  return { "--vt": `${prefix}-${ident}` } as CSSProperties;
 }
 
 export function NoteList(props: NoteListProps) {

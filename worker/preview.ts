@@ -3,6 +3,7 @@ const MAX_HTML = 512 * 1024;
 export const MAX_PREVIEW_IMAGE = 5 * 1024 * 1024;
 const USER_AGENT = "Mozilla/5.0 (compatible; NotatkiPreview/1.0)";
 const IMAGE_TYPES = /^image\/(jpeg|png|gif|webp|avif)$/;
+const MAX_REDIRECTS = 5;
 
 export interface PageMeta {
   title: string | null;
@@ -10,11 +11,28 @@ export interface PageMeta {
   image: string | null;
 }
 
+function isPublicHost(raw: string): boolean {
+  const host = raw.toLowerCase().replace(/\.+$/, "");
+  if (!host || host.includes(":") || host === "localhost" || !host.includes(".")) return false;
+  if (/\.(localhost|local|internal|home\.arpa)$/.test(host)) return false;
+  const ipv4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+  if (!ipv4) return true;
+  const [a, b, c] = ipv4.slice(1).map(Number);
+  if (a === 0 || a === 10 || a === 127 || a >= 224) return false;
+  if (a === 100 && b >= 64 && b <= 127) return false;
+  if (a === 169 && b === 254) return false;
+  if (a === 172 && b >= 16 && b <= 31) return false;
+  if (a === 192 && (b === 168 || (b === 0 && (c === 0 || c === 2)))) return false;
+  if (a === 198 && (b === 18 || b === 19)) return false;
+  return true;
+}
+
 export function previewUrl(value: unknown): string | null {
   if (typeof value !== "string" || value.length > 2048) return null;
   try {
     const url = new URL(value.trim());
-    return url.protocol === "https:" || url.protocol === "http:" ? url.href : null;
+    if (url.protocol !== "https:" && url.protocol !== "http:") return null;
+    return isPublicHost(url.hostname) ? url.href : null;
   } catch {
     return null;
   }
@@ -77,8 +95,7 @@ export function parseMeta(html: string, base: string): PageMeta {
   let image: string | null = null;
   if (rawImage) {
     try {
-      const url = new URL(decodeEntities(rawImage.trim()), base);
-      if (url.protocol === "https:" || url.protocol === "http:") image = url.href;
+      image = previewUrl(new URL(decodeEntities(rawImage.trim()), base).href);
     } catch {}
   }
   return {
@@ -88,31 +105,53 @@ export function parseMeta(html: string, base: string): PageMeta {
   };
 }
 
+async function fetchPublic(startUrl: string, accept: string): Promise<{ res: Response; url: string } | null> {
+  const deadline = AbortSignal.timeout(TIMEOUT_MS);
+  let current = previewUrl(startUrl);
+  for (let hop = 0; hop <= MAX_REDIRECTS && current; hop++) {
+    const res = await fetch(current, {
+      headers: { "User-Agent": USER_AGENT, Accept: accept },
+      redirect: "manual",
+      signal: deadline,
+    }).catch(() => null);
+    if (!res) return null;
+    if (res.status >= 300 && res.status < 400) {
+      await res.body?.cancel().catch(() => undefined);
+      const location = res.headers.get("Location");
+      if (!location) return null;
+      try {
+        current = previewUrl(new URL(location, current).href);
+      } catch {
+        return null;
+      }
+      continue;
+    }
+    return { res, url: current };
+  }
+  return null;
+}
+
 export async function readPage(url: string): Promise<PageMeta | null> {
-  const res = await fetch(url, {
-    headers: { "User-Agent": USER_AGENT, Accept: "text/html,application/xhtml+xml" },
-    redirect: "follow",
-    signal: AbortSignal.timeout(TIMEOUT_MS),
-  }).catch(() => null);
-  if (!res?.ok || !/html/i.test(res.headers.get("Content-Type") ?? "")) {
-    await res?.body?.cancel().catch(() => undefined);
+  const fetched = await fetchPublic(url, "text/html,application/xhtml+xml");
+  if (!fetched) return null;
+  const { res, url: finalUrl } = fetched;
+  if (!res.ok || !/html/i.test(res.headers.get("Content-Type") ?? "")) {
+    await res.body?.cancel().catch(() => undefined);
     return null;
   }
   const bytes = await readCapped(res, MAX_HTML).catch(() => null);
   if (!bytes) return null;
-  return parseMeta(new TextDecoder().decode(bytes), res.url || url);
+  return parseMeta(new TextDecoder().decode(bytes), finalUrl);
 }
 
 export async function readImage(url: string): Promise<{ data: ArrayBuffer; mime: string } | null> {
-  const res = await fetch(url, {
-    headers: { "User-Agent": USER_AGENT, Accept: "image/*" },
-    redirect: "follow",
-    signal: AbortSignal.timeout(TIMEOUT_MS),
-  }).catch(() => null);
-  const mime = (res?.headers.get("Content-Type") ?? "").split(";")[0].trim().toLowerCase();
-  const declared = Number(res?.headers.get("Content-Length") ?? 0);
-  if (!res?.ok || !IMAGE_TYPES.test(mime) || declared > MAX_PREVIEW_IMAGE) {
-    await res?.body?.cancel().catch(() => undefined);
+  const fetched = await fetchPublic(url, "image/*");
+  if (!fetched) return null;
+  const { res } = fetched;
+  const mime = (res.headers.get("Content-Type") ?? "").split(";")[0].trim().toLowerCase();
+  const declared = Number(res.headers.get("Content-Length") ?? 0);
+  if (!res.ok || !IMAGE_TYPES.test(mime) || declared > MAX_PREVIEW_IMAGE) {
+    await res.body?.cancel().catch(() => undefined);
     return null;
   }
   const bytes = await readCapped(res, MAX_PREVIEW_IMAGE + 1).catch(() => null);

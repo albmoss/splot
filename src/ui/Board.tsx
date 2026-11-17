@@ -4,8 +4,7 @@ import type { LocalNote } from "../lib/db.ts";
 import { useFileUrl } from "../lib/files.ts";
 import { ContextMenu, menuOnContext, placeMenu, type MenuState } from "./ContextMenu.tsx";
 import { BackIcon, LinkIcon, PinIcon, PlusIcon, SearchIcon, TrashIcon, UnpinIcon } from "./icons.tsx";
-import { listCommitted } from "./motion.ts";
-import { vtName } from "./NoteList.tsx";
+import { listCommitted, vtName } from "./motion.ts";
 
 interface BoardProps {
   searchRef: Ref<HTMLInputElement>;

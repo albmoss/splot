@@ -291,6 +291,77 @@ def check_history_nav(page, browser_name):
         lengths.append(state["len"])
     assert len(set(lengths)) == 1, f"{browser_name}: history grows per cycle {lengths}"
 
+def check_wide_features(page, browser_name):
+    assert page.locator('.folder-pane button', has_text="Edytuj").locator('visible=true').count() == 0, f"{browser_name}: wide should hide Edytuj"
+
+    page.click('.folder-pane button[aria-label="Nowy folder"]')
+    page.wait_for_selector('.modal-prompt[data-open="true"]', timeout=5000)
+    page.fill('.modal-prompt .prompt-input', "Zakupy")
+    page.click('.modal-prompt button[type="submit"]')
+    page.wait_for_selector('.folder-row:has-text("Zakupy")', timeout=5000)
+    page.wait_for_timeout(280)
+
+    page.locator('.folder-row:has-text("Zakupy")').click(button="right")
+    page.wait_for_selector('.context-menu:popover-open', timeout=5000)
+    page.locator('.context-menu:popover-open button', has_text="Zmień nazwę").click()
+    page.wait_for_selector('.modal-prompt[data-open="true"]', timeout=5000)
+    assert page.input_value('.modal-prompt .prompt-input') == "Zakupy"
+    page.fill('.modal-prompt .prompt-input', "Dom")
+    page.click('.modal-prompt button[type="submit"]')
+    page.wait_for_selector('.folder-row:has-text("Dom")', timeout=5000)
+    page.wait_for_timeout(280)
+
+    page.locator('.folder-row:has-text("Wszystkie")').click()
+    page.click('.list-pane button[aria-label="Nowa lista"]')
+    page.wait_for_selector('.note-content .ProseMirror', timeout=5000)
+    page.click('.note-content .ProseMirror')
+    page.keyboard.type("Lista zakupów")
+    page.keyboard.press("Enter")
+    page.keyboard.type("chleb")
+    page.keyboard.press("Enter")
+    page.keyboard.type("mleko")
+    page.wait_for_timeout(550)
+    assert page.locator('.row[aria-current="true"] .row-badge').inner_text().strip() == "0/2"
+
+    page.locator('.note-content ul[data-type="taskList"] > li > label').first.click()
+    page.wait_for_timeout(1200)
+    items = page.evaluate("""() => Array.from(document.querySelectorAll('.note-content ul[data-type="taskList"] > li')).map(li => ({
+        text: li.querySelector(':scope > div')?.textContent.trim(),
+        checked: Boolean(li.querySelector('input[type="checkbox"]')?.checked),
+    }))""")
+    assert items == [{"text": "mleko", "checked": False}, {"text": "chleb", "checked": True}], f"{browser_name}: unexpected list order {items}"
+    assert page.locator('.row[aria-current="true"] .row-badge').inner_text().strip() == "1/2"
+
+    page.locator('.folder-row:has-text("Inspiracje")').click()
+    page.click('.board-pane button[aria-label="Dodaj inspirację"]')
+    page.wait_for_selector('.modal-add[data-open="true"]', timeout=5000)
+    page.locator('.modal-add .folder-row', has_text="Link").click()
+    page.fill('.modal-add input[aria-label="Link"]', "https://example.com/styl")
+    page.fill('.modal-add textarea[aria-label="Co się podoba?"]', "Czysta forma")
+    assert not page.is_checked('.modal-add input[type="checkbox"]')
+    page.click('.modal-add button[type="submit"]')
+    page.wait_for_selector('.board-grid .tile:has-text("example.com")', timeout=5000)
+    page.wait_for_timeout(280)
+
+    page.locator('.board-grid .tile:has-text("example.com")').click(button="right")
+    page.wait_for_selector('.context-menu:popover-open', timeout=5000)
+    page.locator('.context-menu:popover-open button', has_text="Przypnij").click()
+    page.wait_for_selector('.board-pinned .tile:has-text("example.com")', timeout=5000)
+    page.locator('.folder-row:has-text("Wszystkie")').click()
+    page.wait_for_function("() => !document.documentElement.hasAttribute('data-vt')")
+    page.wait_for_timeout(100)
+
+    page.set_viewport_size({"width": 393, "height": 852})
+    page.wait_for_function("() => document.querySelector('.app')?.dataset.layout === 'narrow'")
+    if page.locator('.list-view .nav-back:visible').count():
+        page.click('.list-view .nav-back')
+    page.wait_for_selector('.folder-pane button:has-text("Edytuj")', timeout=5000)
+    page.click('.folder-pane button:has-text("Edytuj")')
+    assert page.locator('.folder-delete').count() > 0
+    page.set_viewport_size({"width": 1280, "height": 800})
+    page.wait_for_function("() => document.querySelector('.app')?.dataset.layout === 'wide'")
+    assert page.locator('.folder-delete').count() == 0, f"{browser_name}: editing leaked into wide"
+
 def run_engine(browser_name):
     print(f"[test:ui] running {browser_name}...", flush=True)
     url = urls[browser_name]
@@ -403,8 +474,13 @@ def run_engine(browser_name):
             return { width: d.getBoundingClientRect().width, radius: getComputedStyle(d).borderRadius };
         }""")
         assert abs(wide["width"] - 560) < 1.0 and wide["radius"] == "22px", f"{browser_name}: wide modal invalid {wide}"
+        assert page.locator('.modal-settings .settings-action', has_text="Zapisuj gesty").count() == 0, f"{browser_name}: trace should start hidden"
+        for _ in range(5):
+            page.click('.modal-settings .modal-header h2')
+        page.locator('.modal-settings .settings-action', has_text="Zapisuj gesty").wait_for(state="visible", timeout=5000)
         page.click('.modal-settings .modal-header button')
         page.wait_for_timeout(280)
+        check_wide_features(page, browser_name)
 
         if browser_name == "chromium":
             page.set_viewport_size({"width": 393, "height": 852})
