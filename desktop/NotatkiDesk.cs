@@ -53,6 +53,7 @@ namespace NotatkiDesk
         [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam);
         [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr hwnd, IntPtr after, int x, int y, int cx, int cy, uint flags);
         [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hwnd);
+        [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
         [DllImport("user32.dll")] public static extern IntPtr GetShellWindow();
         [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hwnd);
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string className, string windowName);
@@ -405,6 +406,11 @@ namespace NotatkiDesk
             {
                 host.CloseSticky(this);
             }
+            else if (type == "share")
+            {
+                object raw;
+                host.SetSharing(msg.TryGetValue("active", out raw) && raw is bool && (bool)raw);
+            }
             else if (type == "created")
             {
                 object raw;
@@ -501,6 +507,8 @@ namespace NotatkiDesk
         readonly List<Action> whenReady = new List<Action>();
         volatile bool exiting;
         int cascadeStep;
+        DateTime sharingUntil = DateTime.MinValue;
+        readonly System.Windows.Forms.Timer shareSettle = new System.Windows.Forms.Timer { Interval = 400 };
 
         public string BaseUrl { get; private set; }
         public string BaseOrigin { get; private set; }
@@ -545,11 +553,15 @@ namespace NotatkiDesk
             };
             desktop.OtherForeground += delegate(IntPtr hwnd)
             {
-                if (desktop.IsShowDesktop) return;
-                foreach (StickyForm f in stickies)
-                {
-                    if (f.IsHandleCreated && f.Handle == hwnd) return;
-                }
+                if (desktop.IsShowDesktop || DateTime.UtcNow < sharingUntil) return;
+                if (IsSticky(hwnd)) return;
+                foreach (StickyForm f in stickies) f.SendToBottom();
+            };
+            shareSettle.Tick += delegate
+            {
+                shareSettle.Stop();
+                if (desktop.IsShowDesktop || DateTime.UtcNow < sharingUntil) return;
+                if (IsSticky(Native.GetForegroundWindow())) return;
                 foreach (StickyForm f in stickies) f.SendToBottom();
             };
 
@@ -557,6 +569,22 @@ namespace NotatkiDesk
             pipeThread.Start();
 
             InitEnvironment(startupArgs);
+        }
+
+        bool IsSticky(IntPtr hwnd)
+        {
+            foreach (StickyForm f in stickies)
+            {
+                if (f.IsHandleCreated && f.Handle == hwnd) return true;
+            }
+            return false;
+        }
+
+        public void SetSharing(bool active)
+        {
+            shareSettle.Stop();
+            sharingUntil = active ? DateTime.UtcNow.AddMinutes(2) : DateTime.MinValue;
+            if (!active) shareSettle.Start();
         }
 
         async void InitEnvironment(string[] startupArgs)
