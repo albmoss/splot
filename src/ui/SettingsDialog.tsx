@@ -4,6 +4,7 @@ import { api } from "../lib/api.ts";
 import { fileSize, fullDate, plural } from "../lib/format.ts";
 import { applyPwaUpdate, checkPwaUpdate, usePwaUpdate } from "../lib/pwa.ts";
 import { sync, useSyncStatus } from "../lib/sync.ts";
+import { setTraceEnabled, traceEnabled } from "../lib/trace.ts";
 import { CloseIcon, CopyIcon, SyncIcon } from "./icons.tsx";
 import { ConfirmDialog, Modal } from "./Modal.tsx";
 
@@ -31,6 +32,7 @@ export function SettingsDialog({ open, onClose, onLogout }: { open: boolean; onC
   const [error, setError] = useState<string | null>(null);
   const [revoking, setRevoking] = useState<ApiTokenInfo | null>(null);
   const [usage, setUsage] = useState<FileUsage | null>(null);
+  const [tracing, setTracing] = useState(traceEnabled);
 
   const load = () => {
     api
@@ -215,6 +217,21 @@ export function SettingsDialog({ open, onClose, onLogout }: { open: boolean; onC
             ))}
           </ul>
         )}
+      </section>
+
+      <section className="settings-section">
+        <div className="settings-card">
+          <button
+            type="button"
+            className="settings-action"
+            onClick={() => {
+              setTraceEnabled(!tracing);
+              setTracing(!tracing);
+            }}
+          >
+            {tracing ? "Zatrzymaj zapis gestów" : "Zapisuj gesty"}
+          </button>
+        </div>
       </section>
 
       <section className="settings-section">

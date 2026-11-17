@@ -1,10 +1,12 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { initPwa } from "./lib/pwa.ts";
+import { initTrace } from "./lib/trace.ts";
 import { App } from "./ui/App.tsx";
 import "./styles.css";
 
 initPwa();
+initTrace();
 void navigator.storage?.persist?.();
 
 const viewport = window.visualViewport;

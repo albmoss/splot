@@ -396,6 +396,23 @@ export class Notebook extends DurableObject<Env> {
       return c.json(usage);
     });
 
+    session.post("/debug/trace", async (c) => {
+      if (!sameOrigin(c)) return c.json({ error: "cross_site_request" }, 403);
+      const text = await c.req.text();
+      if (text.length > 2_000_000) return c.json({ error: "too_large" }, 413);
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(text);
+      } catch {
+        return c.json({ error: "bad_request" }, 400);
+      }
+      const id = parsed && typeof parsed === "object" && "session" in parsed ? parsed.session : null;
+      if (typeof id !== "string" || !/^[\w-]{1,40}$/.test(id)) return c.json({ error: "bad_request" }, 400);
+      const options = { httpMetadata: { contentType: "application/json" } };
+      await Promise.all([this.env.FILES.put(`debug/trace-${id}.json`, text, options), this.env.FILES.put("debug/trace-latest.json", text, options)]);
+      return c.json({ ok: true });
+    });
+
     session.get("/files/:id", serveFile);
 
     const agent = new Hono<AppEnv>();

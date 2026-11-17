@@ -1,3 +1,5 @@
+import { trace } from "../lib/trace.ts";
+
 export type TransitionKind = "push" | "pop" | "list" | "mode-in" | "mode-out";
 
 let listWaiters: (() => void)[] = [];
@@ -24,9 +26,11 @@ export function viewTransition(kind: TransitionKind, update: () => void | Promis
   if (!document.startViewTransition) return Promise.resolve(update());
   const root = document.documentElement;
   root.dataset.vt = kind;
+  trace("vt", { kind });
   const transition = document.startViewTransition(update);
   current = transition;
   const settle = () => {
+    trace("vt-end", { kind });
     if (current !== transition) return;
     current = null;
     delete root.dataset.vt;
