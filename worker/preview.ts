@@ -4,6 +4,8 @@ export const MAX_PREVIEW_IMAGE = 5 * 1024 * 1024;
 const USER_AGENT = "Mozilla/5.0 (compatible; NotatkiPreview/1.0)";
 const IMAGE_TYPES = /^image\/(jpeg|png|gif|webp|avif)$/;
 const MAX_REDIRECTS = 5;
+const MICROLINK = "https://api.microlink.io/";
+const MICROLINK_TIMEOUT_MS = 10_000;
 
 export interface PageMeta {
   title: string | null;
@@ -131,7 +133,7 @@ async function fetchPublic(startUrl: string, accept: string): Promise<{ res: Res
   return null;
 }
 
-export async function readPage(url: string): Promise<PageMeta | null> {
+async function readDirect(url: string): Promise<PageMeta | null> {
   const fetched = await fetchPublic(url, "text/html,application/xhtml+xml");
   if (!fetched) return null;
   const { res, url: finalUrl } = fetched;
@@ -142,6 +144,36 @@ export async function readPage(url: string): Promise<PageMeta | null> {
   const bytes = await readCapped(res, MAX_HTML).catch(() => null);
   if (!bytes) return null;
   return parseMeta(new TextDecoder().decode(bytes), finalUrl);
+}
+
+interface MicrolinkReply {
+  status?: string;
+  data?: { title?: string; description?: string; image?: { url?: string } | null };
+}
+
+async function readMicrolink(url: string): Promise<PageMeta | null> {
+  const res = await fetch(`${MICROLINK}?url=${encodeURIComponent(url)}`, {
+    headers: { Accept: "application/json" },
+    signal: AbortSignal.timeout(MICROLINK_TIMEOUT_MS),
+  }).catch(() => null);
+  if (!res?.ok) return null;
+  const reply = (await res.json().catch(() => null)) as MicrolinkReply | null;
+  if (reply?.status !== "success" || !reply.data) return null;
+  const image = reply.data.image?.url;
+  return {
+    title: clean(reply.data.title, 200),
+    description: clean(reply.data.description, 300),
+    image: image ? previewUrl(image) : null,
+  };
+}
+
+const hasContent = (meta: PageMeta | null): meta is PageMeta => Boolean(meta && (meta.title || meta.image));
+
+export async function readPage(url: string): Promise<PageMeta | null> {
+  const direct = await readDirect(url);
+  if (hasContent(direct)) return direct;
+  const fallback = await readMicrolink(url);
+  return hasContent(fallback) ? fallback : direct;
 }
 
 export async function readImage(url: string): Promise<{ data: ArrayBuffer; mime: string } | null> {

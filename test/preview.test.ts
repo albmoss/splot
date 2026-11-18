@@ -63,6 +63,9 @@ test("readPage and readImage stop redirects into private hosts and follow public
         headers: { "Content-Type": "text/html; charset=utf-8" },
       });
     }
+    if (url === "https://api.microlink.io/?url=https%3A%2F%2Fexample.com%2Fblocked") {
+      return Response.json({ status: "success", data: { title: "Zablokowana", image: { url: "http://10.0.0.1/og.png" } } });
+    }
     return new Response(null, { status: 404 });
   }) as typeof fetch;
 
@@ -74,11 +77,15 @@ test("readPage and readImage stop redirects into private hosts and follow public
       description: null,
       image: "https://example.com/blog/cover.jpg",
     });
+    assert.deepEqual(await readPage("https://example.com/blocked"), { title: "Zablokowana", description: null, image: null });
     assert.deepEqual(seen, [
       "https://example.com/ssrf",
+      "https://api.microlink.io/?url=https%3A%2F%2Fexample.com%2Fssrf",
       "https://example.com/img-ssrf",
       "https://example.com/start",
       "https://example.com/blog/post",
+      "https://example.com/blocked",
+      "https://api.microlink.io/?url=https%3A%2F%2Fexample.com%2Fblocked",
     ]);
   } finally {
     globalThis.fetch = realFetch;

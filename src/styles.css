@@ -3394,15 +3394,15 @@ textarea {
   justify-items: center;
   gap: 8px;
   padding: 24px 16px 20px;
-  border: 1.5px dashed color-mix(in srgb, var(--board) 45%, transparent);
+  border: 1.5px dashed var(--separator);
   border-radius: 18px;
-  background: color-mix(in srgb, var(--board) 7%, transparent);
+  background: var(--sheet-card);
   transition: background-color 160ms var(--ease-out), border-color 160ms var(--ease-out);
 }
 
 .add-drop[data-dragging] {
-  border-color: var(--board);
-  background: color-mix(in srgb, var(--board) 16%, transparent);
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, var(--sheet-card));
 }
 
 .add-drop-icon {
@@ -3411,8 +3411,8 @@ textarea {
   inline-size: 52px;
   block-size: 52px;
   border-radius: 16px;
-  background: color-mix(in srgb, var(--board) 20%, transparent);
-  color: var(--board);
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  color: var(--accent);
 }
 
 .add-drop-icon svg {
@@ -3435,7 +3435,7 @@ textarea {
 
 @media (hover: hover) and (pointer: fine) {
   .add-drop:hover {
-    background: color-mix(in srgb, var(--board) 11%, transparent);
+    background: color-mix(in srgb, var(--pressed) 60%, var(--sheet-card));
   }
 
   .add-drop:hover .add-drop-pick {
@@ -3487,11 +3487,11 @@ textarea {
   flex: none;
   inline-size: 22px;
   block-size: 22px;
-  color: var(--board);
+  color: var(--accent);
 }
 
 .add-link:focus-within {
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--board) 55%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 55%, transparent);
 }
 
 .add-link input {
@@ -3512,7 +3512,7 @@ textarea {
   inline-size: 34px;
   block-size: 34px;
   border-radius: 50%;
-  background: var(--board);
+  background: var(--accent);
   color: #fff;
 }
 

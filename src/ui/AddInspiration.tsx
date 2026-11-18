@@ -100,6 +100,11 @@ export function AddInspiration({ open, anchor, onClose, onCreated }: Props) {
       } else {
         if (!url) return;
         const page = preview ? await api.preview(url).catch(() => null) : null;
+        if (preview && !page?.title && !page?.description && !page?.image) {
+          setPreview(false);
+          setError("Brak podglądu dla tej strony");
+          return;
+        }
         body = inspirationBody({ images: [], url, preview: page, note });
       }
       onCreated(await createNote(body, null, "inspiration"), false);
