@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type PointerEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from "react";
 
 interface ModalProps {
   open: boolean;
@@ -6,6 +6,7 @@ interface ModalProps {
   onClosed?: () => void;
   label: string;
   className?: string;
+  style?: CSSProperties;
   children: ReactNode;
 }
 
@@ -21,7 +22,7 @@ interface Drag {
   v: number;
 }
 
-export function Modal({ open, onClose, onClosed, label, className, children }: ModalProps) {
+export function Modal({ open, onClose, onClosed, label, className, style, children }: ModalProps) {
   const ref = useRef<HTMLDialogElement>(null);
   const touch = useRef({ x: 0, y: 0 });
   const drag = useRef<Drag | null>(null);
@@ -90,6 +91,7 @@ export function Modal({ open, onClose, onClosed, label, className, children }: M
     <dialog
       ref={ref}
       className={`modal ${className ?? ""}`}
+      style={style}
       data-open={shown ? "true" : undefined}
       aria-label={label}
       tabIndex={-1}

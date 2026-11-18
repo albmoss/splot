@@ -115,6 +115,7 @@ function Workspace() {
   const [moveFor, setMoveFor] = useState<string | null>(null);
   const [nameDialog, setNameDialog] = useState<NameDialog | null>(null);
   const [addOpen, setAddOpen] = useState(false);
+  const [addAnchor, setAddAnchor] = useState<DOMRect | null>(null);
 
   const stack = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
@@ -426,6 +427,7 @@ function Workspace() {
 
   const compose = async (kind: NoteKind = "note") => {
     if (boardMode && kind !== "list") {
+      setAddAnchor(null);
       setAddOpen(true);
       return;
     }
@@ -662,7 +664,10 @@ function Workspace() {
               onQuery={setQuery}
               onBack={backToFolders}
               onOpen={open}
-              onAdd={() => setAddOpen(true)}
+              onAdd={(anchor) => {
+                setAddAnchor(anchor);
+                setAddOpen(true);
+              }}
               onTogglePin={(note) => togglePin(note.id, !note.pinned)}
               onTrash={trashNote}
             />
@@ -743,6 +748,7 @@ function Workspace() {
       <HistoryDialog noteId={historyFor} onClose={() => setHistoryFor(null)} />
       <AddInspiration
         open={addOpen}
+        anchor={addAnchor}
         onClose={() => setAddOpen(false)}
         onCreated={(id, edit) => {
           if (!edit) return;

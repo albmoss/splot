@@ -335,8 +335,10 @@ def check_wide_features(page, browser_name):
     page.locator('.folder-row:has-text("Inspiracje")').click()
     page.click('.board-pane button[aria-label="Dodaj inspirację"]')
     page.wait_for_selector('.modal-add[data-open="true"]', timeout=5000)
-    page.locator('.modal-add .folder-row', has_text="Link").click()
-    page.fill('.modal-add input[aria-label="Link"]', "https://example.com/styl")
+    page.fill('.modal-add .add-link input', "example.com/styl")
+    page.press('.modal-add .add-link input', "Enter")
+    page.wait_for_selector('.modal-add .add-form', timeout=5000)
+    assert page.input_value('.modal-add input[aria-label="Link"]') == "example.com/styl"
     page.fill('.modal-add textarea[aria-label="Co się podoba?"]', "Czysta forma")
     assert not page.is_checked('.modal-add input[type="checkbox"]')
     page.click('.modal-add button[type="submit"]')
@@ -346,7 +348,8 @@ def check_wide_features(page, browser_name):
     page.locator('.board-grid .tile:has-text("example.com")').click(button="right")
     page.wait_for_selector('.context-menu:popover-open', timeout=5000)
     page.locator('.context-menu:popover-open button', has_text="Przypnij").click()
-    page.wait_for_selector('.board-pinned .tile:has-text("example.com")', timeout=5000)
+    page.wait_for_selector('.board-pinned .tile:has-text("example.com") .tile-pin', timeout=5000)
+    assert page.locator('.board-label').inner_text().strip() == "Przypięte"
     page.locator('.folder-row:has-text("Wszystkie")').click()
     page.wait_for_function("() => !document.documentElement.hasAttribute('data-vt')")
     page.wait_for_timeout(100)

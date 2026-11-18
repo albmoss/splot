@@ -1,10 +1,13 @@
-import { useLayoutEffect, useMemo, useState, type CSSProperties, type Ref } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type Ref, type RefObject } from "react";
 import { tileOf } from "../lib/board.ts";
 import type { LocalNote } from "../lib/db.ts";
 import { useFileUrl } from "../lib/files.ts";
+import { useSlideshow } from "../lib/prefs.ts";
 import { ContextMenu, menuOnContext, placeMenu, type MenuState } from "./ContextMenu.tsx";
 import { BackIcon, LinkIcon, PinIcon, PlusIcon, SearchIcon, TrashIcon, UnpinIcon } from "./icons.tsx";
 import { listCommitted, vtName } from "./motion.ts";
+
+const SLIDE_MS = 4000;
 
 interface BoardProps {
   searchRef: Ref<HTMLInputElement>;
@@ -16,7 +19,7 @@ interface BoardProps {
   onQuery: (query: string) => void;
   onBack: () => void;
   onOpen: (id: string) => void;
-  onAdd: () => void;
+  onAdd: (anchor: DOMRect) => void;
   onTogglePin: (note: LocalNote) => void;
   onTrash: (id: string) => void;
 }
@@ -28,9 +31,63 @@ interface TileProps {
   onMenu: (x: number, y: number) => void;
 }
 
+function TileImage({ src, lead, active }: { src: string; lead: boolean; active: boolean }) {
+  const url = useFileUrl(src);
+  if (!url) return lead ? <span className="tile-placeholder" /> : null;
+  return (
+    <img
+      src={url}
+      alt=""
+      className={lead ? undefined : "tile-slide"}
+      data-active={active || undefined}
+      loading="lazy"
+      decoding="async"
+      draggable={false}
+    />
+  );
+}
+
+function useSlide(id: string, count: number, media: RefObject<HTMLElement | null>): number {
+  const enabled = useSlideshow();
+  const [index, setIndex] = useState(0);
+  const rotate = enabled && count > 1;
+
+  useEffect(() => {
+    setIndex(0);
+    const element = media.current;
+    if (!rotate || !element || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const offset = parseInt(id.slice(0, 6), 16) % SLIDE_MS || 0;
+    let visible = false;
+    let timer = 0;
+    const schedule = (delay: number) => {
+      clearTimeout(timer);
+      if (!visible || document.hidden) return;
+      timer = window.setTimeout(() => {
+        setIndex((i) => (i + 1) % count);
+        schedule(SLIDE_MS);
+      }, delay);
+    };
+    const observer = new IntersectionObserver(([entry]) => {
+      visible = entry.isIntersecting;
+      schedule(SLIDE_MS + offset);
+    });
+    const onVisibility = () => schedule(SLIDE_MS);
+    observer.observe(element);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      clearTimeout(timer);
+      observer.disconnect();
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [id, rotate, count, media]);
+
+  return rotate ? index % count : -1;
+}
+
 function TileView({ note, selected, onOpen, onMenu }: TileProps) {
   const tile = useMemo(() => tileOf(note.body), [note.body]);
-  const image = useFileUrl(tile.images[0] ?? null);
+  const media = useRef<HTMLSpanElement>(null);
+  const slide = useSlide(note.id, tile.images.length, media);
   const empty = !tile.images.length && !tile.host && !tile.lines.length;
   return (
     <li className="tile-item vt" style={{ "--vt": `n-${note.id}` } as CSSProperties}>
@@ -43,9 +100,19 @@ function TileView({ note, selected, onOpen, onMenu }: TileProps) {
         onContextMenu={menuOnContext(onMenu)}
       >
         {tile.images.length > 0 && (
-          <span className="tile-media">
-            {image ? <img src={image} alt="" loading="lazy" decoding="async" draggable={false} /> : <span className="tile-placeholder" />}
-            {tile.images.length > 1 && <span className="tile-count">{tile.images.length}</span>}
+          <span className="tile-media" ref={media} data-slide={slide}>
+            {(slide < 0 ? tile.images.slice(0, 1) : tile.images).map((src, i) => (
+              <TileImage key={`${i}:${src}`} src={src} lead={i === 0} active={i === slide && i > 0} />
+            ))}
+            {slide >= 0 ? (
+              <span className="tile-dots" aria-hidden="true">
+                {tile.images.map((src, i) => (
+                  <span key={`${i}:${src}`} data-active={i === slide || undefined} />
+                ))}
+              </span>
+            ) : (
+              tile.images.length > 1 && <span className="tile-count">{tile.images.length}</span>
+            )}
           </span>
         )}
         {tile.host && (
@@ -56,6 +123,11 @@ function TileView({ note, selected, onOpen, onMenu }: TileProps) {
         )}
         {tile.lines.length > 0 && <span className="tile-text">{tile.lines.slice(0, note.pinned ? 8 : 4).join("\n")}</span>}
         {empty && <span className="tile-text tile-empty">Nowa inspiracja</span>}
+        {note.pinned && (
+          <span className="tile-pin" aria-label="Przypięte">
+            <PinIcon />
+          </span>
+        )}
       </button>
     </li>
   );
@@ -107,7 +179,13 @@ export function Board(props: BoardProps) {
             )}
             <h1 className="large-title">{props.title}</h1>
             <div className="toolbar-actions">
-              <button type="button" className="icon-button wide-only" aria-label="Dodaj inspirację" title="Dodaj" onClick={props.onAdd}>
+              <button
+                type="button"
+                className="icon-button wide-only"
+                aria-label="Dodaj inspirację"
+                title="Dodaj"
+                onClick={(event) => props.onAdd(event.currentTarget.getBoundingClientRect())}
+              >
                 <PlusIcon />
               </button>
             </div>
@@ -133,7 +211,14 @@ export function Board(props: BoardProps) {
           </p>
         )}
 
-        {pinned.length > 0 && <ul className="board-pinned">{tiles(pinned)}</ul>}
+        {pinned.length > 0 && (
+          <>
+            <h2 className="group-label board-label vt" style={vtName("label", "pinned")}>
+              Przypięte
+            </h2>
+            <ul className="board-pinned">{tiles(pinned)}</ul>
+          </>
+        )}
         {rest.length > 0 && <ul className="board-grid">{tiles(rest)}</ul>}
       </div>
 

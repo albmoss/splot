@@ -4,6 +4,7 @@ import { api } from "../lib/api.ts";
 import { fileSize, fullDate, plural } from "../lib/format.ts";
 import { applyPwaUpdate, checkPwaUpdate, usePwaUpdate } from "../lib/pwa.ts";
 import { sync, useSyncStatus } from "../lib/sync.ts";
+import { setSlideshow, useSlideshow } from "../lib/prefs.ts";
 import { setTraceEnabled, traceEnabled } from "../lib/trace.ts";
 import { CloseIcon, CopyIcon, SyncIcon } from "./icons.tsx";
 import { ConfirmDialog, Modal } from "./Modal.tsx";
@@ -34,6 +35,7 @@ export function SettingsDialog({ open, onClose, onLogout }: { open: boolean; onC
   const [usage, setUsage] = useState<FileUsage | null>(null);
   const [tracing, setTracing] = useState(traceEnabled);
   const [debugTaps, setDebugTaps] = useState(0);
+  const slideshow = useSlideshow();
 
   const load = () => {
     api
@@ -130,6 +132,15 @@ export function SettingsDialog({ open, onClose, onLogout }: { open: boolean; onC
               {update.applying ? "Aktualizowanie…" : "Aktualizuj aplikację"}
             </button>
           )}
+        </div>
+      </section>
+
+      <section className="settings-section">
+        <div className="settings-card">
+          <label className="settings-row settings-switch">
+            <span>Przewijaj zdjęcia w inspiracjach</span>
+            <input type="checkbox" {...{ switch: "" }} checked={slideshow} onChange={(e) => setSlideshow(e.target.checked)} />
+          </label>
         </div>
       </section>
 
