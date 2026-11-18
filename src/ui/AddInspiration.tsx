@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "../lib/api.ts";
-import { inspirationBody, normalizeLink } from "../lib/board.ts";
+import { inspirationBody } from "../../shared/board.ts";
+import { normalizeLink } from "../lib/board.ts";
 import { addFiles, FileTooLargeError } from "../lib/files.ts";
 import { createNote } from "../lib/notes.ts";
 import { CloseIcon, LinkIcon, PhotoIcon, TextIcon } from "./icons.tsx";

@@ -174,6 +174,7 @@ export interface NotePatch {
   deleted?: boolean;
   folderId?: string | null;
   kind?: NoteKind;
+  baseRev?: number;
 }
 
 export function folderName(value: unknown): string | null {
@@ -539,7 +540,7 @@ export class Store {
     id: string,
   ): NoteRecord | "unknown_folder" {
     return this.sql.tx(() => {
-      if (folderId !== null && !this.isLiveFolder(folderId)) return "unknown_folder";
+      if (kind !== "inspiration" && folderId !== null && !this.isLiveFolder(folderId)) return "unknown_folder";
       return toRecord(
         this.write({
           id,
@@ -562,11 +563,13 @@ export class Store {
     patch: NotePatch,
     author: string,
     now: number,
-  ): NoteRecord | "not_found" | "too_large" | "in_trash" | "unknown_folder" {
+  ): NoteRecord | "not_found" | "too_large" | "in_trash" | "unknown_folder" | "conflict" {
     return this.sql.tx(() => {
       const existing = this.row(id);
       if (!existing) return "not_found";
-      if (typeof patch.folderId === "string" && !this.isLiveFolder(patch.folderId)) return "unknown_folder";
+      if (patch.baseRev !== undefined && patch.baseRev !== existing.rev) return "conflict";
+      const kind = patch.kind ?? existing.kind;
+      if (kind !== "inspiration" && typeof patch.folderId === "string" && !this.isLiveFolder(patch.folderId)) return "unknown_folder";
       let body = existing.body;
       if (typeof patch.body === "string") body = patch.body;
       if (typeof patch.append === "string" && patch.append) {
@@ -578,7 +581,6 @@ export class Store {
         patch.deleted === undefined ? existing.deleted_at : patch.deleted ? (existing.deleted_at ?? now) : null;
       if (bodyChanged && deletedAt !== null) return "in_trash";
       const pinned = patch.pinned === undefined ? existing.pinned : patch.pinned ? 1 : 0;
-      const kind = patch.kind ?? existing.kind;
       const folderId = kind === "inspiration" ? null : patch.folderId === undefined ? existing.folder_id : patch.folderId;
       if (
         !bodyChanged &&

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
-import { DAY_MS, normalizeAgentMarkdown, TRASH_DAYS } from "../shared/text.ts";
+import { contentWarnings, DAY_MS, normalizeAgentMarkdown, TRASH_DAYS } from "../shared/text.ts";
 import type { FolderChange, NoteChange } from "../shared/types.ts";
 import { MAX_VERSIONS, SNAPSHOT_GAP_MS, Store, type Sql } from "../worker/store.ts";
 
@@ -325,4 +325,34 @@ test("kind survives changes from clients that do not send it, inspirations never
   assert.equal(typeof converted === "object" && converted.kind, "list");
   const bad = store.sync({ since: 0, changes: [{ ...change("note-bad", "x", t0 + 7, 0), kind: "board" as never }] }, "user:a", t0 + 7);
   assert.equal(bad.applied.includes("note-bad"), false);
+});
+
+test("an agent edit with a stale baseRev is refused and changes nothing", () => {
+  const store = makeStore();
+  const t0 = 13_000_000;
+  const created = store.createNote("Gust\n\nMinimalizm", true, null, "inspiration", "agent:t", t0, "note-taste");
+  assert.ok(typeof created === "object");
+  const rev = store.sync({ since: 0, changes: [change("note-taste", "Gust\n\nMinimalizm, jasno", t0 + 1, created.rev)] }, "user:a", t0 + 1).rev;
+  assert.equal(store.updateNote("note-taste", { append: "ciemny motyw", baseRev: created.rev }, "agent:t", t0 + 2), "conflict");
+  assert.equal(store.getNote("note-taste")?.body, "Gust\n\nMinimalizm, jasno");
+  const fresh = store.updateNote("note-taste", { append: "ciemny motyw", baseRev: rev }, "agent:t", t0 + 3);
+  assert.equal(typeof fresh === "object" && fresh.body, "Gust\n\nMinimalizm, jasno\n\nciemny motyw");
+});
+
+test("an unknown folderId is ignored for inspirations but rejected for notes", () => {
+  const store = makeStore();
+  const t0 = 14_000_000;
+  const idea = store.createNote("Linear", false, "no-such-folder", "inspiration", "agent:t", t0, "note-idea");
+  assert.equal(typeof idea === "object" && idea.folderId, null);
+  assert.equal(store.createNote("Zwykła", false, "no-such-folder", "note", "agent:t", t0, "note-plain"), "unknown_folder");
+  const patched = store.updateNote("note-idea", { folderId: "no-such-folder" }, "agent:t", t0 + 1);
+  assert.equal(typeof patched === "object" && patched.folderId, null);
+  assert.equal(store.updateNote("note-idea", { kind: "note", folderId: "no-such-folder" }, "agent:t", t0 + 2), "unknown_folder");
+});
+
+test("content warnings flag external images and raw HTML, not code or app markup", () => {
+  assert.deepEqual(contentWarnings("Kolor\n\n![x](/api/files/0b9a1d3e-1111-4222-8333-444455556666)\n\n<https://linear.app>"), []);
+  assert.deepEqual(contentWarnings("Kolor <u>ważny</u> i `<div>` oraz\n\n```\n<img src=x>\n```"), []);
+  assert.deepEqual(contentWarnings("![og](https://linear.app/og.png)"), ["external_image"]);
+  assert.deepEqual(contentWarnings('Tekst <img src="https://x/y.png"> i <br>'), ["raw_html"]);
 });

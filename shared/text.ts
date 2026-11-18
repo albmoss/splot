@@ -33,6 +33,20 @@ export function normalizeAgentMarkdown(text: string): string {
   return out.join("\n");
 }
 
+export type ContentWarning = "external_image" | "raw_html";
+
+export function contentWarnings(text: string): ContentWarning[] {
+  const prose = text
+    .replace(/^\s*(```|~~~)[\s\S]*?^\s*\1/gm, "")
+    .replace(/(`+)[\s\S]*?\1/g, "")
+    .replace(/\\[\\<>!\[]/g, "");
+  const warnings: ContentWarning[] = [];
+  if (/!\[[^\]]*\]\((?!\/api\/files\/)[^)]*\)/.test(prose)) warnings.push("external_image");
+  const html = prose.replace(/<(?:https?:\/\/|mailto:)[^<>\s]+>/gi, "").replace(/<\/?u>/gi, "");
+  if (/<\/?[a-z][a-z0-9-]*(\s[^<>]*)?\/?>|<!--/i.test(html)) warnings.push("raw_html");
+  return warnings;
+}
+
 function stripInline(line: string): string {
   return line
     .replace(/!\[([^[\]]*)\]\([^()]*\)/g, "")

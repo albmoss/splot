@@ -2,7 +2,8 @@ import { DurableObject } from "cloudflare:workers";
 import { Hono, type Context, type MiddlewareHandler } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
-import { DAY_MS, MAX_BODY, normalizeAgentMarkdown, noteSnippet, noteTitle, taskProgress } from "../shared/text.ts";
+import { inspirationBody } from "../shared/board.ts";
+import { contentWarnings, DAY_MS, MAX_BODY, normalizeAgentMarkdown, noteSnippet, noteTitle, taskProgress } from "../shared/text.ts";
 import {
   isNoteKind,
   MAX_FOLDER_NAME,
@@ -113,6 +114,7 @@ function agentNote(note: NoteRecord, full: boolean, folders: ReadonlySet<string>
     updatedAt: iso(note.updatedAt),
     deletedAt: iso(note.deletedAt),
     updatedBy: note.updatedBy,
+    rev: note.rev,
   };
 }
 
@@ -439,19 +441,24 @@ export class Notebook extends DurableObject<Env> {
       return c.json({ ok: true });
     });
 
-    session.post("/preview", async (c) => {
+    const preview = async (c: Context<AppEnv>): Promise<LinkPreview | null> => {
       const body = await readJson<{ url?: unknown }>(c);
       const url = previewUrl(body?.url);
-      if (!url) return c.json({ error: "bad_url" }, 400);
+      if (!url) return null;
       const page = await readPage(url);
-      const preview: LinkPreview = { url, title: page?.title ?? null, description: page?.description ?? null, image: null };
+      const result: LinkPreview = { url, title: page?.title ?? null, description: page?.description ?? null, image: null };
       const image = page?.image ? await readImage(page.image) : null;
       if (image) {
         const name = `${new URL(url).hostname.replace(/^www\./, "")}.${image.mime.slice(6).replace("jpeg", "jpg")}`;
         const file = await putFile(crypto.randomUUID(), image.data, image.data.byteLength, name, image.mime);
-        if (typeof file !== "string") preview.image = fileMarkdown(file);
+        if (typeof file !== "string") result.image = fileMarkdown(file);
       }
-      return c.json(preview);
+      return result;
+    };
+
+    session.post("/preview", async (c) => {
+      const result = await preview(c);
+      return result ? c.json(result) : c.json({ error: "bad_url" }, 400);
     });
 
     session.get("/files/:id", serveFile);
@@ -484,19 +491,25 @@ export class Notebook extends DurableObject<Env> {
       return note ? c.json({ note: agentNote(note, true, this.store.liveFolderIds()) }) : c.json({ error: "not_found" }, 404);
     });
 
+    const withWarnings = (text: string | undefined, kind: NoteKind, folderId: unknown) => {
+      const warnings: string[] = text === undefined ? [] : contentWarnings(text);
+      if (kind === "inspiration" && typeof folderId === "string") warnings.push("folder_ignored");
+      return warnings.length ? { warnings } : {};
+    };
+
     agent.post("/notes", async (c) => {
       const body = await readJson<{ body?: unknown; pinned?: unknown; folderId?: unknown; kind?: unknown }>(c);
       if (typeof body?.body !== "string" || !body.body.trim()) return c.json({ error: "body_required" }, 400);
-      const folderId = body.folderId ?? null;
-      if (folderId !== null && typeof folderId !== "string") return c.json({ error: "unknown_folder" }, 400);
       const kind = kindParam(body.kind);
       if (kind === "invalid") return c.json({ error: "invalid_kind" }, 400);
+      const folderId = kind === "inspiration" ? null : (body.folderId ?? null);
+      if (folderId !== null && typeof folderId !== "string") return c.json({ error: "unknown_folder" }, 400);
       const text = normalizeAgentMarkdown(body.body);
       if (text.length > MAX_BODY) return c.json({ error: "body_too_large", maxLength: MAX_BODY }, 413);
       const note = this.store.createNote(text, body.pinned === true, folderId, kind ?? "note", author(c), Date.now(), crypto.randomUUID());
       if (note === "unknown_folder") return c.json({ error: "unknown_folder" }, 400);
       this.broadcast();
-      return c.json({ note: agentNote(note, true, this.store.liveFolderIds()) }, 201);
+      return c.json({ note: agentNote(note, true, this.store.liveFolderIds()), ...withWarnings(text, note.kind, body.folderId) }, 201);
     });
 
     const update = (c: Context<AppEnv>, patch: NotePatch) => {
@@ -506,12 +519,27 @@ export class Notebook extends DurableObject<Env> {
       if (result === "too_large") return c.json({ error: "body_too_large", maxLength: MAX_BODY }, 413);
       if (result === "in_trash") return c.json({ error: "note_in_trash" }, 409);
       if (result === "unknown_folder") return c.json({ error: "unknown_folder" }, 400);
+      if (result === "conflict") {
+        const current = this.store.getNote(c.req.param("id") ?? "");
+        return c.json({ error: "conflict", note: current && agentNote(current, true, this.store.liveFolderIds()) }, 409);
+      }
       if (this.store.currentRev() !== before) this.broadcast();
-      return c.json({ note: agentNote(result, patch.deleted !== true, this.store.liveFolderIds()) });
+      return c.json({
+        note: agentNote(result, patch.deleted !== true, this.store.liveFolderIds()),
+        ...withWarnings(patch.body ?? patch.append, result.kind, patch.folderId),
+      });
     };
 
     agent.patch("/notes/:id", async (c) => {
-      const body = await readJson<{ body?: unknown; append?: unknown; pinned?: unknown; deleted?: unknown; folderId?: unknown; kind?: unknown }>(c);
+      const body = await readJson<{
+        body?: unknown;
+        append?: unknown;
+        pinned?: unknown;
+        deleted?: unknown;
+        folderId?: unknown;
+        kind?: unknown;
+        baseRev?: unknown;
+      }>(c);
       if (!body) return c.json({ error: "bad_request" }, 400);
       const folderId = body.folderId;
       if (folderId !== undefined && folderId !== null && typeof folderId !== "string") {
@@ -519,6 +547,7 @@ export class Notebook extends DurableObject<Env> {
       }
       const kind = kindParam(body.kind);
       if (kind === "invalid") return c.json({ error: "invalid_kind" }, 400);
+      if (body.baseRev !== undefined && !Number.isInteger(body.baseRev)) return c.json({ error: "invalid_base_rev" }, 400);
       const patch: NotePatch = {
         body: typeof body.body === "string" ? normalizeAgentMarkdown(body.body) : undefined,
         append: typeof body.append === "string" && body.append.trim() ? normalizeAgentMarkdown(body.append) : undefined,
@@ -528,7 +557,7 @@ export class Notebook extends DurableObject<Env> {
         kind,
       };
       if (Object.values(patch).every((v) => v === undefined)) return c.json({ error: "nothing_to_update" }, 400);
-      return update(c, patch);
+      return update(c, { ...patch, baseRev: body.baseRev as number | undefined });
     });
 
     agent.get("/folders", (c) => c.json({ folders: this.store.listFolders() }));
@@ -566,6 +595,12 @@ export class Notebook extends DurableObject<Env> {
     agent.get("/files/:id", serveFile);
 
     agent.post("/files", (c) => storeUpload(c, crypto.randomUUID()));
+
+    agent.post("/preview", async (c) => {
+      const result = await preview(c);
+      if (!result) return c.json({ error: "bad_url" }, 400);
+      return c.json({ ...result, markdown: inspirationBody({ images: [], url: result.url, preview: result, note: "" }) });
+    });
 
     app.route("/api/v1", agent);
     app.route("/api", session);
