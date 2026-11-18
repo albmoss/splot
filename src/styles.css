@@ -3095,6 +3095,14 @@ textarea {
   grid-template-columns: clamp(240px, 20vw, 280px) clamp(340px, 38vw, 620px) minmax(0, 1fr);
 }
 
+[data-layout="wide"][data-board="grid"] .stack {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+[data-layout="wide"][data-sidebar][data-board="grid"] .stack {
+  grid-template-columns: clamp(240px, 20vw, 280px) minmax(0, 1fr);
+}
+
 .board-pinned,
 .board-grid {
   list-style: none;
@@ -3113,8 +3121,13 @@ textarea {
   column-gap: 10px;
 }
 
+[data-layout="wide"] .board-pinned {
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  align-items: start;
+}
+
 [data-layout="wide"] .board-grid {
-  columns: 170px;
+  columns: 200px;
 }
 
 .tile-item {

@@ -616,7 +616,7 @@ function Workspace() {
     });
   };
 
-  const showNote = wide || selectedId !== null;
+  const showNote = selectedId !== null || (wide && !boardMode);
   const moving = moveFor ? all.find((n) => n.id === moveFor) : undefined;
   const renaming = nameDialog?.kind === "rename" ? folders.find((f) => f.id === nameDialog.id) : undefined;
   const folderList = (inSidebar: boolean) => (
@@ -643,7 +643,7 @@ function Workspace() {
       className="app"
       data-layout={wide ? "wide" : "narrow"}
       data-sidebar={sidebar ? "" : undefined}
-      data-board={wide && boardMode ? "" : undefined}
+      data-board={wide && boardMode ? (selectedId === null ? "grid" : "split") : undefined}
     >
       <div className="status-strip" aria-hidden="true" />
       <div className="stack" ref={stack}>
