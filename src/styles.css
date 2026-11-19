@@ -1289,6 +1289,51 @@ textarea {
   display: none;
 }
 
+[data-layout="wide"] .board-pane .list-toolbar {
+  margin-inline-end: 0;
+}
+
+.board-actions {
+  gap: 10px;
+  min-inline-size: 0;
+}
+
+.board-actions .search {
+  flex: 0 1 280px;
+  min-inline-size: 0;
+  margin: 0;
+}
+
+.board-add {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  block-size: 36px;
+  padding: 0 16px 0 12px;
+  border-radius: 18px;
+  background: var(--accent);
+  color: #fff;
+  font-size: 15px;
+  font-weight: 600;
+  transition: transform 140ms var(--ease-out), filter 140ms var(--ease-out);
+}
+
+.board-add svg {
+  inline-size: 18px;
+  block-size: 18px;
+}
+
+.board-add:active {
+  transform: scale(0.96);
+}
+
+@media (hover: hover) {
+  .board-add:hover {
+    filter: brightness(1.1);
+  }
+}
+
 .footer-status {
   display: grid;
   font: var(--text-caption);

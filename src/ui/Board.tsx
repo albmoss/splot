@@ -178,31 +178,30 @@ export function Board(props: BoardProps) {
               </button>
             )}
             <h1 className="large-title">{props.title}</h1>
-            <div className="toolbar-actions">
+            <div className="toolbar-actions board-actions">
+              <label className="search wide-only">
+                <SearchIcon />
+                <input
+                  ref={props.searchRef}
+                  type="search"
+                  placeholder="Szukaj"
+                  value={query}
+                  onChange={(e) => props.onQuery(e.target.value)}
+                  enterKeyHint="search"
+                  autoComplete="off"
+                  aria-label="Szukaj w inspiracjach"
+                />
+              </label>
               <button
                 type="button"
-                className="icon-button wide-only"
-                aria-label="Dodaj inspirację"
-                title="Dodaj"
+                className="board-add wide-only"
                 onClick={(event) => props.onAdd(event.currentTarget.getBoundingClientRect())}
               >
                 <PlusIcon />
+                <span>Dodaj</span>
               </button>
             </div>
           </div>
-          <label className="search wide-only">
-            <SearchIcon />
-            <input
-              ref={props.searchRef}
-              type="search"
-              placeholder="Szukaj"
-              value={query}
-              onChange={(e) => props.onQuery(e.target.value)}
-              enterKeyHint="search"
-              autoComplete="off"
-              aria-label="Szukaj w inspiracjach"
-            />
-          </label>
         </header>
 
         {notes.length === 0 && (

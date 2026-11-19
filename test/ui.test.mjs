@@ -333,7 +333,7 @@ def check_wide_features(page, browser_name):
     assert page.locator('.row[aria-current="true"] .row-progress').inner_text().strip() == "1/2"
 
     page.locator('.folder-row:has-text("Inspiracje")').click()
-    page.click('.board-pane button[aria-label="Dodaj inspirację"]')
+    page.click('.board-pane .board-add')
     page.wait_for_selector('.modal-add[data-open="true"]', timeout=5000)
     page.fill('.modal-add .add-link input', "example.com/styl")
     page.press('.modal-add .add-link input', "Enter")
