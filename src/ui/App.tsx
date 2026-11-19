@@ -1,7 +1,8 @@
 import { useLiveQuery } from "dexie-react-hooks";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { flushSync } from "react-dom";
-import { matchesQuery } from "../../shared/text.ts";
+import { linkKey, linkTargets } from "../../shared/links.ts";
+import { matchesQuery, noteTitle } from "../../shared/text.ts";
 import type { NoteKind } from "../../shared/types.ts";
 import { api } from "../lib/api.ts";
 import { db, type LocalFolder, type LocalNote } from "../lib/db.ts";
@@ -9,7 +10,7 @@ import { dropDraft } from "../lib/draft.ts";
 import { createFolder, deleteFolder, moveToFolder, renameFolder } from "../lib/folders.ts";
 import { plural, statusText } from "../lib/format.ts";
 import { createNote, discardIfEmpty, flushDraft, moveToTrash, restoreFromTrash, setPinned } from "../lib/notes.ts";
-import { sync, useSyncStatus } from "../lib/sync.ts";
+import { sync, usePendingProposals, useSyncStatus } from "../lib/sync.ts";
 import { trace, traceState } from "../lib/trace.ts";
 import { AddInspiration } from "./AddInspiration.tsx";
 import { Board } from "./Board.tsx";
@@ -23,6 +24,7 @@ import { ListFooter, NoteList } from "./NoteList.tsx";
 import { NotePane } from "./NotePane.tsx";
 import { currentNav, parseNav, pushNav, replaceNav, type Nav } from "./nav.ts";
 import { ALL, folderOf, inScope, sameScope, scopeTitle, type Scope } from "./scope.ts";
+import { ProposalsDialog } from "./ProposalsDialog.tsx";
 import { SettingsDialog } from "./SettingsDialog.tsx";
 import { Sticky } from "./Sticky.tsx";
 
@@ -100,6 +102,7 @@ function Workspace() {
   const wide = useMediaQuery(WIDE_QUERY);
   const sidebar = useMediaQuery(SIDEBAR_QUERY);
   const status = useSyncStatus();
+  const proposals = usePendingProposals();
   const all = useLiveQuery(() => db.notes.toArray(), [], [] as LocalNote[]);
   const folderRows = useLiveQuery(() => db.folders.toArray(), [], [] as LocalFolder[]);
   const [scope, setScope] = useState<Scope>(() => {
@@ -111,6 +114,8 @@ function Workspace() {
   const [query, setQuery] = useState("");
   const [historyFor, setHistoryFor] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [proposalsOpen, setProposalsOpen] = useState(false);
+  const closeProposals = useCallback(() => setProposalsOpen(false), []);
   const [confirm, setConfirm] = useState<Confirm | null>(null);
   const [moveFor, setMoveFor] = useState<string | null>(null);
   const [nameDialog, setNameDialog] = useState<NameDialog | null>(null);
@@ -265,6 +270,57 @@ function Workspace() {
     },
     [wide, select],
   );
+
+  const reveal = useCallback(
+    (id: string, home: Scope) => {
+      if (wide && !visible.some((n) => n.id === id)) {
+        flushSync(() => {
+          setQuery("");
+          setScope(home);
+          setScreen("list");
+        });
+        replaceNav({ screen: "list", scope: home });
+      }
+      open(id);
+    },
+    [open, wide, visible],
+  );
+
+  const homeOf = useCallback(
+    (note: LocalNote): Scope => (note.kind === "inspiration" ? { kind: "board" } : { kind: "folder", id: folderOf(note, liveIds) }),
+    [liveIds],
+  );
+
+  const openLink = useCallback(
+    async (title: string, folderId: string | null) => {
+      const key = linkKey(title);
+      const target = all
+        .filter((n) => n.deletedAt === null && linkKey(noteTitle(n.body)) === key)
+        .reduce<LocalNote | undefined>((best, n) => (!best || n.editedAt > best.editedAt ? n : best), undefined);
+      if (target) return reveal(target.id, homeOf(target));
+      const id = await createNote(title.trim(), folderId);
+      justCreated.current = id;
+      reveal(id, { kind: "folder", id: folderId });
+    },
+    [all, reveal, homeOf],
+  );
+
+  const openBacklink = useCallback(
+    (id: string) => {
+      const note = all.find((n) => n.id === id);
+      if (note) reveal(id, homeOf(note));
+    },
+    [all, reveal, homeOf],
+  );
+
+  const backlinks = useMemo(() => {
+    const current = all.find((n) => n.id === selectedId);
+    const key = current ? linkKey(noteTitle(current.body)) : "";
+    if (!key) return [];
+    return all
+      .filter((n) => n.id !== selectedId && n.deletedAt === null && n.body.includes("[") && linkTargets(n.body).includes(key))
+      .map((n) => ({ id: n.id, title: noteTitle(n.body) }));
+  }, [all, selectedId]);
 
   useLayoutEffect(() => {
     if (!wide && selectedId && stack.current) {
@@ -631,6 +687,8 @@ function Workspace() {
       defaultCount={counts.byFolder.get(null) ?? 0}
       trashCount={counts.trash}
       boardCount={counts.board}
+      proposals={proposals}
+      onProposals={() => setProposalsOpen(true)}
       tags={tags}
       onOpen={openScope}
       onSettings={() => setSettingsOpen(true)}
@@ -741,6 +799,9 @@ function Workspace() {
                     replaceNav({ screen: "list", scope: next });
                   });
               }}
+              onLink={(title, folderId) => void openLink(title, folderId)}
+              onOpenNote={openBacklink}
+              backlinks={backlinks}
             />
           </section>
         )}
@@ -757,6 +818,7 @@ function Workspace() {
         }}
       />
       <SettingsDialog open={settingsOpen} onClose={() => setSettingsOpen(false)} onLogout={logout} />
+      <ProposalsDialog open={proposalsOpen} onClose={closeProposals} />
       <MoveDialog
         open={moveFor !== null}
         folders={folders}

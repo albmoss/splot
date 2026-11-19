@@ -10,7 +10,7 @@ import { fullDate } from "../lib/format.ts";
 import { flushDraft } from "../lib/notes.ts";
 import { sync } from "../lib/sync.ts";
 import { addFiles, FileTooLargeError, noteFiles } from "../lib/files.ts";
-import { editorExtensions, IMAGE_OPEN_EVENT, markdownSignature, setEditorKind, TAG_TAP_EVENT, TASK_TOGGLE } from "./editor.ts";
+import { editorExtensions, IMAGE_OPEN_EVENT, LINK_TAP_EVENT, markdownSignature, setEditorKind, TAG_TAP_EVENT, TASK_TOGGLE } from "./editor.ts";
 import {
   BackIcon,
   CheckIcon,
@@ -142,6 +142,9 @@ interface NotePaneProps {
   onPurge: (id: string) => void;
   onHistory: (id: string) => void;
   onTag: (tag: string) => void;
+  onLink?: (title: string, folderId: string | null) => void;
+  onOpenNote?: (id: string) => void;
+  backlinks?: { id: string; title: string }[];
   onCreate?: () => void;
   onCompose?: () => void;
   createLabel?: string | null;
@@ -161,6 +164,9 @@ export function NotePane({
   onPurge,
   onHistory,
   onTag,
+  onLink,
+  onOpenNote,
+  backlinks,
   onCreate,
   onCompose,
   createLabel,
@@ -263,15 +269,25 @@ export function NotePane({
 
   const onTagRef = useRef(onTag);
   onTagRef.current = onTag;
+  const onLinkRef = useRef(onLink);
+  onLinkRef.current = onLink;
+  const folderRef = useRef<string | null>(null);
+  folderRef.current = note?.folderId ?? null;
   useEffect(() => {
     if (!editor || editor.isDestroyed) return;
     const dom = editor.view.dom;
     const onTagTap = (event: Event) => onTagRef.current((event as CustomEvent<string>).detail);
+    const onLinkTap = (event: Event) => {
+      flush();
+      onLinkRef.current?.((event as CustomEvent<string>).detail, folderRef.current);
+    };
     const onImage = (event: Event) => setViewer((event as CustomEvent<{ src: string; alt: string }>).detail);
     dom.addEventListener(TAG_TAP_EVENT, onTagTap);
+    dom.addEventListener(LINK_TAP_EVENT, onLinkTap);
     dom.addEventListener(IMAGE_OPEN_EVENT, onImage);
     return () => {
       dom.removeEventListener(TAG_TAP_EVENT, onTagTap);
+      dom.removeEventListener(LINK_TAP_EVENT, onLinkTap);
       dom.removeEventListener(IMAGE_OPEN_EVENT, onImage);
     };
   }, [editor]);
@@ -569,6 +585,20 @@ export function NotePane({
           </div>
         )}
         <EditorContent editor={editor} className="note-content" />
+        {!trash && !sticky && backlinks && backlinks.length > 0 && (
+          <nav className="backlinks" aria-label="Wspomniane w">
+            <h2 className="backlinks-label">Wspomniane w</h2>
+            <ul>
+              {backlinks.map((link) => (
+                <li key={link.id}>
+                  <button type="button" className="backlink" onClick={() => onOpenNote?.(link.id)}>
+                    {link.title || "Bez tytułu"}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </nav>
+        )}
         {!trash && <TableControls editor={editor} scroller={scrollEl} />}
       </div>
       {!trash && !sticky && <FormatBar editor={editor} disabled={locked} variant="dock" onAttach={attach} />}

@@ -147,6 +147,26 @@ export const DAY_MS = 86_400_000;
 export const MAX_BODY = 1_000_000;
 export const MAX_QUERY = 200;
 
+export function appendBlock(body: string, addition: string): string {
+  return body.replace(/\s+$/, "") + (body.trim() ? "\n\n" : "") + addition;
+}
+
+export interface Replacement {
+  old: string;
+  new: string;
+}
+
+export function applyReplacements(body: string, edits: Replacement[]): string | { error: "replace_not_found" | "replace_ambiguous"; index: number } {
+  let text = body;
+  for (const [index, edit] of edits.entries()) {
+    const at = edit.old ? text.indexOf(edit.old) : -1;
+    if (at < 0) return { error: "replace_not_found", index };
+    if (text.indexOf(edit.old, at + 1) >= 0) return { error: "replace_ambiguous", index };
+    text = text.slice(0, at) + edit.new + text.slice(at + edit.old.length);
+  }
+  return text;
+}
+
 function normalizeForSearch(text: string): string {
   return text.normalize("NFD").replace(/\p{M}/gu, "").replace(/ł/g, "l").replace(/Ł/g, "L").toLowerCase();
 }
@@ -163,4 +183,23 @@ export function matchingLine(body: string, query: string): string {
   if (!term) return lines[1] ?? "";
   const hit = lines.slice(1).find((line) => normalizeForSearch(line).includes(term));
   return (hit ?? lines[1] ?? "").slice(0, 200);
+}
+
+export function matchingLines(body: string, query: string, max = 2, width = 160): string[] {
+  const terms = normalizeForSearch(query.slice(0, MAX_QUERY)).split(/\s+/).filter(Boolean);
+  const lines = plainLines(body).slice(1);
+  const scored = lines
+    .map((line, index) => {
+      const plain = normalizeForSearch(line);
+      return { line, index, plain, score: terms.filter((term) => plain.includes(term)).length };
+    })
+    .filter((entry) => entry.score > 0);
+  const best = scored.sort((a, b) => b.score - a.score || a.index - b.index).slice(0, max).sort((a, b) => a.index - b.index);
+  if (!best.length) return lines[0] ? [lines[0].slice(0, width)] : [];
+  return best.map(({ line, plain }) => {
+    if (line.length <= width) return line;
+    const at = Math.max(0, Math.min(...terms.map((term) => plain.indexOf(term)).filter((i) => i >= 0)) - Math.floor(width / 3));
+    const start = Math.min(at, line.length - width);
+    return `${start > 0 ? "…" : ""}${line.slice(start, start + width).trim()}${start + width < line.length ? "…" : ""}`;
+  });
 }

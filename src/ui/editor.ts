@@ -9,6 +9,7 @@ import { Decoration, DecorationSet, type EditorView } from "@tiptap/pm/view";
 import type { Node as PMNode } from "@tiptap/pm/model";
 import StarterKit from "@tiptap/starter-kit";
 
+import { keepLinksUnescaped, LINK_RE } from "../../shared/links.ts";
 import { TAG_RE } from "../../shared/text.ts";
 import type { NoteKind } from "../../shared/types.ts";
 import { cachedFileUrl, fileId, resolveFileUrl } from "../lib/files.ts";
@@ -59,6 +60,7 @@ const QuietTasks = Extension.create({
 });
 
 export const TAG_TAP_EVENT = "notetagtap";
+export const LINK_TAP_EVENT = "notelinktap";
 export const IMAGE_OPEN_EVENT = "noteimageopen";
 
 const NoteImage = Image.extend({
@@ -115,6 +117,12 @@ const TapTargets = Extension.create({
             if (!(event.metaKey || event.ctrlKey || !focusedBeforeTap)) return false;
             const target = event.target as HTMLElement | null;
             if (openImage(view, target)) return true;
+            const wiki = target?.closest<HTMLElement>(".wiki-link")?.dataset.link;
+            if (wiki) {
+              (view.dom as HTMLElement).blur();
+              view.dom.dispatchEvent(new CustomEvent(LINK_TAP_EVENT, { detail: wiki }));
+              return true;
+            }
             const tag = target?.closest(".tag-mark")?.textContent;
             if (tag) {
               (view.dom as HTMLElement).blur();
@@ -142,6 +150,13 @@ function tagDecorations(doc: PMNode): DecorationSet {
       const from = pos + (match.index ?? 0);
       decorations.push(Decoration.inline(from, from + match[0].length, { class: "tag-mark" }));
     }
+    for (const match of node.text.matchAll(LINK_RE)) {
+      const from = pos + (match.index ?? 0);
+      const to = from + match[0].length;
+      decorations.push(Decoration.inline(from, to, { class: "wiki-link", "data-link": match[1].trim() }));
+      decorations.push(Decoration.inline(from, from + 2, { class: "wiki-bracket" }));
+      decorations.push(Decoration.inline(to - 2, to, { class: "wiki-bracket" }));
+    }
   });
   return DecorationSet.create(doc, decorations);
 }
@@ -160,6 +175,14 @@ const TagHighlight = Extension.create({
         props: { decorations: (state) => key.getState(state) },
       }),
     ];
+  },
+});
+
+const LinkSafeMarkdown = Markdown.extend({
+  onBeforeCreate(event) {
+    this.parent?.(event);
+    const manager = this.editor.markdown as unknown as { escapeMarkdownSyntax?: (text: string) => string } | undefined;
+    if (manager?.escapeMarkdownSyntax) manager.escapeMarkdownSyntax = keepLinksUnescaped(manager.escapeMarkdownSyntax.bind(manager));
   },
 });
 
@@ -212,7 +235,7 @@ export function editorExtensions(placeholder: string): AnyExtension[] {
       },
     }),
     NoteKindMode,
-    Markdown,
+    LinkSafeMarkdown,
     TagHighlight,
     QuietTasks,
     TapTargets,

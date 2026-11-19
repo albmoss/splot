@@ -1153,6 +1153,16 @@ textarea {
   color: light-dark(#636366, #aeaeb2);
 }
 
+[data-layout="wide"] [data-tone="review"] .folder-icon {
+  background: color-mix(in srgb, #ff9f0a 22%, transparent);
+  color: light-dark(#c93400, #ff9f0a);
+}
+
+[data-tone="review"] .folder-count {
+  color: light-dark(#c93400, #ff9f0a);
+  font-weight: 600;
+}
+
 [data-layout="wide"] .folder-pane .toolbar-actions .icon-button,
 [data-layout="wide"] .format-toolbar > .icon-button:not([aria-pressed="true"]) {
   color: var(--tool);
@@ -2274,6 +2284,52 @@ textarea {
   font-weight: 500;
 }
 
+.note-editor .wiki-link {
+  color: var(--accent);
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--accent) 40%, transparent);
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.note-editor .wiki-bracket {
+  opacity: 0.45;
+}
+
+.backlinks {
+  margin-block: 28px 24px;
+  padding-block-start: 12px;
+  border-block-start: 0.5px solid var(--separator);
+}
+
+.backlinks-label {
+  margin: 0 0 8px;
+  color: var(--muted);
+  font: var(--text-footnote);
+  font-weight: 600;
+}
+
+.backlinks ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.backlink {
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: var(--fill);
+  color: var(--accent);
+  font-size: 15px;
+}
+
+.backlink:active {
+  background: var(--pressed);
+}
+
 .note-editor ul[data-type="taskList"] {
   list-style: none;
   padding-inline-start: 0;
@@ -2673,6 +2729,100 @@ textarea {
   inline-size: min(920px, calc(100vw - 24px));
 }
 
+.modal-proposals {
+  inline-size: min(640px, calc(100vw - 24px));
+  background: var(--sheet-bg);
+}
+
+.modal-proposals .modal-body {
+  padding: 0 16px calc(20px + var(--safe-bottom));
+}
+
+.proposal-list {
+  display: grid;
+  gap: 12px;
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.proposal {
+  padding: 12px 8px 4px 16px;
+  border-radius: 22px;
+  background: var(--sheet-card);
+}
+
+.proposal-meta {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.proposal-title {
+  margin-block: 2px 8px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.diff {
+  max-block-size: 40dvh;
+  overflow: auto;
+  margin-inline-end: 8px;
+  border-radius: 10px;
+  background: var(--fill);
+  font: 13px/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+.diff-line {
+  padding: 1px 10px 1px 22px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  text-indent: -12px;
+}
+
+.diff-add {
+  background: color-mix(in srgb, #34c759 18%, transparent);
+}
+
+.diff-add::before {
+  content: "+ ";
+  color: light-dark(#248a3d, #30d158);
+}
+
+.diff-del {
+  background: color-mix(in srgb, var(--danger) 14%, transparent);
+  text-decoration: line-through;
+  text-decoration-color: color-mix(in srgb, var(--danger) 50%, transparent);
+}
+
+.diff-del::before {
+  content: "− ";
+  color: var(--danger);
+}
+
+.diff-same {
+  color: var(--muted);
+}
+
+.diff-same::before {
+  content: "  ";
+}
+
+.diff-gap {
+  padding-inline: 10px;
+  color: var(--muted);
+}
+
+.proposal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 4px;
+  padding-block: 4px;
+}
+
+.proposal-all {
+  margin-block-start: 12px;
+}
+
 .history {
   display: grid;
   grid-template-columns: minmax(200px, 260px) 1fr;
@@ -2973,6 +3123,18 @@ textarea {
   transform: translateX(100%);
 }
 
+.segmented[data-count="3"] {
+  grid-template-columns: repeat(3, 1fr);
+}
+
+.segmented[data-count="3"]::before {
+  inline-size: calc((100% - 6px) / 3);
+}
+
+.segmented[data-count="3"][data-index="2"]::before {
+  transform: translateX(200%);
+}
+
 .segmented button {
   position: relative;
   z-index: 1;
@@ -3002,8 +3164,16 @@ textarea {
   display: grid;
   grid-template-columns: 1fr auto;
   align-items: center;
-  gap: 3px 12px;
-  padding: 11px 8px 11px 16px;
+  gap: 0 12px;
+  padding: 0 8px 0 0;
+}
+
+.token-head {
+  display: grid;
+  gap: 3px;
+  min-inline-size: 0;
+  padding: 11px 0 11px 16px;
+  text-align: start;
 }
 
 .token-name {
@@ -3013,16 +3183,37 @@ textarea {
 }
 
 .token-meta {
-  grid-column: 1;
   min-inline-size: 0;
   color: var(--muted);
   font-size: 13px;
   line-height: 1.35;
 }
 
-.token-list .text-button {
-  grid-row: 1 / span 2;
-  grid-column: 2;
+.token-access {
+  grid-column: 1 / -1;
+  margin-inline-end: -8px;
+}
+
+.token-access > * {
+  background: linear-gradient(var(--separator), var(--separator)) 16px 0 / calc(100% - 16px) 0.5px no-repeat;
+}
+
+.access-folder {
+  padding-inline-start: 32px;
+  font-size: 15px;
+}
+
+.access-approval {
+  padding-inline-end: 12px;
+}
+
+.access-approval .segmented {
+  inline-size: auto;
+  flex: 0 1 230px;
+}
+
+.settings-hint-gap {
+  margin-block-end: 14px;
 }
 
 @keyframes secret-in {

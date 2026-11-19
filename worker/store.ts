@@ -1,16 +1,24 @@
-import { DAY_MS, extractTags, matchesQuery, MAX_BODY, MAX_QUERY, TRASH_DAYS } from "../shared/text.ts";
+import { linkKey, linkTargets } from "../shared/links.ts";
+import { mergeText } from "../shared/merge.ts";
+import { redactSecrets } from "../shared/secrets.ts";
+import { appendBlock, DAY_MS, extractTags, matchesQuery, MAX_BODY, MAX_QUERY, noteTitle, TRASH_DAYS } from "../shared/text.ts";
 import {
   isNoteKind,
   MAX_FOLDER_NAME,
   type ApiTokenInfo,
+  type ApprovalMode,
   type FolderChange,
   type FolderRecord,
   type NoteChange,
   type NoteKind,
   type NoteRecord,
   type NoteVersion,
+  type Proposal,
+  type ProposalAction,
+  type ProposalStatus,
   type SyncRequest,
   type SyncResponse,
+  type TokenAccess,
   type TokenScope,
   type VersionReason,
 } from "../shared/types.ts";
@@ -91,7 +99,26 @@ const SCHEMA = [
     count INTEGER NOT NULL,
     PRIMARY KEY (month, kind)
   )`,
+  `CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS proposals (
+    id TEXT PRIMARY KEY,
+    token_id TEXT NOT NULL,
+    token_name TEXT NOT NULL,
+    note_id TEXT NOT NULL,
+    action TEXT NOT NULL,
+    payload TEXT NOT NULL,
+    base_body TEXT NOT NULL,
+    base_rev INTEGER NOT NULL,
+    created_at INTEGER NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending',
+    decided_at INTEGER
+  )`,
+  `CREATE INDEX IF NOT EXISTS proposals_status ON proposals (status, created_at)`,
 ];
+
+export const HIDDEN_TAG = "prywatne";
+const DEFAULT_FOLDER_SQL =
+  "(folder_id IS NULL OR NOT EXISTS (SELECT 1 FROM folders WHERE folders.id = notes.folder_id AND folders.deleted_at IS NULL))";
 
 export const SNAPSHOT_GAP_MS = 10 * 60_000;
 export const FILE_ORPHAN_GRACE_MS = DAY_MS;
@@ -156,6 +183,53 @@ interface TokenRow {
   scope: TokenScope;
   created_at: number;
   last_used_at: number | null;
+  folders: string | null;
+  board: number;
+  approval: ApprovalMode;
+}
+
+const TOKEN_COLUMNS = "id, name, scope, created_at, last_used_at, folders, board, approval";
+
+function toToken(row: TokenRow, lastUsedAt = row.last_used_at): ApiTokenInfo {
+  return {
+    id: row.id,
+    name: row.name,
+    scope: row.scope,
+    folders: row.folders === null ? null : (JSON.parse(row.folders) as (string | null)[]),
+    board: row.board === 1,
+    approval: row.approval,
+    createdAt: row.created_at,
+    lastUsedAt,
+  };
+}
+
+interface ProposalRow {
+  id: string;
+  token_id: string;
+  token_name: string;
+  note_id: string;
+  action: ProposalAction;
+  payload: string;
+  base_body: string;
+  base_rev: number;
+  created_at: number;
+  status: ProposalStatus;
+}
+
+export interface ProposalPayload {
+  body?: string;
+  pinned?: boolean;
+  deleted?: boolean;
+  folderId?: string | null;
+  kind?: NoteKind;
+}
+
+export interface AgentProposal {
+  id: string;
+  noteId: string;
+  action: ProposalAction;
+  status: ProposalStatus;
+  createdAt: number;
 }
 
 export interface NoteQuery {
@@ -165,6 +239,7 @@ export interface NoteQuery {
   limit?: number;
   folder?: string | null;
   kind?: NoteKind;
+  redact?: boolean;
 }
 
 export interface NotePatch {
@@ -260,6 +335,10 @@ export class Store {
     const columns = new Set(sql.all<{ name: string }>("PRAGMA table_info(notes)").map((column) => column.name));
     if (!columns.has("folder_id")) sql.run("ALTER TABLE notes ADD COLUMN folder_id TEXT");
     if (!columns.has("kind")) sql.run("ALTER TABLE notes ADD COLUMN kind TEXT NOT NULL DEFAULT 'note'");
+    const tokenColumns = new Set(sql.all<{ name: string }>("PRAGMA table_info(api_tokens)").map((column) => column.name));
+    if (!tokenColumns.has("folders")) sql.run("ALTER TABLE api_tokens ADD COLUMN folders TEXT");
+    if (!tokenColumns.has("board")) sql.run("ALTER TABLE api_tokens ADD COLUMN board INTEGER NOT NULL DEFAULT 1");
+    if (!tokenColumns.has("approval")) sql.run("ALTER TABLE api_tokens ADD COLUMN approval TEXT NOT NULL DEFAULT 'none'");
   }
 
   currentRev(): number {
@@ -458,12 +537,42 @@ export class Store {
     });
   }
 
-  getNote(id: string): NoteRecord | null {
-    const row = this.row(id);
+  private scopeWhere(access: TokenAccess | undefined, params: unknown[]): string {
+    if (!access) return "1";
+    const parts = [`NOT EXISTS (SELECT 1 FROM json_each(notes.tags) WHERE value = '${HIDDEN_TAG}')`];
+    if (access.folders === null) {
+      if (!access.board) parts.push("kind != 'inspiration'");
+    } else {
+      const ids = access.folders.filter((f): f is string => f !== null);
+      const folder: string[] = [];
+      if (ids.length) {
+        folder.push(`folder_id IN (${ids.map(() => "?").join(", ")})`);
+        params.push(...ids);
+      }
+      if (access.folders.includes(null)) folder.push(DEFAULT_FOLDER_SQL);
+      parts.push(`(${access.board ? "kind = 'inspiration'" : "0"} OR (kind != 'inspiration' AND (${folder.join(" OR ") || "0"})))`);
+    }
+    return parts.join(" AND ");
+  }
+
+  getNote(id: string, access?: TokenAccess): NoteRecord | null {
+    const params: unknown[] = [id];
+    const scope = this.scopeWhere(access, params);
+    const row = this.sql.all<NoteRow>(`SELECT * FROM notes WHERE id = ? AND ${scope}`, ...params)[0];
     return row ? toRecord(row) : null;
   }
 
-  listNotes(query: NoteQuery = {}): NoteRecord[] | "unknown_folder" {
+  resolveNoteId(ref: string, access?: TokenAccess): string | "not_found" | "ambiguous" {
+    const id = ref.trim().toLowerCase();
+    if (!/^[0-9a-f-]{6,36}$/.test(id)) return "not_found";
+    const params: unknown[] = [`${id}%`];
+    const scope = this.scopeWhere(access, params);
+    const rows = this.sql.all<{ id: string }>(`SELECT id FROM notes WHERE id LIKE ? AND ${scope} LIMIT 2`, ...params);
+    if (rows.length === 0) return "not_found";
+    return rows.length > 1 ? "ambiguous" : rows[0].id;
+  }
+
+  listNotes(query: NoteQuery = {}, access?: TokenAccess): NoteRecord[] | "unknown_folder" {
     if (typeof query.folder === "string" && !this.isLiveFolder(query.folder)) return "unknown_folder";
     const limit = Math.min(Math.max(Math.trunc(query.limit ?? 100) || 100, 1), 500);
     const tag = query.tag?.replace(/^#/, "").toLowerCase().slice(0, MAX_QUERY);
@@ -475,9 +584,7 @@ export class Store {
       params.push(tag);
     }
     if (query.folder === null) {
-      where.push(
-        "kind != 'inspiration' AND (folder_id IS NULL OR NOT EXISTS (SELECT 1 FROM folders WHERE folders.id = notes.folder_id AND folders.deleted_at IS NULL))",
-      );
+      where.push(`kind != 'inspiration' AND ${DEFAULT_FOLDER_SQL}`);
     } else if (query.folder !== undefined) {
       where.push("folder_id = ?");
       params.push(query.folder);
@@ -486,6 +593,7 @@ export class Store {
       where.push("kind = ?");
       params.push(query.kind);
     }
+    where.push(this.scopeWhere(access, params));
     const order = `ORDER BY pinned DESC, edited_at DESC`;
     if (!q) {
       return this.sql
@@ -496,28 +604,78 @@ export class Store {
     const notes: NoteRecord[] = [];
     for (const { id } of ids) {
       const row = this.row(id);
-      if (row && matchesQuery(row.body, q)) notes.push(toRecord(row));
+      if (row && matchesQuery(query.redact ? redactSecrets(row.body) : row.body, q)) notes.push(toRecord(row));
       if (notes.length >= limit) break;
     }
     return notes;
   }
 
-  listTags(): { tag: string; count: number }[] {
+  backlinks(title: string, access?: TokenAccess): NoteRecord[] {
+    const key = linkKey(title);
+    if (!key) return [];
+    const params: unknown[] = [];
+    const scope = this.scopeWhere(access, params);
+    return this.sql
+      .all<NoteRow>(
+        `SELECT * FROM notes WHERE deleted_at IS NULL AND (instr(body, '[[') > 0 OR instr(body, '\\[\\[') > 0) AND ${scope} ORDER BY edited_at DESC`,
+        ...params,
+      )
+      .filter((row) => linkTargets(row.body).includes(key))
+      .map(toRecord);
+  }
+
+  listTags(access?: TokenAccess): { tag: string; count: number }[] {
+    const params: unknown[] = [];
+    const scope = this.scopeWhere(access, params);
     return this.sql.all<{ tag: string; count: number }>(
       `SELECT j.value AS tag, COUNT(*) AS count FROM notes, json_each(notes.tags) AS j
-       WHERE notes.deleted_at IS NULL GROUP BY j.value ORDER BY j.value`,
+       WHERE notes.deleted_at IS NULL AND ${scope} GROUP BY j.value ORDER BY j.value`,
+      ...params,
     );
   }
 
-  listFolders(): FolderSummary[] {
-    return this.sql.all<FolderSummary>(
-      `SELECT f.id, f.name, (SELECT COUNT(*) FROM notes WHERE notes.folder_id = f.id AND notes.deleted_at IS NULL) AS count
+  listFolders(access?: TokenAccess): FolderSummary[] {
+    const params: unknown[] = [];
+    const scope = this.scopeWhere(access, params);
+    const folders = this.sql.all<FolderSummary>(
+      `SELECT f.id, f.name, (SELECT COUNT(*) FROM notes WHERE notes.folder_id = f.id AND notes.deleted_at IS NULL AND ${scope}) AS count
        FROM folders AS f WHERE f.deleted_at IS NULL ORDER BY f.created_at, f.id`,
+      ...params,
     );
+    return access?.folders ? folders.filter((f) => access.folders?.includes(f.id)) : folders;
   }
 
   liveFolderIds(): Set<string> {
     return new Set(this.sql.all<{ id: string }>("SELECT id FROM folders WHERE deleted_at IS NULL").map((r) => r.id));
+  }
+
+  folderNames(): Map<string, string> {
+    return new Map(this.sql.all<{ id: string; name: string }>("SELECT id, name FROM folders WHERE deleted_at IS NULL").map((r) => [r.id, r.name]));
+  }
+
+  resolveFolder(ref: string): string | "unknown_folder" | "ambiguous" {
+    const value = ref.trim();
+    const exact = this.sql.all<{ id: string }>("SELECT id FROM folders WHERE deleted_at IS NULL AND id = ?", value);
+    if (exact.length) return exact[0].id;
+    const lower = value.toLowerCase();
+    const matches = [...this.folderNames()].filter(
+      ([id, name]) => name.toLowerCase() === lower || (lower.length >= 6 && /^[0-9a-f-]+$/.test(lower) && id.startsWith(lower)),
+    );
+    if (matches.length === 0) return "unknown_folder";
+    return matches.length > 1 ? "ambiguous" : matches[0][0];
+  }
+
+  inScope(kind: NoteKind, folderId: string | null, access: TokenAccess): boolean {
+    if (kind === "inspiration") return access.board;
+    if (access.folders === null) return true;
+    if (folderId !== null && this.isLiveFolder(folderId)) return access.folders.includes(folderId);
+    return access.folders.includes(null);
+  }
+
+  fileVisible(fileId: string, access: TokenAccess): boolean {
+    const params: unknown[] = [fileId];
+    const scope = this.scopeWhere(access, params);
+    return this.sql.all(`SELECT 1 FROM notes WHERE deleted_at IS NULL AND instr(body, ?) > 0 AND ${scope} LIMIT 1`, ...params).length > 0;
   }
 
   private isLiveFolder(id: string): boolean {
@@ -572,9 +730,7 @@ export class Store {
       if (kind !== "inspiration" && typeof patch.folderId === "string" && !this.isLiveFolder(patch.folderId)) return "unknown_folder";
       let body = existing.body;
       if (typeof patch.body === "string") body = patch.body;
-      if (typeof patch.append === "string" && patch.append) {
-        body = body.replace(/\s+$/, "") + (body.trim() ? "\n\n" : "") + patch.append;
-      }
+      if (typeof patch.append === "string" && patch.append) body = appendBlock(body, patch.append);
       if (body.length > MAX_BODY) return "too_large";
       const bodyChanged = body !== existing.body;
       const deletedAt =
@@ -743,42 +899,143 @@ export class Store {
     return out;
   }
 
-  createToken(id: string, name: string, scope: TokenScope, tokenHash: string, now: number): ApiTokenInfo {
+  createToken(
+    id: string,
+    name: string,
+    scope: TokenScope,
+    tokenHash: string,
+    now: number,
+    access: TokenAccess = { folders: null, board: true },
+    approval: ApprovalMode = "none",
+  ): ApiTokenInfo {
     this.sql.run(
-      "INSERT INTO api_tokens (id, name, token_hash, scope, created_at) VALUES (?, ?, ?, ?, ?)",
+      "INSERT INTO api_tokens (id, name, token_hash, scope, created_at, folders, board, approval) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
       id,
       name,
       tokenHash,
       scope,
       now,
+      access.folders === null ? null : JSON.stringify(access.folders),
+      access.board ? 1 : 0,
+      approval,
     );
-    return { id, name, scope, createdAt: now, lastUsedAt: null };
+    return { id, name, scope, ...access, approval, createdAt: now, lastUsedAt: null };
+  }
+
+  updateToken(id: string, change: Partial<TokenAccess> & { scope?: TokenScope; approval?: ApprovalMode }): ApiTokenInfo | null {
+    const row = this.sql.all<TokenRow>(`SELECT ${TOKEN_COLUMNS} FROM api_tokens WHERE id = ? AND revoked_at IS NULL`, id)[0];
+    if (!row) return null;
+    const folders = change.folders === undefined ? row.folders : change.folders === null ? null : JSON.stringify(change.folders);
+    const board = change.board === undefined ? row.board : change.board ? 1 : 0;
+    const scope = change.scope ?? row.scope;
+    const approval = change.approval ?? row.approval;
+    this.sql.run("UPDATE api_tokens SET folders = ?, board = ?, scope = ?, approval = ? WHERE id = ?", folders, board, scope, approval, id);
+    return toToken({ ...row, folders, board, scope, approval });
   }
 
   listTokens(): ApiTokenInfo[] {
     return this.sql
-      .all<TokenRow>(
-        "SELECT id, name, scope, created_at, last_used_at FROM api_tokens WHERE revoked_at IS NULL ORDER BY created_at DESC",
-      )
-      .map((r) => ({ id: r.id, name: r.name, scope: r.scope, createdAt: r.created_at, lastUsedAt: r.last_used_at }));
+      .all<TokenRow>(`SELECT ${TOKEN_COLUMNS} FROM api_tokens WHERE revoked_at IS NULL ORDER BY created_at DESC`)
+      .map((r) => toToken(r));
   }
 
   findToken(tokenHash: string, now: number): ApiTokenInfo | null {
-    const row = this.sql.all<TokenRow>(
-      "SELECT id, name, scope, created_at, last_used_at FROM api_tokens WHERE token_hash = ? AND revoked_at IS NULL",
-      tokenHash,
-    )[0];
+    const row = this.sql.all<TokenRow>(`SELECT ${TOKEN_COLUMNS} FROM api_tokens WHERE token_hash = ? AND revoked_at IS NULL`, tokenHash)[0];
     if (!row) return null;
     if (!row.last_used_at || now - row.last_used_at > 60_000) {
       this.sql.run("UPDATE api_tokens SET last_used_at = ? WHERE id = ?", now, row.id);
     }
-    return { id: row.id, name: row.name, scope: row.scope, createdAt: row.created_at, lastUsedAt: now };
+    return toToken(row, now);
   }
 
   revokeToken(id: string, now: number): boolean {
     const exists = this.sql.all("SELECT 1 FROM api_tokens WHERE id = ? AND revoked_at IS NULL", id).length > 0;
     if (exists) this.sql.run("UPDATE api_tokens SET revoked_at = ? WHERE id = ?", now, id);
     return exists;
+  }
+
+  setting(key: string): string | null {
+    return this.sql.all<{ value: string }>("SELECT value FROM settings WHERE key = ?", key)[0]?.value ?? null;
+  }
+
+  setSetting(key: string, value: string) {
+    this.sql.run("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value", key, value);
+  }
+
+  addProposal(
+    token: ApiTokenInfo,
+    noteId: string,
+    action: ProposalAction,
+    payload: ProposalPayload,
+    base: { body: string; rev: number },
+    now: number,
+    id: string,
+  ): AgentProposal {
+    this.sql.run(
+      `INSERT INTO proposals (id, token_id, token_name, note_id, action, payload, base_body, base_rev, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      id,
+      token.id,
+      token.name,
+      noteId,
+      action,
+      JSON.stringify(payload),
+      base.body,
+      base.rev,
+      now,
+    );
+    return { id, noteId, action, status: "pending", createdAt: now };
+  }
+
+  pendingProposalCount(): number {
+    return this.sql.all<{ n: number }>("SELECT COUNT(*) AS n FROM proposals WHERE status = 'pending'")[0]?.n ?? 0;
+  }
+
+  pendingProposals(): Proposal[] {
+    return this.sql.all<ProposalRow>("SELECT * FROM proposals WHERE status = 'pending' ORDER BY created_at").map((row) => {
+      const payload = JSON.parse(row.payload) as ProposalPayload;
+      const after = row.action === "delete" ? null : (payload.body ?? row.base_body);
+      return {
+        id: row.id,
+        tokenName: row.token_name,
+        noteId: row.note_id,
+        action: row.action,
+        title: noteTitle(after ?? row.base_body),
+        before: row.base_body,
+        after,
+        createdAt: row.created_at,
+        status: row.status,
+      };
+    });
+  }
+
+  tokenProposals(tokenId: string): AgentProposal[] {
+    return this.sql
+      .all<ProposalRow>("SELECT * FROM proposals WHERE token_id = ? ORDER BY created_at DESC LIMIT 50", tokenId)
+      .map((row) => ({ id: row.id, noteId: row.note_id, action: row.action, status: row.status, createdAt: row.created_at }));
+  }
+
+  decideProposal(id: string, accept: boolean, now: number): NoteRecord | "rejected" | "not_found" | "failed" {
+    const row = this.sql.all<ProposalRow>("SELECT * FROM proposals WHERE id = ? AND status = 'pending'", id)[0];
+    if (!row) return "not_found";
+    const close = (status: ProposalStatus) => this.sql.run("UPDATE proposals SET status = ?, decided_at = ? WHERE id = ?", status, now, id);
+    if (!accept) {
+      close("rejected");
+      return "rejected";
+    }
+    const payload = JSON.parse(row.payload) as ProposalPayload;
+    const author = `agent:${row.token_name}`;
+    const current = this.row(row.note_id);
+    let result: NoteRecord | string = "not_found";
+    if (row.action === "create") {
+      result = this.createNote(payload.body ?? "", payload.pinned === true, payload.folderId ?? null, payload.kind ?? "note", author, now, row.note_id);
+    } else if (current) {
+      const body =
+        payload.body === undefined || current.rev === row.base_rev ? payload.body : mergeText(row.base_body, payload.body, current.body);
+      result = this.updateNote(row.note_id, { ...payload, body, deleted: row.action === "delete" ? true : payload.deleted }, author, now);
+    }
+    close(typeof result === "string" ? "rejected" : "accepted");
+    return typeof result === "string" ? "failed" : result;
   }
 
   createSession(idHash: string, device: string, now: number) {

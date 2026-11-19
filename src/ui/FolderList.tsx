@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { ContextMenu, menuOnContext, placeMenu, type MenuState } from "./ContextMenu.tsx";
-import { BoardIcon, CheckIcon, ChevronIcon, FolderIcon, FolderPlusIcon, RenameIcon, SettingsIcon, TrashIcon } from "./icons.tsx";
+import { BoardIcon, CheckIcon, ChevronIcon, FolderIcon, FolderPlusIcon, InboxIcon, RenameIcon, SettingsIcon, TrashIcon } from "./icons.tsx";
 import { sameScope, type Scope } from "./scope.ts";
 
 export interface FolderItem {
@@ -18,7 +18,9 @@ interface FolderListProps {
   defaultCount: number;
   trashCount: number;
   boardCount: number;
+  proposals: number;
   tags: string[];
+  onProposals: () => void;
   onOpen: (scope: Scope) => void;
   onSettings: () => void;
   onCreate: () => void;
@@ -31,7 +33,7 @@ interface RowProps {
   name: string;
   count: number;
   current: boolean;
-  tone?: "board" | "trash";
+  tone?: "board" | "trash" | "review";
   onClick: () => void;
   onDelete?: () => void;
   onMenu?: (x: number, y: number) => void;
@@ -92,6 +94,13 @@ export function FolderList(props: FolderListProps) {
         </div>
       </header>
 
+      {props.proposals > 0 && (
+        <section className="group">
+          <ul className="card folder-card">
+            <FolderRow icon={<InboxIcon />} name="Do akceptacji" count={props.proposals} tone="review" current={false} onClick={props.onProposals} />
+          </ul>
+        </section>
+      )}
       <section className="group">
         <ul className="card folder-card">
           {folders.length > 0 && (

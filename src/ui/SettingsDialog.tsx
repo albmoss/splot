@@ -1,6 +1,8 @@
+import { useLiveQuery } from "dexie-react-hooks";
 import { useEffect, useState, type FormEvent } from "react";
-import type { ApiTokenInfo, FileUsage, TokenScope } from "../../shared/types.ts";
-import { api } from "../lib/api.ts";
+import type { ApiTokenInfo, ApprovalMode, AppSettings, FileUsage, TokenScope } from "../../shared/types.ts";
+import { api, type TokenSettings } from "../lib/api.ts";
+import { db } from "../lib/db.ts";
 import { fileSize, fullDate, plural } from "../lib/format.ts";
 import { applyPwaUpdate, checkPwaUpdate, usePwaUpdate } from "../lib/pwa.ts";
 import { sync, useSyncStatus } from "../lib/sync.ts";
@@ -22,12 +24,105 @@ const SCOPES: { value: TokenScope; label: string }[] = [
   { value: "read", label: "Tylko odczyt" },
 ];
 
+const APPROVALS: { value: ApprovalMode; label: string }[] = [
+  { value: "none", label: "Bez" },
+  { value: "edits", label: "Edycje" },
+  { value: "all", label: "Wszystko" },
+];
+
+const NEW_TOKEN: TokenSettings = { scope: "read_write", folders: null, board: true, approval: "none" };
+
+type FolderOption = { id: string | null; name: string };
+
+function Segmented<T extends string>({
+  label,
+  options,
+  value,
+  onChange,
+}: {
+  label: string;
+  options: { value: T; label: string }[];
+  value: T;
+  onChange: (value: T) => void;
+}) {
+  return (
+    <div
+      className="segmented"
+      role="radiogroup"
+      aria-label={label}
+      data-count={options.length}
+      data-index={options.findIndex((o) => o.value === value)}
+    >
+      {options.map((option) => (
+        <button key={option.value} type="button" role="radio" aria-checked={value === option.value} onClick={() => onChange(option.value)}>
+          {option.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function AccessFields({ value, folders, onChange }: { value: TokenSettings; folders: FolderOption[]; onChange: (next: TokenSettings) => void }) {
+  const selected = value.folders;
+  const toggle = (id: string | null, on: boolean) => {
+    const current = selected ?? folders.map((f) => f.id);
+    onChange({ ...value, folders: on ? [...current, id] : current.filter((f) => f !== id) });
+  };
+  return (
+    <>
+      <div className="settings-row settings-row-picker">
+        <Segmented label="Uprawnienia" options={SCOPES} value={value.scope} onChange={(scope) => onChange({ ...value, scope })} />
+      </div>
+      <label className="settings-row settings-switch">
+        <span>Wszystkie foldery</span>
+        <input
+          type="checkbox"
+          {...{ switch: "" }}
+          checked={selected === null}
+          onChange={(e) => onChange({ ...value, folders: e.target.checked ? null : folders.map((f) => f.id) })}
+        />
+      </label>
+      {selected !== null &&
+        folders.map((folder) => (
+          <label key={folder.id ?? "default"} className="settings-row settings-switch access-folder">
+            <span>{folder.name}</span>
+            <input type="checkbox" checked={selected.includes(folder.id)} onChange={(e) => toggle(folder.id, e.target.checked)} />
+          </label>
+        ))}
+      <label className="settings-row settings-switch">
+        <span>Inspiracje</span>
+        <input type="checkbox" {...{ switch: "" }} checked={value.board} onChange={(e) => onChange({ ...value, board: e.target.checked })} />
+      </label>
+      {value.scope === "read_write" && (
+        <div className="settings-row access-approval">
+          <span>Akceptacja</span>
+          <Segmented label="Akceptacja" options={APPROVALS} value={value.approval} onChange={(approval) => onChange({ ...value, approval })} />
+        </div>
+      )}
+    </>
+  );
+}
+
+function tokenSummary(t: ApiTokenInfo, folders: FolderOption[]): string {
+  const parts = [t.scope === "read" ? "Tylko odczyt" : "Odczyt i zapis"];
+  if (t.folders !== null) {
+    const names = folders.filter((f) => t.folders?.includes(f.id)).map((f) => f.name);
+    parts.push(names.length === 1 ? names[0] : plural(names.length, "folder", "foldery", "folderów"));
+  }
+  if (!t.board) parts.push("bez inspiracji");
+  if (t.scope === "read_write" && t.approval !== "none") parts.push(t.approval === "all" ? "wszystko do akceptacji" : "edycje do akceptacji");
+  parts.push(t.lastUsedAt ? `użyty ${fullDate(t.lastUsedAt)}` : "nieużyty");
+  return parts.join(" · ");
+}
+
 export function SettingsDialog({ open, onClose, onLogout }: { open: boolean; onClose: () => void; onLogout: () => void }) {
   const status = useSyncStatus();
   const update = usePwaUpdate();
   const [tokens, setTokens] = useState<ApiTokenInfo[] | null>(null);
   const [name, setName] = useState("");
-  const [scope, setScope] = useState<TokenScope>("read_write");
+  const [draft, setDraft] = useState<TokenSettings>(NEW_TOKEN);
+  const [editing, setEditing] = useState<string | null>(null);
+  const [settings, setSettings] = useState<AppSettings | null>(null);
   const [secret, setSecret] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -36,12 +131,21 @@ export function SettingsDialog({ open, onClose, onLogout }: { open: boolean; onC
   const [tracing, setTracing] = useState(traceEnabled);
   const [debugTaps, setDebugTaps] = useState(0);
   const slideshow = useSlideshow();
+  const folderRows = useLiveQuery(() => db.folders.toArray(), [], []);
+  const folders: FolderOption[] = [
+    { id: null, name: "Notatki" },
+    ...folderRows.filter((f) => f.deletedAt === null).sort((a, b) => a.createdAt - b.createdAt).map((f) => ({ id: f.id, name: f.name })),
+  ];
 
   const load = () => {
     api
       .tokens()
       .then(({ tokens: list }) => setTokens(list))
       .catch(() => setError("Dostępne tylko online"));
+    api
+      .settings()
+      .then(setSettings)
+      .catch(() => setSettings(null));
     api
       .usage()
       .then(setUsage)
@@ -55,6 +159,7 @@ export function SettingsDialog({ open, onClose, onLogout }: { open: boolean; onC
   useEffect(() => {
     if (!open) return;
     setSecret(null);
+    setEditing(null);
     setError(null);
     load();
     void checkPwaUpdate();
@@ -64,11 +169,12 @@ export function SettingsDialog({ open, onClose, onLogout }: { open: boolean; onC
     event.preventDefault();
     if (!name.trim()) return;
     try {
-      const res = await api.createToken(name.trim(), scope);
+      const res = await api.createToken(name.trim(), draft);
       setTokens((list) => [res.token, ...(list ?? [])]);
       setSecret(res.secret);
       setCopied(false);
       setName("");
+      setDraft(NEW_TOKEN);
     } catch {
       setError("Nie udało się utworzyć tokenu.");
     }
@@ -80,6 +186,26 @@ export function SettingsDialog({ open, onClose, onLogout }: { open: boolean; onC
       setTokens((list) => list?.filter((t) => t.id !== id) ?? null);
     } catch {
       setError("Nie udało się unieważnić tokenu.");
+    }
+  };
+
+  const saveToken = async (id: string, next: TokenSettings) => {
+    setTokens((list) => list?.map((t) => (t.id === id ? { ...t, ...next } : t)) ?? null);
+    try {
+      const res = await api.updateToken(id, next);
+      setTokens((list) => list?.map((t) => (t.id === id ? res.token : t)) ?? null);
+    } catch {
+      setError("Nie udało się zapisać zmian.");
+    }
+  };
+
+  const saveRedaction = async (redactSecrets: boolean) => {
+    setSettings({ redactSecrets });
+    try {
+      setSettings(await api.saveSettings({ redactSecrets }));
+    } catch {
+      setSettings({ redactSecrets: !redactSecrets });
+      setError("Nie udało się zapisać zmian.");
     }
   };
 
@@ -175,6 +301,22 @@ export function SettingsDialog({ open, onClose, onLogout }: { open: boolean; onC
       <section className="settings-section">
         <h3>Agenci AI</h3>
         {error && <p className="settings-error">{error}</p>}
+        {settings && (
+          <>
+            <div className="settings-card">
+              <label className="settings-row settings-switch">
+                <span>Ukrywaj hasła i klucze</span>
+                <input
+                  type="checkbox"
+                  {...{ switch: "" }}
+                  checked={settings.redactSecrets}
+                  onChange={(e) => void saveRedaction(e.target.checked)}
+                />
+              </label>
+            </div>
+            <p className="settings-hint settings-hint-gap">#prywatne zawsze ukryte</p>
+          </>
+        )}
         {secret && (
           <div className="secret">
             <p>Widoczny tylko teraz</p>
@@ -198,21 +340,7 @@ export function SettingsDialog({ open, onClose, onLogout }: { open: boolean; onC
             onChange={(e) => setName(e.target.value)}
             aria-label="Nazwa agenta"
           />
-          <div className="settings-row settings-row-picker">
-            <div className="segmented" role="radiogroup" aria-label="Uprawnienia" data-index={scope === "read" ? 1 : 0}>
-              {SCOPES.map((option) => (
-                <button
-                  key={option.value}
-                  type="button"
-                  role="radio"
-                  aria-checked={scope === option.value}
-                  onClick={() => setScope(option.value)}
-                >
-                  {option.label}
-                </button>
-              ))}
-            </div>
-          </div>
+          <AccessFields value={draft} folders={folders} onChange={setDraft} />
           <button type="submit" className="settings-action" disabled={!name.trim()}>
             Utwórz token
           </button>
@@ -220,16 +348,24 @@ export function SettingsDialog({ open, onClose, onLogout }: { open: boolean; onC
         {tokens && tokens.length > 0 && (
           <ul className="settings-card token-list">
             {tokens.map((t) => (
-              <li key={t.id}>
-                <span className="token-name">{t.name}</span>
-                <span className="token-meta">
-                  {t.scope === "read" ? "Tylko odczyt" : "Odczyt i zapis"}
-                  {" · "}
-                  {t.lastUsedAt ? `użyty ${fullDate(t.lastUsedAt)}` : "nieużyty"}
-                </span>
+              <li key={t.id} className={editing === t.id ? "token-open" : undefined}>
+                <button
+                  type="button"
+                  className="token-head"
+                  aria-expanded={editing === t.id}
+                  onClick={() => setEditing((id) => (id === t.id ? null : t.id))}
+                >
+                  <span className="token-name">{t.name}</span>
+                  <span className="token-meta">{tokenSummary(t, folders)}</span>
+                </button>
                 <button type="button" className="text-button danger" onClick={() => setRevoking(t)}>
                   Unieważnij
                 </button>
+                {editing === t.id && (
+                  <div className="token-access">
+                    <AccessFields value={t} folders={folders} onChange={(next) => void saveToken(t.id, next)} />
+                  </div>
+                )}
               </li>
             ))}
           </ul>

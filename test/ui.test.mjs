@@ -430,7 +430,7 @@ def run_engine(browser_name):
         page.wait_for_selector('.secret', timeout=5000)
         page.evaluate("""(name) => {
             const li = Array.from(document.querySelectorAll('.token-list li')).find(el => el.textContent.includes(name));
-            li?.querySelector('button')?.click();
+            li?.querySelector('button.danger')?.click();
         }""", token_name)
         page.wait_for_selector('.modal-confirm[data-open="true"]', timeout=5000)
         page.wait_for_timeout(240)

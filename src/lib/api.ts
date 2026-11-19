@@ -1,4 +1,19 @@
-import type { ApiTokenInfo, FileUsage, LinkPreview, NoteRecord, NoteVersion, SyncRequest, SyncResponse, TokenScope } from "../../shared/types.ts";
+import type {
+  ApiTokenInfo,
+  AppSettings,
+  ApprovalMode,
+  FileUsage,
+  LinkPreview,
+  NoteRecord,
+  NoteVersion,
+  Proposal,
+  SyncRequest,
+  SyncResponse,
+  TokenAccess,
+  TokenScope,
+} from "../../shared/types.ts";
+
+export type TokenSettings = TokenAccess & { scope: TokenScope; approval: ApprovalMode };
 
 export class ApiError extends Error {
   readonly status: number;
@@ -35,9 +50,14 @@ export const api = {
   purge: (id: string) => call<{ ok: true }>("POST", `/notes/${id}/purge`),
   emptyTrash: () => call<{ purged: number }>("POST", "/trash/empty"),
   tokens: () => call<{ tokens: ApiTokenInfo[] }>("GET", "/tokens"),
-  createToken: (name: string, scope: TokenScope) =>
-    call<{ token: ApiTokenInfo; secret: string }>("POST", "/tokens", { name, scope }),
+  createToken: (name: string, settings: TokenSettings) =>
+    call<{ token: ApiTokenInfo; secret: string }>("POST", "/tokens", { name, ...settings }),
+  updateToken: (id: string, settings: Partial<TokenSettings>) => call<{ token: ApiTokenInfo }>("PATCH", `/tokens/${id}`, settings),
   revokeToken: (id: string) => call<{ ok: true }>("DELETE", `/tokens/${id}`),
+  settings: () => call<AppSettings>("GET", "/settings"),
+  saveSettings: (settings: AppSettings) => call<AppSettings>("PUT", "/settings", settings),
+  proposals: () => call<{ proposals: Proposal[] }>("GET", "/proposals"),
+  decide: (id: string, accept: boolean) => call<{ ok: true }>("POST", `/proposals/${id}/${accept ? "accept" : "reject"}`),
   usage: () => call<FileUsage>("GET", "/usage"),
   preview: (url: string) => call<LinkPreview>("POST", "/preview", { url }),
 };

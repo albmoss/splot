@@ -356,3 +356,48 @@ test("content warnings flag external images and raw HTML, not code or app markup
   assert.deepEqual(contentWarnings("![og](https://linear.app/og.png)"), ["external_image"]);
   assert.deepEqual(contentWarnings('Tekst <img src="https://x/y.png"> i <br>'), ["raw_html"]);
 });
+
+test("a folder-scoped token sees only its folder, never #prywatne, and files only from visible notes", () => {
+  const store = makeStore();
+  const t0 = 15_000_000;
+  const work = store.createFolder("Praca", t0, "folder-work");
+  store.createFolder("Dom", t0, "folder-home");
+  store.createNote("Plan\n\n![a](/api/files/aaaaaaaa-1111-4222-8333-444455556666)", false, work.id, "note", "user", t0, "note-plan");
+  store.createNote("Hasła #prywatne", false, work.id, "note", "user", t0, "note-private");
+  store.createNote("Remont\n\n[[Plan]]", false, "folder-home", "note", "user", t0, "note-home");
+  store.createNote("Gust", false, null, "inspiration", "user", t0, "note-board");
+  const access = { folders: [work.id], board: false };
+  const visible = store.listNotes({}, access);
+  assert.deepEqual(Array.isArray(visible) && visible.map((n) => n.id), ["note-plan"]);
+  assert.equal(store.getNote("note-home", access), null);
+  assert.equal(store.resolveNoteId("note-pr", access), "not_found");
+  assert.deepEqual(store.listFolders(access).map((f) => [f.name, f.count]), [["Praca", 1]]);
+  assert.deepEqual(store.listTags(access), []);
+  assert.ok(store.fileVisible("aaaaaaaa-1111-4222-8333-444455556666", access));
+  assert.ok(!store.fileVisible("aaaaaaaa-1111-4222-8333-444455556666", { folders: ["folder-home"], board: true }));
+  assert.ok(!store.inScope("note", "folder-home", access));
+  assert.ok(!store.inScope("inspiration", null, access));
+  assert.deepEqual(store.backlinks("Plan", access), []);
+  assert.deepEqual(store.backlinks("plan").map((n) => n.id), ["note-home"]);
+  const all = store.listNotes({}, { folders: null, board: true });
+  assert.ok(Array.isArray(all) && !all.some((n) => n.id === "note-private"));
+});
+
+test("an accepted proposal merges with the user's edit made in the meantime, a rejected one changes nothing", () => {
+  const store = makeStore();
+  const t0 = 16_000_000;
+  const token = store.createToken("tok-1", "jose", "read_write", "hash", t0, { folders: null, board: true }, "edits");
+  const note = store.createNote("Zakupy\n\nmleko", false, null, "note", "user", t0, "note-shop");
+  assert.ok(typeof note === "object");
+  const base = { body: note.body, rev: note.rev };
+  const add = store.addProposal(token, note.id, "update", { body: "Zakupy\n\nmleko\n\nchleb" }, base, t0 + 1, "prop-add");
+  const drop = store.addProposal(token, note.id, "delete", { deleted: true }, base, t0 + 1, "prop-drop");
+  assert.equal(store.pendingProposalCount(), 2);
+  store.sync({ since: 0, changes: [change(note.id, "Zakupy na sobotę\n\nmleko", t0 + 2, note.rev)] }, "user:a", t0 + 2);
+  assert.equal(store.decideProposal(drop.id, false, t0 + 3), "rejected");
+  const accepted = store.decideProposal(add.id, true, t0 + 3);
+  assert.equal(typeof accepted === "object" && accepted.body, "Zakupy na sobotę\n\nmleko\n\nchleb");
+  assert.equal(store.getNote(note.id)?.deletedAt, null);
+  assert.equal(store.pendingProposalCount(), 0);
+  assert.equal(store.decideProposal(add.id, true, t0 + 4), "not_found");
+});

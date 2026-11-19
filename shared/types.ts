@@ -88,13 +88,40 @@ export interface NoteVersion {
 }
 
 export type TokenScope = "read" | "read_write";
+export type ApprovalMode = "none" | "edits" | "all";
+export const APPROVAL_MODES: readonly ApprovalMode[] = ["none", "edits", "all"];
 
-export interface ApiTokenInfo {
+export interface TokenAccess {
+  folders: (string | null)[] | null;
+  board: boolean;
+}
+
+export interface ApiTokenInfo extends TokenAccess {
   id: string;
   name: string;
   scope: TokenScope;
+  approval: ApprovalMode;
   createdAt: number;
   lastUsedAt: number | null;
+}
+
+export type ProposalAction = "create" | "update" | "delete";
+export type ProposalStatus = "pending" | "accepted" | "rejected";
+
+export interface Proposal {
+  id: string;
+  tokenName: string;
+  noteId: string;
+  action: ProposalAction;
+  title: string;
+  before: string;
+  after: string | null;
+  createdAt: number;
+  status: ProposalStatus;
+}
+
+export interface AppSettings {
+  redactSecrets: boolean;
 }
 
 export interface FileUsage {

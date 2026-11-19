@@ -2,22 +2,22 @@ import { DurableObject } from "cloudflare:workers";
 import { Hono, type Context, type MiddlewareHandler } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
-import { inspirationBody } from "../shared/board.ts";
-import { contentWarnings, DAY_MS, MAX_BODY, normalizeAgentMarkdown, noteSnippet, noteTitle, taskProgress } from "../shared/text.ts";
+import { DAY_MS } from "../shared/text.ts";
+import { agentApi } from "./agent.ts";
 import {
-  isNoteKind,
-  MAX_FOLDER_NAME,
+  APPROVAL_MODES,
   type ApiTokenInfo,
+  type AppSettings,
+  type ApprovalMode,
   type FileUsage,
   type LinkPreview,
-  type NoteKind,
-  type NoteRecord,
   type SyncRequest,
+  type TokenAccess,
   type TokenScope,
 } from "../shared/types.ts";
 import { passwordMatches, randomToken, sha256Hex } from "./crypto.ts";
 import { previewUrl, readImage, readPage } from "./preview.ts";
-import { folderName, SESSION_TTL_MS, Store, type NotePatch, type Sql, type StoredFile } from "./store.ts";
+import { SESSION_TTL_MS, Store, type Sql, type StoredFile } from "./store.ts";
 
 const SESSION_COOKIE = "__Host-notatki_session";
 const MAX_LOGIN_FAILURES_PER_IP = 10;
@@ -90,37 +90,30 @@ function clientIp(c: Context): string {
   return c.req.header("CF-Connecting-IP") ?? "local";
 }
 
-type AppEnv = {
+export type AppEnv = {
   Bindings: Env;
   Variables: { sessionHash: string; token: ApiTokenInfo };
 };
 
-function iso(ms: number | null): string | null {
-  return ms === null ? null : new Date(ms).toISOString();
+function tokenAccess(store: Store, value: { folders?: unknown; board?: unknown }): Partial<TokenAccess> | null {
+  const out: Partial<TokenAccess> = {};
+  if (value.folders !== undefined) {
+    if (value.folders === null) out.folders = null;
+    else if (Array.isArray(value.folders)) {
+      const live = store.liveFolderIds();
+      if (!value.folders.every((f) => f === null || (typeof f === "string" && live.has(f)))) return null;
+      out.folders = [...new Set(value.folders as (string | null)[])];
+    } else return null;
+  }
+  if (value.board !== undefined) {
+    if (typeof value.board !== "boolean") return null;
+    out.board = value.board;
+  }
+  return out;
 }
 
-function agentNote(note: NoteRecord, full: boolean, folders: ReadonlySet<string>) {
-  return {
-    id: note.id,
-    kind: note.kind,
-    title: noteTitle(note.body),
-    ...(full ? { body: note.body } : { snippet: noteSnippet(note.body) }),
-    ...(note.kind === "list" ? { progress: taskProgress(note.body) } : {}),
-    tags: note.tags,
-    pinned: note.pinned,
-    folderId: note.folderId !== null && folders.has(note.folderId) ? note.folderId : null,
-    createdAt: iso(note.createdAt),
-    editedAt: iso(note.editedAt),
-    updatedAt: iso(note.updatedAt),
-    deletedAt: iso(note.deletedAt),
-    updatedBy: note.updatedBy,
-    rev: note.rev,
-  };
-}
-
-function kindParam(value: unknown): NoteKind | undefined | "invalid" {
-  if (value === undefined) return undefined;
-  return isNoteKind(value) ? value : "invalid";
+function isApproval(value: unknown): value is ApprovalMode {
+  return APPROVAL_MODES.includes(value as ApprovalMode);
 }
 
 async function readJson<T>(c: Context): Promise<T | null> {
@@ -181,7 +174,7 @@ export class Notebook extends DurableObject<Env> {
   }
 
   private broadcast() {
-    const message = JSON.stringify({ type: "rev", rev: this.store.currentRev() });
+    const message = JSON.stringify({ type: "rev", rev: this.store.currentRev(), proposals: this.store.pendingProposalCount() });
     for (const ws of this.ctx.getWebSockets()) {
       try {
         ws.send(message);
@@ -362,7 +355,7 @@ export class Notebook extends DurableObject<Env> {
       if (c.req.header("Upgrade")?.toLowerCase() !== "websocket") return c.json({ error: "expected_websocket" }, 426);
       const { 0: client, 1: server } = new WebSocketPair();
       this.ctx.acceptWebSocket(server, [c.get("sessionHash")]);
-      server.send(JSON.stringify({ type: "rev", rev: this.store.currentRev() }));
+      server.send(JSON.stringify({ type: "rev", rev: this.store.currentRev(), proposals: this.store.pendingProposalCount() }));
       return new Response(null, { status: 101, webSocket: client });
     });
 
@@ -390,18 +383,66 @@ export class Notebook extends DurableObject<Env> {
     session.get("/tokens", (c) => c.json({ tokens: this.store.listTokens() }));
 
     session.post("/tokens", async (c) => {
-      const body = await readJson<{ name?: unknown; scope?: unknown }>(c);
+      const body = await readJson<{ name?: unknown; scope?: unknown; folders?: unknown; board?: unknown; approval?: unknown }>(c);
       const name = typeof body?.name === "string" ? body.name.trim().slice(0, 60) : "";
       if (!name) return c.json({ error: "name_required" }, 400);
       if (body?.scope !== "read" && body?.scope !== "read_write") return c.json({ error: "invalid_scope" }, 400);
       const scope: TokenScope = body.scope;
+      const access = tokenAccess(this.store, body);
+      if (!access) return c.json({ error: "invalid_access" }, 400);
+      const approval = body.approval ?? "none";
+      if (!isApproval(approval)) return c.json({ error: "invalid_approval" }, 400);
       const secret = `nt_${randomToken()}`;
-      const info = this.store.createToken(crypto.randomUUID(), name, scope, await sha256Hex(secret), Date.now());
+      const info = this.store.createToken(
+        crypto.randomUUID(),
+        name,
+        scope,
+        await sha256Hex(secret),
+        Date.now(),
+        { folders: access.folders ?? null, board: access.board ?? true },
+        approval,
+      );
       return c.json({ token: info, secret });
+    });
+
+    session.patch("/tokens/:id", async (c) => {
+      const body = await readJson<{ scope?: unknown; folders?: unknown; board?: unknown; approval?: unknown }>(c);
+      if (!body) return c.json({ error: "bad_request" }, 400);
+      if (body.scope !== undefined && body.scope !== "read" && body.scope !== "read_write") return c.json({ error: "invalid_scope" }, 400);
+      if (body.approval !== undefined && !isApproval(body.approval)) return c.json({ error: "invalid_approval" }, 400);
+      const access = tokenAccess(this.store, body);
+      if (!access) return c.json({ error: "invalid_access" }, 400);
+      const token = this.store.updateToken(c.req.param("id"), {
+        ...access,
+        scope: body.scope as TokenScope | undefined,
+        approval: body.approval as ApprovalMode | undefined,
+      });
+      return token ? c.json({ token }) : c.json({ error: "not_found" }, 404);
     });
 
     session.delete("/tokens/:id", (c) => {
       if (!this.store.revokeToken(c.req.param("id"), Date.now())) return c.json({ error: "not_found" }, 404);
+      return c.json({ ok: true });
+    });
+
+    const settings = (): AppSettings => ({ redactSecrets: this.store.setting("redact_secrets") !== "off" });
+
+    session.get("/settings", (c) => c.json(settings()));
+
+    session.put("/settings", async (c) => {
+      const body = await readJson<{ redactSecrets?: unknown }>(c);
+      if (typeof body?.redactSecrets !== "boolean") return c.json({ error: "bad_request" }, 400);
+      this.store.setSetting("redact_secrets", body.redactSecrets ? "on" : "off");
+      return c.json(settings());
+    });
+
+    session.get("/proposals", (c) => c.json({ proposals: this.store.pendingProposals() }));
+
+    session.post("/proposals/:id/:decision{accept|reject}", (c) => {
+      const result = this.store.decideProposal(c.req.param("id"), c.req.param("decision") === "accept", Date.now());
+      if (result === "not_found") return c.json({ error: "not_found" }, 404);
+      this.broadcast();
+      if (result === "failed") return c.json({ error: "apply_failed" }, 409);
       return c.json({ ok: true });
     });
 
@@ -463,146 +504,11 @@ export class Notebook extends DurableObject<Env> {
 
     session.get("/files/:id", serveFile);
 
-    const agent = new Hono<AppEnv>();
-    agent.use("*", this.requireToken);
-    const author = (c: Context<AppEnv>) => `agent:${c.get("token").name}`;
-
-    agent.get("/notes", (c) => {
-      const limit = Number(c.req.query("limit") ?? 50);
-      const folder = c.req.query("folder");
-      const kind = kindParam(c.req.query("kind"));
-      if (kind === "invalid") return c.json({ error: "invalid_kind" }, 400);
-      const notes = this.store.listNotes({
-        q: c.req.query("q"),
-        tag: c.req.query("tag"),
-        trash: c.req.query("trash") === "1",
-        limit: Number.isFinite(limit) ? limit : 50,
-        folder: folder === "none" ? null : folder,
-        kind,
-      });
-      if (notes === "unknown_folder") return c.json({ error: "unknown_folder" }, 400);
-      const full = c.req.query("full") === "1";
-      const folders = this.store.liveFolderIds();
-      return c.json({ notes: notes.map((n) => agentNote(n, full, folders)) });
-    });
-
-    agent.get("/notes/:id", (c) => {
-      const note = this.store.getNote(c.req.param("id"));
-      return note ? c.json({ note: agentNote(note, true, this.store.liveFolderIds()) }) : c.json({ error: "not_found" }, 404);
-    });
-
-    const withWarnings = (text: string | undefined, kind: NoteKind, folderId: unknown) => {
-      const warnings: string[] = text === undefined ? [] : contentWarnings(text);
-      if (kind === "inspiration" && typeof folderId === "string") warnings.push("folder_ignored");
-      return warnings.length ? { warnings } : {};
-    };
-
-    agent.post("/notes", async (c) => {
-      const body = await readJson<{ body?: unknown; pinned?: unknown; folderId?: unknown; kind?: unknown }>(c);
-      if (typeof body?.body !== "string" || !body.body.trim()) return c.json({ error: "body_required" }, 400);
-      const kind = kindParam(body.kind);
-      if (kind === "invalid") return c.json({ error: "invalid_kind" }, 400);
-      const folderId = kind === "inspiration" ? null : (body.folderId ?? null);
-      if (folderId !== null && typeof folderId !== "string") return c.json({ error: "unknown_folder" }, 400);
-      const text = normalizeAgentMarkdown(body.body);
-      if (text.length > MAX_BODY) return c.json({ error: "body_too_large", maxLength: MAX_BODY }, 413);
-      const note = this.store.createNote(text, body.pinned === true, folderId, kind ?? "note", author(c), Date.now(), crypto.randomUUID());
-      if (note === "unknown_folder") return c.json({ error: "unknown_folder" }, 400);
-      this.broadcast();
-      return c.json({ note: agentNote(note, true, this.store.liveFolderIds()), ...withWarnings(text, note.kind, body.folderId) }, 201);
-    });
-
-    const update = (c: Context<AppEnv>, patch: NotePatch) => {
-      const before = this.store.currentRev();
-      const result = this.store.updateNote(c.req.param("id") ?? "", patch, author(c), Date.now());
-      if (result === "not_found") return c.json({ error: "not_found" }, 404);
-      if (result === "too_large") return c.json({ error: "body_too_large", maxLength: MAX_BODY }, 413);
-      if (result === "in_trash") return c.json({ error: "note_in_trash" }, 409);
-      if (result === "unknown_folder") return c.json({ error: "unknown_folder" }, 400);
-      if (result === "conflict") {
-        const current = this.store.getNote(c.req.param("id") ?? "");
-        return c.json({ error: "conflict", note: current && agentNote(current, true, this.store.liveFolderIds()) }, 409);
-      }
-      if (this.store.currentRev() !== before) this.broadcast();
-      return c.json({
-        note: agentNote(result, patch.deleted !== true, this.store.liveFolderIds()),
-        ...withWarnings(patch.body ?? patch.append, result.kind, patch.folderId),
-      });
-    };
-
-    agent.patch("/notes/:id", async (c) => {
-      const body = await readJson<{
-        body?: unknown;
-        append?: unknown;
-        pinned?: unknown;
-        deleted?: unknown;
-        folderId?: unknown;
-        kind?: unknown;
-        baseRev?: unknown;
-      }>(c);
-      if (!body) return c.json({ error: "bad_request" }, 400);
-      const folderId = body.folderId;
-      if (folderId !== undefined && folderId !== null && typeof folderId !== "string") {
-        return c.json({ error: "unknown_folder" }, 400);
-      }
-      const kind = kindParam(body.kind);
-      if (kind === "invalid") return c.json({ error: "invalid_kind" }, 400);
-      if (body.baseRev !== undefined && !Number.isInteger(body.baseRev)) return c.json({ error: "invalid_base_rev" }, 400);
-      const patch: NotePatch = {
-        body: typeof body.body === "string" ? normalizeAgentMarkdown(body.body) : undefined,
-        append: typeof body.append === "string" && body.append.trim() ? normalizeAgentMarkdown(body.append) : undefined,
-        pinned: typeof body.pinned === "boolean" ? body.pinned : undefined,
-        deleted: typeof body.deleted === "boolean" ? body.deleted : undefined,
-        folderId,
-        kind,
-      };
-      if (Object.values(patch).every((v) => v === undefined)) return c.json({ error: "nothing_to_update" }, 400);
-      return update(c, { ...patch, baseRev: body.baseRev as number | undefined });
-    });
-
-    agent.get("/folders", (c) => c.json({ folders: this.store.listFolders() }));
-
-    agent.post("/folders", async (c) => {
-      const body = await readJson<{ name?: unknown }>(c);
-      const name = folderName(body?.name);
-      if (!name) {
-        const tooLong = typeof body?.name === "string" && body.name.trim().length > MAX_FOLDER_NAME;
-        return tooLong
-          ? c.json({ error: "name_too_long", maxLength: MAX_FOLDER_NAME }, 400)
-          : c.json({ error: "name_required" }, 400);
-      }
-      const folder = this.store.createFolder(name, Date.now(), crypto.randomUUID());
-      this.broadcast();
-      return c.json({ folder: { id: folder.id, name: folder.name, count: 0 } }, 201);
-    });
-
-    agent.delete("/notes/:id", (c) => update(c, { deleted: true }));
-
-    agent.get("/tags", (c) => c.json({ tags: this.store.listTags() }));
-
-    agent.get("/notes/:id/versions", (c) =>
-      c.json({
-        versions: this.store.listVersions(c.req.param("id")).map((v) => ({
-          id: v.id,
-          body: v.body,
-          savedAt: iso(v.savedAt),
-          reason: v.reason,
-          author: v.author,
-        })),
-      }),
+    app.use("/api/v1/*", this.requireToken);
+    app.route(
+      "/api/v1",
+      agentApi({ store: () => this.store, broadcast: () => this.broadcast(), serveFile, storeUpload, preview }),
     );
-
-    agent.get("/files/:id", serveFile);
-
-    agent.post("/files", (c) => storeUpload(c, crypto.randomUUID()));
-
-    agent.post("/preview", async (c) => {
-      const result = await preview(c);
-      if (!result) return c.json({ error: "bad_url" }, 400);
-      return c.json({ ...result, markdown: inspirationBody({ images: [], url: result.url, preview: result, note: "" }) });
-    });
-
-    app.route("/api/v1", agent);
     app.route("/api", session);
     app.notFound((c) => c.json({ error: "not_found" }, 404));
     app.onError((err, c) => {
