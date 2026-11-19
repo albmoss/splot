@@ -752,13 +752,7 @@ function Workspace() {
             />
           )}
           <ListFooter
-            count={
-              showFolders
-                ? null
-                : boardMode
-                  ? plural(visible.length, "inspiracja", "inspiracje", "inspiracji")
-                  : plural(visible.length, "notatka", "notatki", "notatek")
-            }
+            count={showFolders || boardMode ? null : plural(visible.length, "notatka", "notatki", "notatek")}
             sync={statusText(status, pendingCount)}
             query={query}
             onQuery={setQuery}

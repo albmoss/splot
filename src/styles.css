@@ -1285,6 +1285,10 @@ textarea {
   background: var(--bg);
 }
 
+.app[data-board] .list-footer:has(.footer-status:empty) {
+  display: none;
+}
+
 .footer-status {
   display: grid;
   font: var(--text-caption);
