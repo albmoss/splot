@@ -4,7 +4,7 @@ import { TaskItem, TaskList } from "@tiptap/extension-list";
 import { TableCell, TableHeader, TableKit } from "@tiptap/extension-table";
 import { Placeholder } from "@tiptap/extensions";
 import { Markdown } from "@tiptap/markdown";
-import { Plugin, PluginKey } from "@tiptap/pm/state";
+import { Plugin, PluginKey, TextSelection } from "@tiptap/pm/state";
 import { Decoration, DecorationSet, type EditorView } from "@tiptap/pm/view";
 import type { Node as PMNode } from "@tiptap/pm/model";
 import StarterKit from "@tiptap/starter-kit";
@@ -211,7 +211,44 @@ const NoteKindMode = Extension.create<object, KindStorage>({
       },
     };
   },
+  addProseMirrorPlugins() {
+    const mode = this;
+    return [
+      new Plugin({
+        props: {
+          decorations(state) {
+            if (mode.storage.kind !== "list" || !mode.editor.isEditable) return null;
+            let hasTasks = false;
+            state.doc.forEach((node) => {
+              if (node.type.name === "taskList") hasTasks = true;
+            });
+            if (hasTasks) return null;
+            return DecorationSet.create(state.doc, [
+              Decoration.widget(state.doc.content.size, listGhost, { side: 1, key: "list-ghost", ignoreSelection: true }),
+            ]);
+          },
+        },
+      }),
+    ];
+  },
 });
+
+function listGhost(view: EditorView): HTMLElement {
+  const row = document.createElement("div");
+  row.className = "list-ghost";
+  row.contentEditable = "false";
+  row.innerHTML = '<span class="list-ghost-box"></span><span>Nowy punkt</span>';
+  row.addEventListener("mousedown", (event) => {
+    event.preventDefault();
+    const { schema, doc } = view.state;
+    const item = schema.nodes.taskItem.create({ checked: false }, schema.nodes.paragraph.create());
+    const end = doc.content.size;
+    const tr = view.state.tr.insert(end, schema.nodes.taskList.create(null, item));
+    view.dispatch(tr.setSelection(TextSelection.create(tr.doc, end + 3)).scrollIntoView());
+    view.focus();
+  });
+  return row;
+}
 
 export function editorExtensions(placeholder: string): AnyExtension[] {
   return [

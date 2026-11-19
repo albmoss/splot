@@ -1,5 +1,5 @@
 import { useLayoutEffect, useState, type Ref } from "react";
-import { matchingLine, noteTitle, taskProgress } from "../../shared/text.ts";
+import { matchingLine, noteSnippet, noteTitle, taskProgress } from "../../shared/text.ts";
 import type { LocalNote } from "../lib/db.ts";
 import { firstImage } from "../lib/files.ts";
 import { groupLabel, plural, rowDate, trashDaysLeft } from "../lib/format.ts";
@@ -176,7 +176,7 @@ export function NoteList(props: NoteListProps) {
                     title={noteTitle(note.body) || (note.kind === "list" ? "Nowa lista" : "Nowa notatka")}
                     date={mode === "trash" && note.deletedAt ? `Zostało ${plural(trashDaysLeft(note.deletedAt), "dzień", "dni", "dni")}` : rowDate(note.editedAt)}
                     badge={searching ? null : listBadge(note)}
-                    detail={searching ? matchingLine(note.body, query) : ""}
+                    detail={searching ? matchingLine(note.body, query) : note.kind === "list" ? "" : noteSnippet(note.body)}
                     thumb={firstImage(note.body)}
                     selected={note.id === selectedId}
                     onOpen={() => props.onOpen(note.id)}

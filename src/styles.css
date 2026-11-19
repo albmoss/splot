@@ -233,7 +233,8 @@ textarea {
   }
 
   .chip:hover {
-    filter: brightness(0.96);
+    background: var(--fill);
+    color: var(--text);
   }
 }
 
@@ -694,10 +695,10 @@ textarea {
   flex: none;
   display: inline-flex;
   align-items: center;
-  block-size: 32px;
-  padding: 0 14px;
-  border-radius: 16px;
-  background: var(--fill);
+  block-size: 30px;
+  padding: 0 10px;
+  border-radius: 15px;
+  color: var(--muted);
   font: var(--text-subhead);
   transition: background-color 150ms, color 150ms;
 }
@@ -705,23 +706,30 @@ textarea {
 .tag-grid {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 2px;
+  margin-inline: -6px;
 }
 
 [data-layout="wide"] .tag-grid {
-  padding-inline: 8px;
-  gap: 6px;
+  margin-inline: 0;
+  padding-inline: 4px;
+  gap: 0;
 }
 
 [data-layout="wide"] .chip {
-  block-size: 28px;
-  padding: 0 11px;
+  block-size: 26px;
+  padding: 0 8px;
+  border-radius: 13px;
   font: var(--text-footnote);
 }
 
+.chip:active {
+  background: var(--fill);
+}
+
 .chip[aria-pressed="true"] {
-  background: var(--accent);
-  color: #fff;
+  background: var(--accent-soft);
+  color: var(--accent);
   font-weight: 500;
 }
 
@@ -982,9 +990,12 @@ textarea {
   color: #fff;
 }
 
-[data-layout="wide"] .row[aria-current="true"] .row-meta,
+[data-layout="wide"] .row[aria-current="true"] .row-meta {
+  color: #ffffffe0;
+}
+
 [data-layout="wide"] .row[aria-current="true"] .row-detail {
-  color: #ffffffcc;
+  color: #ffffffa6;
 }
 
 .row-title {
@@ -1004,10 +1015,13 @@ textarea {
 
 .row-date {
   flex: none;
+  font-weight: 500;
   font-variant-numeric: tabular-nums;
 }
 
 .row-detail {
+  min-inline-size: 0;
+  color: color-mix(in srgb, var(--muted) 62%, transparent);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -2437,6 +2451,25 @@ textarea {
 
 .note-editor ul[data-type="taskList"] > li > div {
   transition: color 200ms var(--ease-out);
+}
+
+.note-editor .list-ghost {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-block-start: 0.6em;
+  padding-block: 5px;
+  color: var(--muted);
+  cursor: text;
+  user-select: none;
+}
+
+.list-ghost-box {
+  flex: none;
+  inline-size: 22px;
+  block-size: 22px;
+  border: 1.5px dashed light-dark(#c4c4c7, #5a5a5e);
+  border-radius: 50%;
 }
 
 @media (forced-colors: active) {
