@@ -1,5 +1,6 @@
 import type {
   ApiTokenInfo,
+  AppSettings,
   ApprovalMode,
   FileUsage,
   LinkPreview,
@@ -53,6 +54,8 @@ export const api = {
     call<{ token: ApiTokenInfo; secret: string }>("POST", "/tokens", { name, ...settings }),
   updateToken: (id: string, settings: Partial<TokenSettings>) => call<{ token: ApiTokenInfo }>("PATCH", `/tokens/${id}`, settings),
   revokeToken: (id: string) => call<{ ok: true }>("DELETE", `/tokens/${id}`),
+  settings: () => call<AppSettings>("GET", "/settings"),
+  saveSettings: (settings: AppSettings) => call<AppSettings>("PUT", "/settings", settings),
   proposals: () => call<{ proposals: Proposal[] }>("GET", "/proposals"),
   decide: (id: string, accept: boolean) => call<{ ok: true }>("POST", `/proposals/${id}/${accept ? "accept" : "reject"}`),
   usage: () => call<FileUsage>("GET", "/usage"),

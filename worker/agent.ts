@@ -1,5 +1,6 @@
 import { Hono, type Context } from "hono";
 import { inspirationBody } from "../shared/board.ts";
+import { redactSecrets, restoreSecrets } from "../shared/secrets.ts";
 import {
   appendBlock,
   applyReplacements,
@@ -46,15 +47,17 @@ export function agentApi(deps: AgentDeps) {
   const agent = new Hono<AppEnv>();
   const store = () => deps.store();
   const author = (c: Context<AppEnv>) => `agent:${c.get("token").name}`;
+  const redacting = () => store().setting("redact_secrets") !== "off";
+  const visible = (body: string) => (redacting() ? redactSecrets(body) : body);
 
-  const summary = (note: NoteRecord, folders: Map<string, string>) => {
-    const out: Record<string, unknown> = { id: short(note.id), title: noteTitle(note.body) };
+  const summary = (note: NoteRecord, text: string, folders: Map<string, string>) => {
+    const out: Record<string, unknown> = { id: short(note.id), title: noteTitle(text) };
     if (note.kind !== "note") out.kind = note.kind;
     const folder = note.folderId === null ? undefined : folders.get(note.folderId);
     if (folder) out.folder = folder;
     if (note.tags.length) out.tags = note.tags;
     if (note.pinned) out.pinned = true;
-    if (note.kind === "list") out.progress = taskProgress(note.body);
+    if (note.kind === "list") out.progress = taskProgress(text);
     out.edited = minute(note.editedAt);
     if (note.deletedAt !== null) out.deleted = minute(note.deletedAt);
     out.rev = note.rev;
@@ -64,16 +67,18 @@ export function agentApi(deps: AgentDeps) {
     store()
       .backlinks(noteTitle(note.body), c.get("token"))
       .filter((n) => n.id !== note.id)
-      .map((n) => ({ id: short(n.id), title: noteTitle(n.body) }));
+      .map((n) => ({ id: short(n.id), title: noteTitle(visible(n.body)) }));
 
   const fullNote = (c: Context<AppEnv>, note: NoteRecord) => {
-    const { title: _title, ...meta } = summary(note, store().folderNames());
+    const text = visible(note.body);
+    const { title: _title, ...meta } = summary(note, text, store().folderNames());
     const links = backlinks(c, note);
-    return { ...meta, ...(links.length ? { backlinks: links } : {}), body: note.body };
+    return { ...meta, ...(links.length ? { backlinks: links } : {}), body: text };
   };
 
   const written = (c: Context<AppEnv>, note: NoteRecord, warnings: string[]) => {
-    const out = c.req.query("full") === "1" ? fullNote(c, note) : { id: short(note.id), rev: note.rev, title: noteTitle(note.body) };
+    const text = visible(note.body);
+    const out = c.req.query("full") === "1" ? fullNote(c, note) : { id: short(note.id), rev: note.rev, title: noteTitle(text) };
     return { note: out, ...(warnings.length ? { warnings } : {}) };
   };
 
@@ -110,6 +115,7 @@ export function agentApi(deps: AgentDeps) {
         limit: Number.isFinite(limit) ? limit : 50,
         folder,
         kind,
+        redact: redacting(),
       },
       token,
     );
@@ -118,9 +124,10 @@ export function agentApi(deps: AgentDeps) {
       return c.text(
         notes
           .map((n) => {
-            const head = `${short(n.id)} | ${noteTitle(n.body)}`;
-            if (!q) return [head, noteSnippet(n.body)].filter(Boolean).join(" | ");
-            return [head, ...matchingLines(n.body, q).map((line) => `  ${line}`)].join("\n");
+            const text = visible(n.body);
+            const head = `${short(n.id)} | ${noteTitle(text)}`;
+            if (!q) return [head, noteSnippet(text)].filter(Boolean).join(" | ");
+            return [head, ...matchingLines(text, q).map((line) => `  ${line}`)].join("\n");
           })
           .join("\n"),
       );
@@ -129,8 +136,9 @@ export function agentApi(deps: AgentDeps) {
     const folders = store().folderNames();
     return c.json({
       notes: notes.map((n) => {
-        const snippet = q ? matchingLines(n.body, q).join(" … ") : noteSnippet(n.body);
-        return { ...summary(n, folders), ...(full ? { body: n.body } : snippet ? { snippet } : {}) };
+        const text = visible(n.body);
+        const snippet = q ? matchingLines(text, q).join(" … ") : noteSnippet(text);
+        return { ...summary(n, text, folders), ...(full ? { body: text } : snippet ? { snippet } : {}) };
       }),
     });
   });
@@ -169,7 +177,9 @@ export function agentApi(deps: AgentDeps) {
       folderId = token.folders.find((id): id is string => id !== null && store().liveFolderIds().has(id)) ?? null;
     }
     if (!store().inScope(kind, folderId, token)) return c.json({ error: "out_of_scope" }, 403);
-    const text = normalizeAgentMarkdown(body.body);
+    const normalized = normalizeAgentMarkdown(body.body);
+    const text = redacting() ? restoreSecrets(normalized, "") : normalized;
+    if (text === null) return c.json({ error: "unknown_secret" }, 400);
     if (text.length > MAX_BODY) return c.json({ error: "body_too_large", maxLength: MAX_BODY }, 413);
     warnings.unshift(...contentWarnings(text));
     const pinned = body.pinned === true;
@@ -243,15 +253,17 @@ export function agentApi(deps: AgentDeps) {
     if (!store().inScope(kind, folderId, token)) return c.json({ error: "out_of_scope" }, 403);
     const append = typeof body.append === "string" && body.append.trim() ? normalizeAgentMarkdown(body.append) : undefined;
     if (typeof body.body === "string" || edits || append) {
-      let text = typeof body.body === "string" ? normalizeAgentMarkdown(body.body) : note.body;
+      let text = typeof body.body === "string" ? normalizeAgentMarkdown(body.body) : visible(note.body);
       if (edits) {
         const replaced = applyReplacements(text, edits);
         if (typeof replaced !== "string") return c.json(replaced, 409);
         text = replaced;
       }
       if (append) text = appendBlock(text, append);
-      if (text.length > MAX_BODY) return c.json({ error: "body_too_large", maxLength: MAX_BODY }, 413);
-      patch.body = text;
+      const restored = redacting() ? restoreSecrets(text, note.body) : text;
+      if (restored === null) return c.json({ error: "unknown_secret" }, 400);
+      if (restored.length > MAX_BODY) return c.json({ error: "body_too_large", maxLength: MAX_BODY }, 413);
+      patch.body = restored;
       warnings.unshift(...contentWarnings([typeof body.body === "string" ? body.body : "", ...(edits ?? []).map((e) => e.new), append ?? ""].join("\n")));
     }
     if (Object.values(patch).every((v) => v === undefined)) return c.json({ error: "nothing_to_update" }, 400);
@@ -269,7 +281,7 @@ export function agentApi(deps: AgentDeps) {
     return c.json({
       versions: store()
         .listVersions(note.id)
-        .map((v) => ({ id: v.id, savedAt: minute(v.savedAt), author: v.author, body: v.body })),
+        .map((v) => ({ id: v.id, savedAt: minute(v.savedAt), author: v.author, body: visible(v.body) })),
     });
   });
 

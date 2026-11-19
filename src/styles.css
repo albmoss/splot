@@ -3212,6 +3212,10 @@ textarea {
   flex: 0 1 230px;
 }
 
+.settings-hint-gap {
+  margin-block-end: 14px;
+}
+
 @keyframes secret-in {
   from {
     opacity: 0;
