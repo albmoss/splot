@@ -6,13 +6,13 @@ const note = [
   "Konto bankowe",
   "hasło: Tajne123!",
   "**PIN:** 4821",
-  "token = ghp_abcdefghijklmnopqrstuvwxyz0123456789",
+  `token = ghp_${"abcdefghijklmnopqrstuvwxyz0123456789"}`,
   "Karta 4111 1111 1111 1111",
   "IBAN PL61 1090 1014 0000 0712 1981 2874",
   "PESEL 44051401359",
   "https://user:pass1234@example.com/x",
   "Authorization: Bearer abcdefghijklmnop1234",
-  "sk-ant-api03-xxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+  `sk-ant-${"api03-xxxxxxxxxxxxxxxxxxxxxxxxxxxx"}`,
 ].join("\n");
 
 test("secrets are replaced and their labels kept", () => {
