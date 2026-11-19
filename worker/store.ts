@@ -1,6 +1,5 @@
 import { linkKey, linkTargets } from "../shared/links.ts";
 import { mergeText } from "../shared/merge.ts";
-import { redactSecrets } from "../shared/secrets.ts";
 import { appendBlock, DAY_MS, extractTags, matchesQuery, MAX_BODY, MAX_QUERY, noteTitle, TRASH_DAYS } from "../shared/text.ts";
 import {
   isNoteKind,
@@ -99,7 +98,6 @@ const SCHEMA = [
     count INTEGER NOT NULL,
     PRIMARY KEY (month, kind)
   )`,
-  `CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS proposals (
     id TEXT PRIMARY KEY,
     token_id TEXT NOT NULL,
@@ -239,7 +237,6 @@ export interface NoteQuery {
   limit?: number;
   folder?: string | null;
   kind?: NoteKind;
-  redact?: boolean;
 }
 
 export interface NotePatch {
@@ -604,7 +601,7 @@ export class Store {
     const notes: NoteRecord[] = [];
     for (const { id } of ids) {
       const row = this.row(id);
-      if (row && matchesQuery(query.redact ? redactSecrets(row.body) : row.body, q)) notes.push(toRecord(row));
+      if (row && matchesQuery(row.body, q)) notes.push(toRecord(row));
       if (notes.length >= limit) break;
     }
     return notes;
@@ -952,14 +949,6 @@ export class Store {
     const exists = this.sql.all("SELECT 1 FROM api_tokens WHERE id = ? AND revoked_at IS NULL", id).length > 0;
     if (exists) this.sql.run("UPDATE api_tokens SET revoked_at = ? WHERE id = ?", now, id);
     return exists;
-  }
-
-  setting(key: string): string | null {
-    return this.sql.all<{ value: string }>("SELECT value FROM settings WHERE key = ?", key)[0]?.value ?? null;
-  }
-
-  setSetting(key: string, value: string) {
-    this.sql.run("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value", key, value);
   }
 
   addProposal(

@@ -44,7 +44,6 @@ Use `replace` or `append` instead of sending the whole `body`. With `body`, alwa
 
 - Token limited to folders: other notes do not exist for you (`404`); writing outside them gets `403 out_of_scope`.
 - Notes tagged `#prywatne` are never visible.
-- Secrets (passwords, keys, card numbers, IBAN, PESEL) may appear as `⟦sekret-1a2b3c4d⟧`. Keep these placeholders unchanged when you edit; an unknown one gets `400 unknown_secret`.
 - Edits may need the owner's approval: then the answer is `202 {"proposal":{"id","status":"pending"}}` and nothing changes until they accept. `GET /proposals` lists yours with their status.
 - Read-only token: `403 read_only_token` on writes. Limit: 120 requests/min (`429`, `Retry-After`).
 

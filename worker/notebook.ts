@@ -7,7 +7,6 @@ import { agentApi } from "./agent.ts";
 import {
   APPROVAL_MODES,
   type ApiTokenInfo,
-  type AppSettings,
   type ApprovalMode,
   type FileUsage,
   type LinkPreview,
@@ -423,17 +422,6 @@ export class Notebook extends DurableObject<Env> {
     session.delete("/tokens/:id", (c) => {
       if (!this.store.revokeToken(c.req.param("id"), Date.now())) return c.json({ error: "not_found" }, 404);
       return c.json({ ok: true });
-    });
-
-    const settings = (): AppSettings => ({ redactSecrets: this.store.setting("redact_secrets") !== "off" });
-
-    session.get("/settings", (c) => c.json(settings()));
-
-    session.put("/settings", async (c) => {
-      const body = await readJson<{ redactSecrets?: unknown }>(c);
-      if (typeof body?.redactSecrets !== "boolean") return c.json({ error: "bad_request" }, 400);
-      this.store.setSetting("redact_secrets", body.redactSecrets ? "on" : "off");
-      return c.json(settings());
     });
 
     session.get("/proposals", (c) => c.json({ proposals: this.store.pendingProposals() }));

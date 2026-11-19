@@ -3212,10 +3212,6 @@ textarea {
   flex: 0 1 230px;
 }
 
-.settings-hint-gap {
-  margin-block-end: 14px;
-}
-
 @keyframes secret-in {
   from {
     opacity: 0;
@@ -3491,8 +3487,13 @@ textarea {
   font-weight: 600;
 }
 
-.tile-link:last-child {
+.tile-link:last-child,
+.tile-link:has(+ .tile-pin:last-child) {
   padding-block-end: 12px;
+}
+
+.tile[data-pinned] > .tile-link:first-child {
+  padding-inline-end: 40px;
 }
 
 .tile-link svg {

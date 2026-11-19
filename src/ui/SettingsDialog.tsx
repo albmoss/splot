@@ -1,6 +1,6 @@
 import { useLiveQuery } from "dexie-react-hooks";
 import { useEffect, useState, type FormEvent } from "react";
-import type { ApiTokenInfo, ApprovalMode, AppSettings, FileUsage, TokenScope } from "../../shared/types.ts";
+import type { ApiTokenInfo, ApprovalMode, FileUsage, TokenScope } from "../../shared/types.ts";
 import { api, type TokenSettings } from "../lib/api.ts";
 import { db } from "../lib/db.ts";
 import { fileSize, fullDate, plural } from "../lib/format.ts";
@@ -122,7 +122,6 @@ export function SettingsDialog({ open, onClose, onLogout }: { open: boolean; onC
   const [name, setName] = useState("");
   const [draft, setDraft] = useState<TokenSettings>(NEW_TOKEN);
   const [editing, setEditing] = useState<string | null>(null);
-  const [settings, setSettings] = useState<AppSettings | null>(null);
   const [secret, setSecret] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -142,10 +141,6 @@ export function SettingsDialog({ open, onClose, onLogout }: { open: boolean; onC
       .tokens()
       .then(({ tokens: list }) => setTokens(list))
       .catch(() => setError("Dostępne tylko online"));
-    api
-      .settings()
-      .then(setSettings)
-      .catch(() => setSettings(null));
     api
       .usage()
       .then(setUsage)
@@ -195,16 +190,6 @@ export function SettingsDialog({ open, onClose, onLogout }: { open: boolean; onC
       const res = await api.updateToken(id, next);
       setTokens((list) => list?.map((t) => (t.id === id ? res.token : t)) ?? null);
     } catch {
-      setError("Nie udało się zapisać zmian.");
-    }
-  };
-
-  const saveRedaction = async (redactSecrets: boolean) => {
-    setSettings({ redactSecrets });
-    try {
-      setSettings(await api.saveSettings({ redactSecrets }));
-    } catch {
-      setSettings({ redactSecrets: !redactSecrets });
       setError("Nie udało się zapisać zmian.");
     }
   };
@@ -301,22 +286,6 @@ export function SettingsDialog({ open, onClose, onLogout }: { open: boolean; onC
       <section className="settings-section">
         <h3>Agenci AI</h3>
         {error && <p className="settings-error">{error}</p>}
-        {settings && (
-          <>
-            <div className="settings-card">
-              <label className="settings-row settings-switch">
-                <span>Ukrywaj hasła i klucze</span>
-                <input
-                  type="checkbox"
-                  {...{ switch: "" }}
-                  checked={settings.redactSecrets}
-                  onChange={(e) => void saveRedaction(e.target.checked)}
-                />
-              </label>
-            </div>
-            <p className="settings-hint settings-hint-gap">#prywatne zawsze ukryte</p>
-          </>
-        )}
         {secret && (
           <div className="secret">
             <p>Widoczny tylko teraz</p>
@@ -345,6 +314,7 @@ export function SettingsDialog({ open, onClose, onLogout }: { open: boolean; onC
             Utwórz token
           </button>
         </form>
+        <p className="settings-hint">#prywatne zawsze ukryte</p>
         {tokens && tokens.length > 0 && (
           <ul className="settings-card token-list">
             {tokens.map((t) => (

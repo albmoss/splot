@@ -120,10 +120,6 @@ export interface Proposal {
   status: ProposalStatus;
 }
 
-export interface AppSettings {
-  redactSecrets: boolean;
-}
-
 export interface FileUsage {
   files: number;
   bytes: number;

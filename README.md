@@ -9,7 +9,7 @@ A small notes app in the spirit of Apple Notes. One installable web app for iPho
 - Last write wins; the overwritten version is kept in the note history
 - Version history with restore, trash that empties itself after 30 days
 - Light and dark theme from the system setting
-- Token-based API for AI agents ([docs/api.md](docs/api.md)): tokens limited to chosen folders, `#prywatne` notes and secrets hidden from agents, optional approval of agent edits
+- Token-based API for AI agents ([docs/api.md](docs/api.md)): tokens limited to chosen folders, `#prywatne` notes hidden from agents, optional approval of agent edits
 - No analytics, no third-party requests from the app (a link preview on the board is fetched by the server, only when asked)
 
 ## Stack
