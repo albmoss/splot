@@ -2,8 +2,8 @@ import { DAY_MS, TRASH_DAYS } from "../../shared/text.ts";
 import type { SyncStatus } from "./sync.ts";
 
 const time = new Intl.DateTimeFormat("pl", { hour: "2-digit", minute: "2-digit" });
-const weekday = new Intl.DateTimeFormat("pl", { weekday: "long" });
-const shortDate = new Intl.DateTimeFormat("pl", { day: "2-digit", month: "2-digit", year: "numeric" });
+const dayMonth = new Intl.DateTimeFormat("pl", { day: "numeric", month: "short" });
+const dayMonthYear = new Intl.DateTimeFormat("pl", { day: "numeric", month: "short", year: "numeric" });
 const longDate = new Intl.DateTimeFormat("pl", { dateStyle: "long", timeStyle: "short" });
 const monthName = new Intl.DateTimeFormat("pl", { month: "long" });
 
@@ -21,8 +21,7 @@ export function rowDate(ms: number, now = Date.now()): string {
   const days = daysAgo(ms, now);
   if (days <= 0) return time.format(ms);
   if (days === 1) return "Wczoraj";
-  if (days < 7) return weekday.format(ms);
-  return shortDate.format(ms);
+  return (new Date(ms).getFullYear() === new Date(now).getFullYear() ? dayMonth : dayMonthYear).format(ms);
 }
 
 export function fullDate(ms: number): string {

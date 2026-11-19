@@ -321,7 +321,7 @@ def check_wide_features(page, browser_name):
     page.keyboard.press("Enter")
     page.keyboard.type("mleko")
     page.wait_for_timeout(550)
-    assert page.locator('.row[aria-current="true"] .row-badge').inner_text().strip() == "0/2"
+    assert page.locator('.row[aria-current="true"] .row-progress').inner_text().strip() == "0/2"
 
     page.locator('.note-content ul[data-type="taskList"] > li > label').first.click()
     page.wait_for_timeout(1200)
@@ -330,7 +330,7 @@ def check_wide_features(page, browser_name):
         checked: Boolean(li.querySelector('input[type="checkbox"]')?.checked),
     }))""")
     assert items == [{"text": "mleko", "checked": False}, {"text": "chleb", "checked": True}], f"{browser_name}: unexpected list order {items}"
-    assert page.locator('.row[aria-current="true"] .row-badge').inner_text().strip() == "1/2"
+    assert page.locator('.row[aria-current="true"] .row-progress').inner_text().strip() == "1/2"
 
     page.locator('.folder-row:has-text("Inspiracje")').click()
     page.click('.board-pane button[aria-label="Dodaj inspirację"]')

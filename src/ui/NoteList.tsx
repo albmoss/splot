@@ -1,5 +1,5 @@
 import { useLayoutEffect, useState, type Ref } from "react";
-import { matchingLine, noteSnippet, noteTitle, taskProgress } from "../../shared/text.ts";
+import { matchingLine, noteTitle, taskProgress } from "../../shared/text.ts";
 import type { LocalNote } from "../lib/db.ts";
 import { firstImage } from "../lib/files.ts";
 import { groupLabel, plural, rowDate, trashDaysLeft } from "../lib/format.ts";
@@ -68,10 +68,19 @@ function groupNotes(notes: LocalNote[], mode: ListMode, searching: boolean): Gro
 function listBadge(note: LocalNote) {
   if (note.kind !== "list") return null;
   const { done, total } = taskProgress(note.body);
+  if (total === 0) {
+    return (
+      <span className="row-progress">
+        <ChecklistIcon />
+      </span>
+    );
+  }
   return (
-    <span className="row-badge">
-      <ChecklistIcon />
-      {total > 0 && `${done}/${total}`}
+    <span className="row-progress" data-done={done === total || undefined} aria-label={`${done} z ${total}`}>
+      <span className="row-bar" aria-hidden="true">
+        <span style={{ transform: `scaleX(${done / total})` }} />
+      </span>
+      {done}/{total}
     </span>
   );
 }
@@ -167,7 +176,7 @@ export function NoteList(props: NoteListProps) {
                     title={noteTitle(note.body) || (note.kind === "list" ? "Nowa lista" : "Nowa notatka")}
                     date={mode === "trash" && note.deletedAt ? `Zostało ${plural(trashDaysLeft(note.deletedAt), "dzień", "dni", "dni")}` : rowDate(note.editedAt)}
                     badge={searching ? null : listBadge(note)}
-                    detail={searching ? matchingLine(note.body, query) : note.kind === "list" ? "" : noteSnippet(note.body)}
+                    detail={searching ? matchingLine(note.body, query) : ""}
                     thumb={firstImage(note.body)}
                     selected={note.id === selectedId}
                     onOpen={() => props.onOpen(note.id)}

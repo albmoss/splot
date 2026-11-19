@@ -1013,17 +1013,45 @@ textarea {
   text-overflow: ellipsis;
 }
 
-.row-badge {
+.row-progress {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
+  gap: 6px;
   flex: none;
   font-variant-numeric: tabular-nums;
 }
 
-.row-badge svg {
+.row-progress svg {
   inline-size: 16px;
   block-size: 16px;
+}
+
+.row-bar {
+  inline-size: 44px;
+  block-size: 5px;
+  overflow: hidden;
+  border-radius: 3px;
+  background: var(--fill);
+}
+
+.row-bar > span {
+  display: block;
+  block-size: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+  transform-origin: left;
+}
+
+.row-progress[data-done] .row-bar > span {
+  background: light-dark(#34c759, #30d158);
+}
+
+[data-layout="wide"] .row[aria-current="true"] .row-bar {
+  background: #ffffff40;
+}
+
+[data-layout="wide"] .row[aria-current="true"] .row-bar > span {
+  background: #fff;
 }
 
 .folder-item {
