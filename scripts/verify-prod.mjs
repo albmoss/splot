@@ -7,6 +7,13 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const targetUrl = (process.env.NOTATKI_URL || "").replace(/\/+$/, "");
 const distHtmlPath = join(root, "dist", "client", "index.html");
 
+function prodPassword() {
+  if (process.env.NOTATKI_PROD_PASSWORD) return process.env.NOTATKI_PROD_PASSWORD;
+  const file = join(root, ".prod.vars");
+  if (!existsSync(file)) return "";
+  return readFileSync(file, "utf8").match(/^\s*NOTATKI_PROD_PASSWORD\s*=\s*"?([^"\r\n]*?)"?\s*$/m)?.[1] ?? "";
+}
+
 function extractAssets(html) {
   const js = [...html.matchAll(/src="(\/assets\/[^"]+\.js)"/g)].map((m) => m[1]).sort();
   const css = [...html.matchAll(/href="(\/assets\/[^"]+\.css)"/g)].map((m) => m[1]).sort();
@@ -105,7 +112,7 @@ with sync_playwright() as p:
         assert abs(info["rect"]["width"] - 393) < 1.0 and abs(info["rect"]["bottom"] - 852) < 1.0
         print(f"[deploy:verify] authenticated Settings check OK ({info['usageText']})")
     else:
-        print("[deploy:verify] unauthenticated shell & asset check OK (set NOTATKI_PROD_PASSWORD for authenticated Settings check)")
+        print("[deploy:verify] unauthenticated shell & asset check OK (put NOTATKI_PROD_PASSWORD in .prod.vars for the authenticated Settings check)")
 
     assert not failed_assets, f"Failed assets: {failed_assets}"
     assert not page_errors, f"Page errors: {page_errors}"
@@ -122,7 +129,7 @@ execFileSync("python", ["-"], {
     ...process.env,
     NOTATKI_PROD_VERIFY: JSON.stringify({
       url: targetUrl,
-      password: process.env.NOTATKI_PROD_PASSWORD || "",
+      password: prodPassword(),
       assets: liveAssets,
     }),
   },
