@@ -21,11 +21,11 @@ export default defineConfig({
         background_color: "#f2f2f7",
         theme_color: "#f2f2f7",
         icons: [
-          { src: "/note-192.png", sizes: "192x192", type: "image/png" },
-          { src: "/note-512.png", sizes: "512x512", type: "image/png" },
-          { src: "/note-maskable-512.png", sizes: "512x512", type: "image/png", purpose: "maskable" },
+          { src: "/ascii-192.png", sizes: "192x192", type: "image/png" },
+          { src: "/ascii-512.png", sizes: "512x512", type: "image/png" },
+          { src: "/ascii-maskable-512.png", sizes: "512x512", type: "image/png", purpose: "maskable" },
         ],
-        shortcuts: [{ name: "Nowa notatka", short_name: "Nowa", url: "/?new=1", icons: [{ src: "/note-192.png", sizes: "192x192" }] }],
+        shortcuts: [{ name: "Nowa notatka", short_name: "Nowa", url: "/?new=1", icons: [{ src: "/ascii-192.png", sizes: "192x192" }] }],
       },
       workbox: {
         navigateFallback: "/index.html",
