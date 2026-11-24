@@ -308,7 +308,14 @@ export function agentApi(deps: AgentDeps) {
     c.json({
       proposals: store()
         .tokenProposals(c.get("token").id)
-        .map((p) => ({ id: short(p.id), note: short(p.noteId), action: p.action, status: p.status, created: minute(p.createdAt) })),
+        .map((p) => ({
+          id: short(p.id),
+          note: short(p.noteId),
+          title: visible(p.title),
+          action: p.action,
+          status: p.status,
+          created: minute(p.createdAt),
+        })),
     }),
   );
 

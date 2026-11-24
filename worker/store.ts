@@ -227,6 +227,7 @@ export interface ProposalPayload {
 export interface AgentProposal {
   id: string;
   noteId: string;
+  title: string;
   action: ProposalAction;
   status: ProposalStatus;
   createdAt: number;
@@ -984,7 +985,7 @@ export class Store {
       base.rev,
       now,
     );
-    return { id, noteId, action, status: "pending", createdAt: now };
+    return { id, noteId, title: noteTitle(payload.body ?? base.body), action, status: "pending", createdAt: now };
   }
 
   pendingProposalCount(): number {
@@ -1012,7 +1013,17 @@ export class Store {
   tokenProposals(tokenId: string): AgentProposal[] {
     return this.sql
       .all<ProposalRow>("SELECT * FROM proposals WHERE token_id = ? ORDER BY created_at DESC LIMIT 50", tokenId)
-      .map((row) => ({ id: row.id, noteId: row.note_id, action: row.action, status: row.status, createdAt: row.created_at }));
+      .map((row) => {
+        const payload = JSON.parse(row.payload) as ProposalPayload;
+        return {
+          id: row.id,
+          noteId: row.note_id,
+          title: noteTitle(row.action === "delete" ? row.base_body : (payload.body ?? row.base_body)),
+          action: row.action,
+          status: row.status,
+          createdAt: row.created_at,
+        };
+      });
   }
 
   decideProposal(id: string, accept: boolean, now: number): NoteRecord | "rejected" | "not_found" | "failed" {

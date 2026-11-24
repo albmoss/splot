@@ -399,5 +399,12 @@ test("an accepted proposal merges with the user's edit made in the meantime, a r
   assert.equal(typeof accepted === "object" && accepted.body, "Zakupy na sobotę\n\nmleko\n\nchleb");
   assert.equal(store.getNote(note.id)?.deletedAt, null);
   assert.equal(store.pendingProposalCount(), 0);
+  assert.deepEqual(
+    store.tokenProposals(token.id).map((p) => [p.id, p.title, p.status]),
+    [
+      [add.id, "Zakupy", "accepted"],
+      [drop.id, "Zakupy", "rejected"],
+    ],
+  );
   assert.equal(store.decideProposal(add.id, true, t0 + 4), "not_found");
 });
