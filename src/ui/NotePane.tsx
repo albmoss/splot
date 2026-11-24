@@ -422,10 +422,10 @@ export function NotePane({
         <div className="toolbar-actions">
           {trash ? (
             <>
-              <button type="button" className="icon-button" aria-label="Przywróć notatkę" onClick={() => onRestore(noteId)}>
+              <button type="button" className="icon-button glass" aria-label="Przywróć notatkę" onClick={() => onRestore(noteId)}>
                 <RestoreIcon />
               </button>
-              <button type="button" className="icon-button danger" aria-label="Usuń na zawsze" onClick={() => onPurge(noteId)}>
+              <button type="button" className="icon-button glass danger" aria-label="Usuń na zawsze" onClick={() => onPurge(noteId)}>
                 <TrashIcon />
               </button>
             </>

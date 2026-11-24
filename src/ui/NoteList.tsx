@@ -231,6 +231,11 @@ interface ListFooterProps {
 export function ListFooter(props: ListFooterProps) {
   return (
     <footer className="list-footer">
+      {props.sync && (
+        <span className="footer-sync-pill glass narrow-only" role="status">
+          {props.sync}
+        </span>
+      )}
       <span className="footer-status wide-only">
         {props.count && <span>{props.count}</span>}
         {props.sync && <span className="sync-note">{props.sync}</span>}
@@ -255,7 +260,7 @@ export function ListFooter(props: ListFooterProps) {
       {props.onCompose && (
         <button
           type="button"
-          className="icon-button glass narrow-only"
+          className={`icon-button narrow-only ${props.addLabel ? "board-add-fab" : "glass"}`}
           aria-label={props.addLabel ?? "Nowa notatka"}
           onClick={props.onCompose}
         >

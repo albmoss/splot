@@ -535,6 +535,7 @@ textarea {
   block-size: 100%;
   overflow-y: auto;
   overscroll-behavior-y: contain;
+  scroll-padding-bottom: calc(84px + var(--safe-bottom));
   padding-inline: max(16px, var(--safe-left)) max(16px, var(--safe-right));
   padding-block-end: calc(84px + var(--safe-bottom));
   display: flex;
@@ -695,9 +696,9 @@ textarea {
   flex: none;
   display: inline-flex;
   align-items: center;
-  block-size: 30px;
-  padding: 0 10px;
-  border-radius: 15px;
+  min-block-size: 38px;
+  padding: 0 12px;
+  border-radius: 19px;
   color: var(--muted);
   font: var(--text-subhead);
   transition: background-color 150ms, color 150ms;
@@ -706,7 +707,7 @@ textarea {
 .tag-grid {
   display: flex;
   flex-wrap: wrap;
-  gap: 2px;
+  gap: 4px;
   margin-inline: -6px;
 }
 
@@ -717,6 +718,7 @@ textarea {
 }
 
 [data-layout="wide"] .chip {
+  min-block-size: 26px;
   block-size: 26px;
   padding: 0 8px;
   border-radius: 13px;
@@ -792,6 +794,16 @@ textarea {
   overscroll-behavior-x: chain;
   scrollbar-width: none;
   scroll-timeline: --swipe inline;
+}
+
+.swipe.swipe-trail-only {
+  grid-template-columns: 100% max-content;
+  inline-size: 100%;
+}
+
+.swipe.swipe-trail-only .folder-row {
+  inline-size: 100%;
+  background: var(--card);
 }
 
 .swipe[data-dragging] {
@@ -889,6 +901,10 @@ textarea {
     animation-timeline: --swipe;
   }
 
+  .swipe-trail-only .swipe-panel.trail .swipe-action {
+    animation-name: swipe-trail-only;
+  }
+
   @keyframes swipe-lead {
     0% {
       scale: 1;
@@ -905,6 +921,18 @@ textarea {
   @keyframes swipe-trail {
     0%,
     60% {
+      scale: 0.5;
+      opacity: 0;
+    }
+
+    100% {
+      scale: 1;
+      opacity: 1;
+    }
+  }
+
+  @keyframes swipe-trail-only {
+    0% {
       scale: 0.5;
       opacity: 0;
     }
@@ -1072,14 +1100,20 @@ textarea {
   position: relative;
   display: flex;
   align-items: center;
+  transition: opacity 180ms var(--ease-out);
+}
+
+.folder-pane[data-editing] .folder-item:not([data-editable]) {
+  opacity: 0.45;
 }
 
 .folder-item + .folder-item::before {
   content: "";
   position: absolute;
   inset-block-start: 0;
-  inset-inline: 56px 0;
+  inset-inline: 62px 0;
   border-block-start: 0.5px solid var(--separator);
+  z-index: 2;
   pointer-events: none;
 }
 
@@ -1090,7 +1124,7 @@ textarea {
   gap: 14px;
   min-inline-size: 0;
   min-block-size: 54px;
-  padding: 0 16px 0 18px;
+  padding: 0 16px;
   text-align: start;
   transition: background-color 280ms var(--ease-out);
 }
@@ -1102,7 +1136,33 @@ textarea {
 
 .folder-icon {
   display: grid;
+  place-items: center;
+  flex: none;
+  inline-size: 32px;
+  block-size: 32px;
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
   color: var(--accent);
+}
+
+.folder-icon svg {
+  inline-size: 19px;
+  block-size: 19px;
+}
+
+[data-tone="board"] .folder-icon {
+  background: color-mix(in srgb, var(--board) 22%, transparent);
+  color: var(--board);
+}
+
+[data-tone="trash"] .folder-icon {
+  background: color-mix(in srgb, #8e8e93 22%, transparent);
+  color: light-dark(#636366, #aeaeb2);
+}
+
+[data-tone="review"] .folder-icon {
+  background: color-mix(in srgb, #ff9f0a 22%, transparent);
+  color: light-dark(#c93400, #ff9f0a);
 }
 
 .folder-name {
@@ -1136,19 +1196,36 @@ textarea {
   color: var(--accent);
 }
 
+.folder-rename,
 .folder-delete {
   display: grid;
   place-items: center;
   flex: none;
   inline-size: 44px;
   block-size: 44px;
-  margin-inline-end: 6px;
   border-radius: 50%;
+  transition: background-color 140ms var(--ease-out), transform 140ms var(--ease-out);
+}
+
+.folder-rename {
+  color: var(--tool);
+}
+
+.folder-delete {
+  margin-inline-end: 6px;
   color: var(--danger);
 }
 
+.folder-rename svg,
+.folder-delete svg {
+  inline-size: 20px;
+  block-size: 20px;
+}
+
+.folder-rename:active,
 .folder-delete:active {
   background: var(--fill);
+  transform: scale(0.92);
 }
 
 .folder-pane .group:first-of-type {
@@ -1173,11 +1250,9 @@ textarea {
 }
 
 [data-layout="wide"] .folder-icon {
-  place-items: center;
   inline-size: 28px;
   block-size: 28px;
   border-radius: 8px;
-  background: color-mix(in srgb, var(--accent) 18%, transparent);
 }
 
 [data-layout="wide"] .folder-icon svg {
@@ -1185,28 +1260,15 @@ textarea {
   block-size: 18px;
 }
 
-[data-layout="wide"] [data-tone="board"] .folder-icon {
-  background: color-mix(in srgb, var(--board) 22%, transparent);
-  color: var(--board);
-}
-
-[data-layout="wide"] [data-tone="trash"] .folder-icon {
-  background: color-mix(in srgb, #8e8e93 22%, transparent);
-  color: light-dark(#636366, #aeaeb2);
-}
-
-[data-layout="wide"] [data-tone="review"] .folder-icon {
-  background: color-mix(in srgb, #ff9f0a 22%, transparent);
-  color: light-dark(#c93400, #ff9f0a);
-}
-
 [data-tone="review"] .folder-count {
   color: light-dark(#c93400, #ff9f0a);
   font-weight: 600;
 }
 
-[data-layout="wide"] .folder-pane .toolbar-actions .icon-button,
-[data-layout="wide"] .format-toolbar > .icon-button:not([aria-pressed="true"]) {
+.folder-pane .toolbar-actions .icon-button:not(.done-button),
+.folder-pane .toolbar-actions .text-button,
+.format-bar > .icon-button:not([aria-pressed="true"]):not([aria-expanded="true"]),
+.modal-header > .icon-button {
   color: var(--tool);
 }
 
@@ -1276,6 +1338,32 @@ textarea {
   block-size: 48px;
 }
 
+.footer-sync-pill {
+  position: absolute;
+  inset-block-end: calc(100% + 10px);
+  inset-inline-start: 50%;
+  translate: -50% 0;
+  padding: 5px 12px;
+  border-radius: 999px;
+  color: var(--muted);
+  font: var(--text-caption);
+  font-weight: 600;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.board-add-fab {
+  background: var(--accent);
+  color: #fff;
+  box-shadow: 0 4px 14px color-mix(in srgb, var(--accent) 40%, transparent);
+}
+
+.board-add-fab:active:not(:disabled) {
+  background: var(--accent);
+  filter: brightness(0.92);
+  transform: scale(0.94);
+}
+
 [data-layout="wide"] .list-footer {
   position: static;
   flex-shrink: 0;
@@ -1328,7 +1416,7 @@ textarea {
   transform: scale(0.96);
 }
 
-@media (hover: hover) {
+@media (hover: hover) and (pointer: fine) {
   .board-add:hover {
     filter: brightness(1.1);
   }
@@ -1357,6 +1445,11 @@ textarea {
   block-size: 44px;
   padding: 0;
   border-radius: 50%;
+  color: var(--tool);
+}
+
+[data-layout="narrow"] .note-toolbar .more-button {
+  color: var(--tool);
 }
 
 [data-layout="narrow"] .nav-back.glass span {
@@ -1452,6 +1545,8 @@ textarea {
 
 [data-layout="narrow"] .note-scroll {
   padding-block-start: calc(60px + var(--safe-top));
+  scroll-padding-top: calc(64px + var(--safe-top));
+  scroll-padding-bottom: calc(76px + var(--safe-bottom));
 }
 
 [data-layout="narrow"] .note-scroll::after {
@@ -1528,7 +1623,7 @@ textarea {
   }
 }
 
-@media (hover: hover) {
+@media (hover: hover) and (pointer: fine) {
   .empty-create-button:hover .empty-create-circle {
     filter: brightness(1.08);
   }
@@ -1607,6 +1702,11 @@ textarea {
 [data-layout="narrow"] .menu > button svg {
   inline-size: 22px;
   block-size: 22px;
+  color: var(--tool);
+}
+
+[data-layout="narrow"] .menu > button.danger svg {
+  color: var(--danger);
 }
 
 .menu-tiles {
@@ -1805,9 +1905,11 @@ textarea {
   background: var(--paper);
 }
 
-.sticky-button:hover {
-  background: var(--fill);
-  color: var(--text);
+@media (hover: hover) and (pointer: fine) {
+  .sticky-button:hover {
+    background: var(--fill);
+    color: var(--text);
+  }
 }
 
 .note-pane[data-sticky] .note-scroll {
@@ -2231,6 +2333,12 @@ textarea {
   z-index: -1;
 }
 
+.table-delete::after {
+  content: "";
+  position: absolute;
+  inset: -8px;
+}
+
 .table-delete svg {
   inline-size: 12px;
   block-size: 12px;
@@ -2410,15 +2518,20 @@ textarea {
 }
 
 .backlink {
-  padding: 6px 12px;
+  display: inline-flex;
+  align-items: center;
+  min-block-size: 40px;
+  padding: 6px 14px;
   border-radius: 999px;
   background: var(--fill);
   color: var(--accent);
   font-size: 15px;
+  transition: background-color 140ms var(--ease-out), transform 140ms var(--ease-out);
 }
 
 .backlink:active {
   background: var(--pressed);
+  transform: scale(0.97);
 }
 
 .note-editor ul[data-type="taskList"] {
@@ -2656,6 +2769,7 @@ textarea {
   max-block-size: 100%;
   overflow-y: auto;
   overscroll-behavior: contain;
+  padding: 0 16px calc(20px + var(--safe-bottom));
   border-radius: 34px 34px 0 0;
   background: var(--card);
   box-shadow: 0 -8px 40px #00000040, 0 0 0 0.5px light-dark(#00000012, #ffffff1c);
@@ -2665,7 +2779,7 @@ textarea {
   scroll-margin-block: 76px 16px;
 }
 
-[data-layout="narrow"] .modal-settings:not(.modal-confirm) > .modal-body {
+[data-layout="narrow"] :is(.modal-settings, .modal-move, .modal-proposals):not(.modal-confirm) > .modal-body {
   background: var(--sheet-bg);
 }
 
@@ -2789,12 +2903,8 @@ textarea {
 }
 
 .modal-move .folder-card {
-  margin-block: 14px 8px;
+  margin-block: 6px 8px;
   background: var(--sheet-card);
-}
-
-[data-layout="narrow"] .modal-move:not(.modal-confirm) > .modal-body {
-  background: var(--sheet-bg);
 }
 
 [data-layout="wide"] .modal-move {
@@ -3034,19 +3144,18 @@ textarea {
   position: sticky;
   inset-block-start: 0;
   z-index: 2;
-  padding-block-start: 20px;
+  margin-inline: -16px;
+  padding: 20px 16px 10px 20px;
+  background: var(--card);
   touch-action: none;
+}
+
+[data-layout="narrow"] :is(.modal-settings, .modal-move, .modal-proposals):not(.modal-confirm) .modal-header {
+  background: var(--sheet-bg);
 }
 
 [data-layout="narrow"] .modal-history .modal-body {
   min-block-size: 70%;
-  padding: 0 16px calc(20px + var(--safe-bottom));
-}
-
-[data-layout="narrow"] .modal-history .modal-header {
-  margin-inline: -16px;
-  padding: 20px 16px 10px 20px;
-  background: var(--card);
 }
 
 .settings-section {
@@ -3314,12 +3423,15 @@ textarea {
 }
 
 .access-approval {
+  flex-wrap: wrap;
+  gap: 8px 12px;
   padding-inline-end: 12px;
 }
 
 .access-approval .segmented {
   inline-size: auto;
-  flex: 0 1 230px;
+  flex: 1 1 210px;
+  max-inline-size: 240px;
 }
 
 .settings-hint-gap {
@@ -3424,7 +3536,7 @@ textarea {
 .board-pinned {
   display: grid;
   gap: 12px;
-  margin-block-end: 12px;
+  margin-block-end: 20px;
 }
 
 .board-pinned + .board-grid {
@@ -3478,7 +3590,7 @@ textarea {
   border-radius: 18px;
 }
 
-@media (hover: hover) {
+@media (hover: hover) and (pointer: fine) {
   .tile:hover {
     box-shadow: 0 2px 10px light-dark(#00000014, #00000066);
   }
@@ -3703,7 +3815,7 @@ textarea {
   border: 1.5px dashed var(--separator);
   border-radius: 18px;
   background: var(--sheet-card);
-  transition: background-color 160ms var(--ease-out), border-color 160ms var(--ease-out);
+  transition: background-color 160ms var(--ease-out), border-color 160ms var(--ease-out), transform 140ms var(--ease-out);
 }
 
 .add-drop[data-dragging] {
@@ -3758,22 +3870,41 @@ textarea {
   justify-content: start;
   align-items: center;
   gap: 12px;
-  padding: 10px 16px 10px 10px;
+  min-block-size: 56px;
+  padding: 10px 16px 10px 12px;
+  border: 0;
+  border-radius: 16px;
 }
 
 [data-layout="narrow"] .add-drop-icon {
-  inline-size: 40px;
-  block-size: 40px;
-  border-radius: 12px;
+  inline-size: 36px;
+  block-size: 36px;
+  border-radius: 10px;
 }
 
 [data-layout="narrow"] .add-drop-icon svg {
-  inline-size: 24px;
-  block-size: 24px;
+  inline-size: 20px;
+  block-size: 20px;
 }
 
 [data-layout="narrow"] .add-drop-title {
   font: var(--text-body);
+}
+
+[data-layout="narrow"] .add-pick {
+  margin-block: 6px 4px;
+}
+
+[data-layout="narrow"] .add-row {
+  gap: 19px;
+  min-block-size: 54px;
+  padding: 0 8px 0 19px;
+}
+
+.add-drop:active,
+button.add-row:active {
+  background: var(--pressed);
+  transform: scale(0.985);
 }
 
 .add-row {
@@ -3786,7 +3917,7 @@ textarea {
   background: var(--sheet-card);
   font: var(--text-body);
   text-align: start;
-  transition: background-color 160ms var(--ease-out);
+  transition: background-color 160ms var(--ease-out), transform 140ms var(--ease-out);
 }
 
 .add-row > svg {

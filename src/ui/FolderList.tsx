@@ -1,6 +1,17 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { ContextMenu, menuOnContext, placeMenu, type MenuState } from "./ContextMenu.tsx";
-import { BoardIcon, CheckIcon, ChevronIcon, FolderIcon, FolderPlusIcon, InboxIcon, RenameIcon, SettingsIcon, TrashIcon } from "./icons.tsx";
+import {
+  BoardIcon,
+  CheckIcon,
+  ChevronIcon,
+  FolderIcon,
+  FolderPlusIcon,
+  InboxIcon,
+  RenameIcon,
+  SettingsIcon,
+  TrashFillIcon,
+  TrashIcon,
+} from "./icons.tsx";
 import { sameScope, type Scope } from "./scope.ts";
 
 export interface FolderItem {
@@ -34,20 +45,169 @@ interface RowProps {
   count: number;
   current: boolean;
   tone?: "board" | "trash" | "review";
+  editable?: boolean;
+  swipe?: boolean;
   onClick: () => void;
+  onRename?: () => void;
   onDelete?: () => void;
   onMenu?: (x: number, y: number) => void;
 }
 
-function FolderRow({ icon, name, count, current, tone, onClick, onDelete, onMenu }: RowProps) {
+function FolderRow({ icon, name, count, current, tone, editable, swipe, onClick, onRename, onDelete, onMenu }: RowProps) {
+  const scroller = useRef<HTMLDivElement>(null);
+  const touchedAt = useRef(0);
+  const open = useRef(false);
+  const mouse = useRef<{ pointer: number; x: number; y: number; start: number; moved: boolean } | null>(null);
+  const suppressClick = useRef(false);
+
+  const isOpen = () => (scroller.current?.scrollLeft ?? 0) > 4;
+  const rest = (behavior: ScrollBehavior) => {
+    open.current = false;
+    scroller.current?.scrollTo({ left: 0, behavior });
+  };
+
+  useEffect(() => {
+    if (!swipe) return;
+    const row = scroller.current;
+    const list = row?.closest(".list-pane");
+    if (!row || !list) return;
+    const closeIfOpen = () => {
+      if (open.current && isOpen()) rest("smooth");
+    };
+    const onPointerDown = (event: PointerEvent) => {
+      if (!row.contains(event.target as Node)) closeIfOpen();
+    };
+    list.addEventListener("scroll", closeIfOpen, { passive: true });
+    document.addEventListener("pointerdown", onPointerDown, { passive: true });
+    return () => {
+      list.removeEventListener("scroll", closeIfOpen);
+      document.removeEventListener("pointerdown", onPointerDown);
+    };
+  }, [swipe]);
+
+  const markTouched = () => {
+    touchedAt.current = Date.now();
+  };
+
+  const mouseDown = (event: ReactPointerEvent<HTMLDivElement>) => {
+    markTouched();
+    suppressClick.current = false;
+    if (event.pointerType !== "mouse" || event.button !== 0) return;
+    mouse.current = { pointer: event.pointerId, x: event.clientX, y: event.clientY, start: event.currentTarget.scrollLeft, moved: false };
+  };
+
+  const mouseMove = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const m = mouse.current;
+    const row = event.currentTarget;
+    if (!m || m.pointer !== event.pointerId) return;
+    const dx = event.clientX - m.x;
+    if (!m.moved) {
+      const dy = Math.abs(event.clientY - m.y);
+      if (dy > 6 && dy > Math.abs(dx)) {
+        mouse.current = null;
+        return;
+      }
+      if (Math.abs(dx) < 6) return;
+      m.moved = true;
+      row.setPointerCapture(event.pointerId);
+      row.dataset.dragging = "";
+    }
+    markTouched();
+    row.scrollLeft = Math.max(0, m.start - dx);
+  };
+
+  const mouseUp = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const m = mouse.current;
+    const row = event.currentTarget;
+    mouse.current = null;
+    if (!m?.moved || m.pointer !== event.pointerId) return;
+    suppressClick.current = true;
+    const target = row.scrollLeft > 28 ? row.scrollWidth - row.clientWidth : 0;
+    delete row.dataset.dragging;
+    markTouched();
+    open.current = target > 0;
+    row.scrollTo({ left: target, behavior: "smooth" });
+  };
+
+  const inlineEdit = !swipe && Boolean(onDelete);
+  const rowButton = (
+    <button
+      type="button"
+      className="folder-row"
+      aria-current={current ? "true" : undefined}
+      onClick={() => (swipe && isOpen() ? rest("smooth") : onClick())}
+    >
+      <span className="folder-icon">{icon}</span>
+      <span className="folder-name">{name}</span>
+      {!inlineEdit && <span className="folder-count">{count}</span>}
+      {!inlineEdit && <ChevronIcon className="folder-chevron" />}
+    </button>
+  );
+
+  if (swipe && onRename && onDelete) {
+    return (
+      <li className="folder-item" data-tone={tone} data-editable="" onContextMenu={onMenu && menuOnContext(onMenu)}>
+        <div
+          className="swipe swipe-trail-only"
+          ref={scroller}
+          onPointerDown={mouseDown}
+          onPointerMove={mouseMove}
+          onPointerUp={mouseUp}
+          onPointerCancel={mouseUp}
+          onClickCapture={(event) => {
+            if (!suppressClick.current) return;
+            suppressClick.current = false;
+            event.preventDefault();
+            event.stopPropagation();
+          }}
+          onTouchStart={markTouched}
+          onWheel={markTouched}
+          onScroll={() => {
+            if (Date.now() - touchedAt.current < 2000) open.current = isOpen();
+          }}
+        >
+          <div className="swipe-content">{rowButton}</div>
+          <div className="swipe-panel trail">
+            <button
+              type="button"
+              tabIndex={-1}
+              className="swipe-action move"
+              aria-label={`Zmień nazwę ${name}`}
+              title="Zmień nazwę"
+              onClick={() => {
+                rest("instant");
+                onRename();
+              }}
+            >
+              <RenameIcon />
+            </button>
+            <button
+              type="button"
+              tabIndex={-1}
+              className="swipe-action danger"
+              aria-label={`Usuń ${name}`}
+              title="Usuń"
+              onClick={() => {
+                rest("instant");
+                onDelete();
+              }}
+            >
+              <TrashFillIcon />
+            </button>
+          </div>
+        </div>
+      </li>
+    );
+  }
+
   return (
-    <li className="folder-item" data-tone={tone} onContextMenu={onMenu && menuOnContext(onMenu)}>
-      <button type="button" className="folder-row" aria-current={current ? "true" : undefined} onClick={onClick}>
-        <span className="folder-icon">{icon}</span>
-        <span className="folder-name">{name}</span>
-        {!onDelete && <span className="folder-count">{count}</span>}
-        {!onDelete && <ChevronIcon className="folder-chevron" />}
-      </button>
+    <li className="folder-item" data-tone={tone} data-editable={editable || undefined} onContextMenu={onMenu && menuOnContext(onMenu)}>
+      {rowButton}
+      {onRename && onDelete && (
+        <button type="button" className="folder-rename" aria-label={`Zmień nazwę ${name}`} onClick={onRename}>
+          <RenameIcon />
+        </button>
+      )}
       {onDelete && (
         <button type="button" className="folder-delete" aria-label={`Usuń ${name}`} onClick={onDelete}>
           <TrashIcon />
@@ -69,7 +229,7 @@ export function FolderList(props: FolderListProps) {
   }, [folders.length, wide]);
   return (
     <>
-    <div className="list-pane folder-pane">
+    <div className="list-pane folder-pane" data-editing={isEditing || undefined}>
       <header className="list-header">
         <div className="list-toolbar">
           <h1 className="large-title">Foldery</h1>
@@ -126,8 +286,11 @@ export function FolderList(props: FolderListProps) {
               name={folder.name}
               count={folder.count}
               current={is({ kind: "folder", id: folder.id })}
+              editable
+              swipe={!wide && !isEditing}
               onClick={() => (isEditing ? props.onRename(folder.id) : props.onOpen({ kind: "folder", id: folder.id }))}
-              onDelete={isEditing ? () => props.onDelete(folder.id) : undefined}
+              onRename={() => props.onRename(folder.id)}
+              onDelete={isEditing || !wide ? () => props.onDelete(folder.id) : undefined}
               onMenu={(x, y) =>
                 setMenu(
                   placeMenu(x, y, [

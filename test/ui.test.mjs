@@ -362,11 +362,14 @@ def check_wide_features(page, browser_name):
     if page.locator('.list-view .nav-back:visible').count():
         page.click('.list-view .nav-back')
     page.wait_for_selector('.folder-pane button:has-text("Edytuj")', timeout=5000)
+    assert page.locator('.folder-card .swipe-trail-only').count() > 0, f"{browser_name}: expected swipeable user folder on narrow"
     page.click('.folder-pane button:has-text("Edytuj")')
+    assert page.locator('.folder-rename').count() > 0, f"{browser_name}: expected rename button in folder edit mode"
     assert page.locator('.folder-delete').count() > 0
     page.set_viewport_size({"width": 1280, "height": 800})
     page.wait_for_function("() => document.querySelector('.app')?.dataset.layout === 'wide'")
     assert page.locator('.folder-delete').count() == 0, f"{browser_name}: editing leaked into wide"
+    assert page.locator('.folder-rename').count() == 0, f"{browser_name}: rename button leaked into wide"
 
 def run_engine(browser_name):
     print(f"[test:ui] running {browser_name}...", flush=True)
