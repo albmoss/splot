@@ -811,7 +811,7 @@ function Workspace() {
           open(id);
         }}
       />
-      <SettingsDialog open={settingsOpen} onClose={() => setSettingsOpen(false)} onLogout={logout} />
+      <SettingsDialog open={settingsOpen} wide={wide} onClose={() => setSettingsOpen(false)} onLogout={logout} />
       <ProposalsDialog open={proposalsOpen} onClose={closeProposals} />
       <MoveDialog
         open={moveFor !== null}

@@ -308,3 +308,10 @@ export const RenameIcon = (p: IconProps) => (
     <path d="M15.6 4.6a2.1 2.1 0 0 1 3 3L8.2 18l-4 1 1-4z" />
   </Icon>
 );
+
+export const KeyIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <circle cx="8.5" cy="14.5" r="4" />
+    <path d="m11.5 11.5 8-8M16.5 6.5l2.5 2.5M14 9l2 2" />
+  </Icon>
+);

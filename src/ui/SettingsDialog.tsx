@@ -8,7 +8,7 @@ import { applyPwaUpdate, checkPwaUpdate, usePwaUpdate } from "../lib/pwa.ts";
 import { sync, useSyncStatus } from "../lib/sync.ts";
 import { setSlideshow, useSlideshow } from "../lib/prefs.ts";
 import { setTraceEnabled, traceEnabled } from "../lib/trace.ts";
-import { CloseIcon, CopyIcon, SyncIcon } from "./icons.tsx";
+import { CloseIcon, CopyIcon, KeyIcon, PlusIcon, SettingsIcon, SyncIcon } from "./icons.tsx";
 import { ConfirmDialog, Modal } from "./Modal.tsx";
 
 const STATUS_TEXT = {
@@ -62,7 +62,17 @@ function Segmented<T extends string>({
   );
 }
 
-function AccessFields({ value, folders, onChange }: { value: TokenSettings; folders: FolderOption[]; onChange: (next: TokenSettings) => void }) {
+function AccessFields({
+  value,
+  folders,
+  wide,
+  onChange,
+}: {
+  value: TokenSettings;
+  folders: FolderOption[];
+  wide: boolean;
+  onChange: (next: TokenSettings) => void;
+}) {
   const selected = value.folders;
   const toggle = (id: string | null, on: boolean) => {
     const current = selected ?? folders.map((f) => f.id);
@@ -70,9 +80,16 @@ function AccessFields({ value, folders, onChange }: { value: TokenSettings; fold
   };
   return (
     <>
-      <div className="settings-row settings-row-picker">
-        <Segmented label="Uprawnienia" options={SCOPES} value={value.scope} onChange={(scope) => onChange({ ...value, scope })} />
-      </div>
+      {wide ? (
+        <div className="settings-row access-approval">
+          <span>Uprawnienia</span>
+          <Segmented label="Uprawnienia" options={SCOPES} value={value.scope} onChange={(scope) => onChange({ ...value, scope })} />
+        </div>
+      ) : (
+        <div className="settings-row settings-row-picker">
+          <Segmented label="Uprawnienia" options={SCOPES} value={value.scope} onChange={(scope) => onChange({ ...value, scope })} />
+        </div>
+      )}
       <label className="settings-row settings-switch">
         <span>Wszystkie foldery</span>
         <input
@@ -115,9 +132,13 @@ function tokenSummary(t: ApiTokenInfo, folders: FolderOption[]): string {
   return parts.join(" · ");
 }
 
-export function SettingsDialog({ open, onClose, onLogout }: { open: boolean; onClose: () => void; onLogout: () => void }) {
+type Tab = "general" | "agents";
+
+export function SettingsDialog({ open, wide, onClose, onLogout }: { open: boolean; wide: boolean; onClose: () => void; onLogout: () => void }) {
   const status = useSyncStatus();
   const update = usePwaUpdate();
+  const [tab, setTab] = useState<Tab>("general");
+  const [creating, setCreating] = useState(false);
   const [tokens, setTokens] = useState<ApiTokenInfo[] | null>(null);
   const [name, setName] = useState("");
   const [draft, setDraft] = useState<TokenSettings>(NEW_TOKEN);
@@ -160,6 +181,7 @@ export function SettingsDialog({ open, onClose, onLogout }: { open: boolean; onC
     if (!open) return;
     setSecret(null);
     setEditing(null);
+    setCreating(false);
     setError(null);
     load();
     void checkPwaUpdate();
@@ -175,6 +197,7 @@ export function SettingsDialog({ open, onClose, onLogout }: { open: boolean; onC
       setCopied(false);
       setName("");
       setDraft(NEW_TOKEN);
+      setCreating(false);
     } catch {
       setError("Nie udało się utworzyć tokenu.");
     }
@@ -215,187 +238,314 @@ export function SettingsDialog({ open, onClose, onLogout }: { open: boolean; onC
     setCopied(true);
   };
 
+  const showGeneral = !wide || tab === "general";
+  const showAgents = !wide || tab === "agents";
+  const showForm = !wide || creating;
+  const heading = wide ? (tab === "agents" ? "Agenci AI" : "Ogólne") : "Ustawienia";
+
   return (
     <Modal open={open} onClose={onClose} label="Ustawienia" className="modal-settings">
-      <header
-        className="modal-header"
-        onClick={(event) => {
-          if (!(event.target as Element).closest("button")) setDebugTaps((n) => n + 1);
-        }}
-      >
-        <h2>Ustawienia</h2>
-        <button type="button" className="icon-button glass" aria-label="Zamknij" onClick={onClose}>
-          <CloseIcon />
-        </button>
-      </header>
-
-      <section className="settings-section">
-        <div className="settings-card">
-          <div className="settings-row">
-            <span className={`sync-dot sync-${status}`} aria-hidden="true" />
-            <span className="settings-status">{STATUS_TEXT[status]}</span>
-            <button
-              type="button"
-              className="icon-button"
-              aria-label="Sprawdź teraz"
-              title="Sprawdź teraz"
-              disabled={status === "syncing"}
-              onClick={() => {
-                sync.schedule(0);
-                void checkPwaUpdate();
-              }}
-            >
-              <SyncIcon className={status === "syncing" ? "spin" : undefined} />
-            </button>
-          </div>
-          {update.ready && (
-            <button
-              type="button"
-              className="settings-action"
-              disabled={update.applying}
-              onClick={() => void applyPwaUpdate()}
-            >
-              {update.applying ? "Aktualizowanie…" : "Aktualizuj aplikację"}
-            </button>
-          )}
-        </div>
-      </section>
-
-      <section className="settings-section">
-        <div className="settings-card">
-          <label className="settings-row settings-switch">
-            <span>Przewijaj zdjęcia w inspiracjach</span>
-            <input type="checkbox" {...{ switch: "" }} checked={slideshow} onChange={(e) => setSlideshow(e.target.checked)} />
-          </label>
-        </div>
-      </section>
-
-      {usage && (
-        <section className="settings-section">
-          <h3>Zdjęcia i pliki</h3>
-          <div className="settings-card">
-            <div className="settings-row usage-row">
-              <span>{plural(usage.files, "plik", "pliki", "plików")}</span>
-              <span className="settings-value">
-                {fileSize(usage.bytes)} z {fileSize(usage.limitBytes)}
-              </span>
+      <div className="settings-shell">
+        {wide && (
+          <aside className="settings-nav">
+            <div className="settings-nav-title" onClick={() => setDebugTaps((n) => n + 1)}>
+              Ustawienia
             </div>
-            <div className="usage-bar" aria-hidden="true">
-              <span
-                style={{
-                  transform: `scaleX(${usage.bytes > 0 ? Math.max(0.015, Math.min(1, usage.bytes / usage.limitBytes)) : 0})`,
-                }}
-              />
-            </div>
-          </div>
-          <p className="settings-hint">
-            {usage.bytes >= usage.limitBytes ||
-            usage.month.writes >= usage.month.writeLimit ||
-            usage.month.reads >= usage.month.readLimit
-              ? "Limit osiągnięty"
-              : `Do ${fileSize(usage.maxFileBytes)} na plik`}
-          </p>
-        </section>
-      )}
-
-      <section className="settings-section">
-        <h3>Agenci AI</h3>
-        {error && <p className="settings-error">{error}</p>}
-        {settings && (
-          <>
-            <div className="settings-card">
-              <label className="settings-row settings-switch">
-                <span>Ukrywaj hasła i klucze</span>
-                <input
-                  type="checkbox"
-                  {...{ switch: "" }}
-                  checked={settings.redactSecrets}
-                  onChange={(e) => void saveRedaction(e.target.checked)}
-                />
-              </label>
-            </div>
-            <p className="settings-hint settings-hint-gap">#prywatne zawsze ukryte</p>
-          </>
-        )}
-        {secret && (
-          <div className="secret">
-            <p>Widoczny tylko teraz</p>
-            <div className="secret-row">
-              <code>{secret}</code>
-              <button type="button" className="icon-button" aria-label="Kopiuj token" onClick={copy}>
-                <CopyIcon />
+            <div className="settings-tabs" role="tablist" aria-orientation="vertical" aria-label="Sekcje ustawień">
+              <button
+                type="button"
+                role="tab"
+                className="settings-tab"
+                aria-selected={tab === "general"}
+                onClick={() => setTab("general")}
+              >
+                <span className="settings-tab-icon">
+                  <SettingsIcon />
+                </span>
+                <span>Ogólne</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                className="settings-tab"
+                aria-selected={tab === "agents"}
+                onClick={() => setTab("agents")}
+              >
+                <span className="settings-tab-icon">
+                  <KeyIcon />
+                </span>
+                <span>Agenci AI</span>
+                {tokens && tokens.length > 0 && <span className="settings-tab-count">{tokens.length}</span>}
               </button>
             </div>
-            {copied && <p className="secret-copied">Skopiowano</p>}
-            <pre className="secret-example">{`curl -H "Authorization: Bearer ${secret}" \\\n  ${location.origin}/api/v1/notes`}</pre>
-          </div>
-        )}
-        <form className="settings-card" onSubmit={create}>
-          <input
-            className="settings-input"
-            type="text"
-            placeholder="Nazwa agenta"
-            value={name}
-            maxLength={60}
-            onChange={(e) => setName(e.target.value)}
-            aria-label="Nazwa agenta"
-          />
-          <AccessFields value={draft} folders={folders} onChange={setDraft} />
-          <button type="submit" className="settings-action" disabled={!name.trim()}>
-            Utwórz token
-          </button>
-        </form>
-        {tokens && tokens.length > 0 && (
-          <ul className="settings-card token-list">
-            {tokens.map((t) => (
-              <li key={t.id} className={editing === t.id ? "token-open" : undefined}>
+            <div className="settings-nav-foot">
+              <div className="settings-nav-status">
+                <span className={`sync-dot sync-${status}`} aria-hidden="true" />
+                <span className="settings-status">{STATUS_TEXT[status]}</span>
                 <button
                   type="button"
-                  className="token-head"
-                  aria-expanded={editing === t.id}
-                  onClick={() => setEditing((id) => (id === t.id ? null : t.id))}
+                  className="icon-button settings-nav-sync"
+                  aria-label="Sprawdź teraz"
+                  title="Sprawdź teraz"
+                  disabled={status === "syncing"}
+                  onClick={() => {
+                    sync.schedule(0);
+                    void checkPwaUpdate();
+                  }}
                 >
-                  <span className="token-name">{t.name}</span>
-                  <span className="token-meta">{tokenSummary(t, folders)}</span>
+                  <SyncIcon className={status === "syncing" ? "spin" : undefined} />
                 </button>
-                <button type="button" className="text-button danger" onClick={() => setRevoking(t)}>
-                  Unieważnij
+              </div>
+              {usage && (
+                <div className="settings-nav-usage">
+                  {fileSize(usage.bytes)} z {fileSize(usage.limitBytes)} · {plural(usage.files, "plik", "pliki", "plików")}
+                </div>
+              )}
+              {update.ready && (
+                <button
+                  type="button"
+                  className="settings-nav-update"
+                  disabled={update.applying}
+                  onClick={() => void applyPwaUpdate()}
+                >
+                  {update.applying ? "Aktualizowanie…" : "Aktualizuj aplikację"}
                 </button>
-                {editing === t.id && (
-                  <div className="token-access">
-                    <AccessFields value={t} folders={folders} onChange={(next) => void saveToken(t.id, next)} />
+              )}
+              <button type="button" className="settings-nav-logout" onClick={onLogout}>
+                Wyloguj
+              </button>
+            </div>
+          </aside>
+        )}
+
+        <div className="settings-main">
+          <header
+            className="modal-header"
+            onClick={(event) => {
+              if (!(event.target as Element).closest("button")) setDebugTaps((n) => n + 1);
+            }}
+          >
+            <h2>{heading}</h2>
+            <button type="button" className="icon-button glass" aria-label="Zamknij" onClick={onClose}>
+              <CloseIcon />
+            </button>
+          </header>
+
+          <div className="settings-content">
+            {showGeneral && (
+              <>
+                <section className="settings-section">
+                  {wide && <h3>Synchronizacja</h3>}
+                  <div className="settings-card">
+                    <div className="settings-row">
+                      <span className={`sync-dot sync-${status}`} aria-hidden="true" />
+                      <span className="settings-status">{STATUS_TEXT[status]}</span>
+                      <button
+                        type="button"
+                        className="icon-button"
+                        aria-label="Sprawdź teraz"
+                        title="Sprawdź teraz"
+                        disabled={status === "syncing"}
+                        onClick={() => {
+                          sync.schedule(0);
+                          void checkPwaUpdate();
+                        }}
+                      >
+                        <SyncIcon className={status === "syncing" ? "spin" : undefined} />
+                      </button>
+                    </div>
+                    {update.ready && (
+                      <button
+                        type="button"
+                        className="settings-action"
+                        disabled={update.applying}
+                        onClick={() => void applyPwaUpdate()}
+                      >
+                        {update.applying ? "Aktualizowanie…" : "Aktualizuj aplikację"}
+                      </button>
+                    )}
+                  </div>
+                </section>
+
+                <section className="settings-section">
+                  {wide && <h3>Wyświetlanie</h3>}
+                  <div className="settings-card">
+                    <label className="settings-row settings-switch">
+                      <span>Przewijaj zdjęcia w inspiracjach</span>
+                      <input type="checkbox" {...{ switch: "" }} checked={slideshow} onChange={(e) => setSlideshow(e.target.checked)} />
+                    </label>
+                  </div>
+                </section>
+
+                {usage && (
+                  <section className="settings-section">
+                    <h3>Zdjęcia i pliki</h3>
+                    <div className="settings-card">
+                      <div className="settings-row usage-row">
+                        <span>{plural(usage.files, "plik", "pliki", "plików")}</span>
+                        <span className="settings-value">
+                          {fileSize(usage.bytes)} z {fileSize(usage.limitBytes)}
+                        </span>
+                      </div>
+                      <div className="usage-bar" aria-hidden="true">
+                        <span
+                          style={{
+                            transform: `scaleX(${usage.bytes > 0 ? Math.max(0.015, Math.min(1, usage.bytes / usage.limitBytes)) : 0})`,
+                          }}
+                        />
+                      </div>
+                    </div>
+                    <p className="settings-hint">
+                      {usage.bytes >= usage.limitBytes ||
+                      usage.month.writes >= usage.month.writeLimit ||
+                      usage.month.reads >= usage.month.readLimit
+                        ? "Limit osiągnięty"
+                        : `Do ${fileSize(usage.maxFileBytes)} na plik`}
+                    </p>
+                  </section>
+                )}
+              </>
+            )}
+
+            {showAgents && (
+              <section className="settings-section">
+                {!wide && <h3>Agenci AI</h3>}
+                {error && <p className="settings-error">{error}</p>}
+                {settings && (
+                  <>
+                    {wide && <h3>Prywatność</h3>}
+                    <div className="settings-card">
+                      <label className="settings-row settings-switch">
+                        <span>Ukrywaj hasła i klucze</span>
+                        <input
+                          type="checkbox"
+                          {...{ switch: "" }}
+                          checked={settings.redactSecrets}
+                          onChange={(e) => void saveRedaction(e.target.checked)}
+                        />
+                      </label>
+                    </div>
+                    <p className="settings-hint settings-hint-gap">#prywatne zawsze ukryte</p>
+                  </>
+                )}
+                {secret && (
+                  <div className="secret">
+                    <p>Widoczny tylko teraz</p>
+                    <div className="secret-row">
+                      <code>{secret}</code>
+                      <button type="button" className="icon-button" aria-label="Kopiuj token" onClick={copy}>
+                        <CopyIcon />
+                      </button>
+                    </div>
+                    {copied && <p className="secret-copied">Skopiowano</p>}
+                    <pre className="secret-example">{`curl -H "Authorization: Bearer ${secret}" \\\n  ${location.origin}/api/v1/notes`}</pre>
                   </div>
                 )}
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
 
-      {(tracing || debugTaps >= 5) && (
-        <section className="settings-section">
-          <div className="settings-card">
-            <button
-              type="button"
-              className="settings-action"
-              onClick={() => {
-                setTraceEnabled(!tracing);
-                setTracing(!tracing);
-              }}
-            >
-              {tracing ? "Zatrzymaj zapis gestów" : "Zapisuj gesty"}
-            </button>
+                {wide && (
+                  <div className="settings-section-head">
+                    <h3>Tokeny</h3>
+                    <button
+                      type="button"
+                      className="settings-new-token"
+                      aria-expanded={creating}
+                      onClick={() => {
+                        setCreating((v) => !v);
+                        setError(null);
+                      }}
+                    >
+                      {creating ? (
+                        "Anuluj"
+                      ) : (
+                        <>
+                          <PlusIcon />
+                          <span>Nowy token</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+                )}
+
+                {showForm && (
+                  <form className="settings-card settings-token-form" onSubmit={create}>
+                    <input
+                      className="settings-input"
+                      type="text"
+                      placeholder="Nazwa agenta"
+                      value={name}
+                      maxLength={60}
+                      onChange={(e) => setName(e.target.value)}
+                      autoFocus={wide && creating}
+                      aria-label="Nazwa agenta"
+                    />
+                    <AccessFields value={draft} folders={folders} wide={wide} onChange={setDraft} />
+                    <button type="submit" className="settings-action" disabled={!name.trim()}>
+                      Utwórz token
+                    </button>
+                  </form>
+                )}
+
+                {tokens && tokens.length > 0 ? (
+                  <ul className="settings-card token-list">
+                    {tokens.map((t) => (
+                      <li key={t.id} className={editing === t.id ? "token-open" : undefined}>
+                        <button
+                          type="button"
+                          className="token-head"
+                          aria-expanded={editing === t.id}
+                          onClick={() => setEditing((id) => (id === t.id ? null : t.id))}
+                        >
+                          <span className="token-name">{t.name}</span>
+                          <span className="token-meta">{tokenSummary(t, folders)}</span>
+                        </button>
+                        <button type="button" className="text-button danger" onClick={() => setRevoking(t)}>
+                          Unieważnij
+                        </button>
+                        {editing === t.id && (
+                          <div className="token-access">
+                            <AccessFields value={t} folders={folders} wide={wide} onChange={(next) => void saveToken(t.id, next)} />
+                          </div>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  wide && !creating && tokens !== null && <p className="settings-empty">Brak aktywnych tokenów</p>
+                )}
+              </section>
+            )}
+
+            {(tracing || debugTaps >= 5) && (
+              <section className="settings-section">
+                {wide && <h3>Diagnostyka</h3>}
+                <div className="settings-card">
+                  <button
+                    type="button"
+                    className="settings-action"
+                    onClick={() => {
+                      setTraceEnabled(!tracing);
+                      setTracing(!tracing);
+                    }}
+                  >
+                    {tracing ? "Zatrzymaj zapis gestów" : "Zapisuj gesty"}
+                  </button>
+                </div>
+              </section>
+            )}
+
+            {!wide && (
+              <section className="settings-section">
+                <div className="settings-card">
+                  <button type="button" className="settings-action danger" onClick={onLogout}>
+                    Wyloguj
+                  </button>
+                </div>
+              </section>
+            )}
           </div>
-        </section>
-      )}
-
-      <section className="settings-section">
-        <div className="settings-card">
-          <button type="button" className="settings-action danger" onClick={onLogout}>
-            Wyloguj
-          </button>
         </div>
-      </section>
+      </div>
+
       <ConfirmDialog
         open={revoking !== null}
         title="Unieważnić token?"

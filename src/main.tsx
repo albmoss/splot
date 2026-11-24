@@ -8,6 +8,7 @@ import "./styles.css";
 initPwa();
 initTrace();
 void navigator.storage?.persist?.();
+if (!("switch" in HTMLInputElement.prototype)) document.documentElement.dataset.customSwitch = "";
 
 const viewport = window.visualViewport;
 if (viewport) {

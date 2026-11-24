@@ -392,6 +392,12 @@ def run_engine(browser_name):
             page.wait_for_selector('.list-pane', timeout=15000)
 
         console_errors.clear()
+        footer_box = page.evaluate("""() => {
+            const footer = document.querySelector('.list-footer');
+            const btns = Array.from(footer.querySelectorAll('button:not([hidden])')).map(b => b.getBoundingClientRect().right);
+            return { vw: window.innerWidth, footerRight: footer.getBoundingClientRect().right, maxBtnRight: Math.max(...btns) };
+        }""")
+        assert footer_box["maxBtnRight"] <= footer_box["footerRight"] + 0.5 and footer_box["maxBtnRight"] <= footer_box["vw"] - 15, f"{browser_name}: narrow footer overflow {footer_box}"
         check_history_nav(page, browser_name)
         open_settings(page)
         page.wait_for_selector('.modal-settings[open]', timeout=5000)
@@ -482,7 +488,12 @@ def run_engine(browser_name):
             const d = document.querySelector('.modal-settings');
             return { width: d.getBoundingClientRect().width, radius: getComputedStyle(d).borderRadius };
         }""")
-        assert abs(wide["width"] - 560) < 1.0 and wide["radius"] == "22px", f"{browser_name}: wide modal invalid {wide}"
+        assert abs(wide["width"] - 720) < 1.0 and wide["radius"] == "16px", f"{browser_name}: wide modal invalid {wide}"
+        page.click('.settings-tab:has-text("Agenci AI")')
+        page.wait_for_selector('.settings-new-token', timeout=5000)
+        page.click('.settings-new-token')
+        page.wait_for_selector('.settings-token-form .settings-input', timeout=5000)
+        page.click('.settings-tab:has-text("Ogólne")')
         assert page.locator('.modal-settings .settings-action', has_text="Zapisuj gesty").count() == 0, f"{browser_name}: trace should start hidden"
         for _ in range(5):
             page.click('.modal-settings .modal-header h2')
