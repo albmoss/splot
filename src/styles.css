@@ -1384,12 +1384,15 @@ textarea {
 }
 
 .board-actions {
+  flex: 0 1 auto;
   gap: 10px;
   min-inline-size: 0;
 }
 
 .board-actions .search {
   flex: 0 1 280px;
+  inline-size: 280px;
+  max-inline-size: 100%;
   min-inline-size: 0;
   margin: 0;
 }
@@ -3513,7 +3516,7 @@ textarea {
 }
 
 [data-layout="wide"] .modal-settings .token-head {
-  padding: 10px 0 10px 14px;
+  padding: 10px 6px 10px 14px;
   font-size: 14px;
 }
 
@@ -3795,12 +3798,99 @@ textarea {
   padding: 0 8px 0 0;
 }
 
+.token-name-field {
+  padding: 12px 14px;
+}
+
+.token-name-field .settings-input {
+  min-block-size: 44px;
+  padding: 0 13px;
+  border: 1px solid light-dark(#0000001c, #ffffff26);
+  border-radius: 12px;
+  background: var(--fill);
+  transition: border-color 140ms var(--ease-out), background-color 140ms var(--ease-out), box-shadow 140ms var(--ease-out);
+}
+
+.token-name-field .settings-input::placeholder {
+  color: light-dark(#6e6e73, #aeaeb2);
+}
+
+.token-name-field .settings-input:focus {
+  border-color: var(--accent);
+  background: var(--sheet-card);
+  box-shadow: 0 0 0 2.5px color-mix(in srgb, var(--accent) 32%, transparent);
+}
+
+.token-submit-row {
+  padding: 10px 14px 12px;
+}
+
+.settings-submit {
+  inline-size: 100%;
+  border-radius: 14px;
+}
+
+.settings-submit:disabled {
+  background: var(--fill);
+  color: var(--tool);
+  opacity: 0.65;
+}
+
+[data-layout="wide"] .modal-settings .token-name-field {
+  padding: 12px 14px 10px;
+}
+
+[data-layout="wide"] .modal-settings .token-name-field .settings-input {
+  min-block-size: 38px;
+  padding: 0 12px;
+  border-radius: 9px;
+  font-size: 14px;
+}
+
+[data-layout="wide"] .modal-settings .token-submit-row {
+  padding: 10px 14px 12px;
+}
+
+[data-layout="wide"] .modal-settings .settings-submit {
+  min-block-size: 38px;
+  border-radius: 10px;
+  font-size: 14px;
+}
+
 .token-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-inline-size: 0;
+  padding: 11px 6px 11px 16px;
+  text-align: start;
+  transition: background-color 140ms var(--ease-out);
+}
+
+.token-head-text {
+  flex: 1;
   display: grid;
   gap: 3px;
   min-inline-size: 0;
-  padding: 11px 0 11px 16px;
-  text-align: start;
+}
+
+.token-chevron {
+  flex: none;
+  inline-size: 15px;
+  block-size: 15px;
+  color: var(--muted);
+  opacity: 0.7;
+  transition: transform 180ms var(--ease-out);
+}
+
+.token-head[aria-expanded="true"] .token-chevron {
+  transform: rotate(90deg);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .token-head:hover {
+    background: var(--fill);
+  }
 }
 
 .token-name {

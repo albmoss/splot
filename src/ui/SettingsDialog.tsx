@@ -8,7 +8,7 @@ import { applyPwaUpdate, checkPwaUpdate, usePwaUpdate } from "../lib/pwa.ts";
 import { sync, useSyncStatus } from "../lib/sync.ts";
 import { setSlideshow, useSlideshow } from "../lib/prefs.ts";
 import { setTraceEnabled, traceEnabled } from "../lib/trace.ts";
-import { CloseIcon, CopyIcon, KeyIcon, PlusIcon, SettingsIcon, SyncIcon } from "./icons.tsx";
+import { ChevronIcon, CloseIcon, CopyIcon, KeyIcon, PlusIcon, SettingsIcon, SyncIcon } from "./icons.tsx";
 import { ConfirmDialog, Modal } from "./Modal.tsx";
 
 const STATUS_TEXT = {
@@ -124,7 +124,7 @@ function tokenSummary(t: ApiTokenInfo, folders: FolderOption[]): string {
   const parts = [t.scope === "read" ? "Tylko odczyt" : "Odczyt i zapis"];
   if (t.folders !== null) {
     const names = folders.filter((f) => t.folders?.includes(f.id)).map((f) => f.name);
-    parts.push(names.length === 1 ? names[0] : plural(names.length, "folder", "foldery", "folderów"));
+    parts.push(names.length === 0 ? "bez folderów" : names.length === 1 ? names[0] : plural(names.length, "folder", "foldery", "folderów"));
   }
   if (!t.board) parts.push("bez inspiracji");
   if (t.scope === "read_write" && t.approval !== "none") parts.push(t.approval === "all" ? "wszystko do akceptacji" : "edycje do akceptacji");
@@ -468,20 +468,24 @@ export function SettingsDialog({ open, wide, onClose, onLogout }: { open: boolea
 
                 {showForm && (
                   <form className="settings-card settings-token-form" onSubmit={create}>
-                    <input
-                      className="settings-input"
-                      type="text"
-                      placeholder="Nazwa agenta"
-                      value={name}
-                      maxLength={60}
-                      onChange={(e) => setName(e.target.value)}
-                      autoFocus={wide && creating}
-                      aria-label="Nazwa agenta"
-                    />
+                    <div className="token-name-field">
+                      <input
+                        className="settings-input"
+                        type="text"
+                        placeholder="Nazwa agenta"
+                        value={name}
+                        maxLength={60}
+                        onChange={(e) => setName(e.target.value)}
+                        autoFocus={wide && creating}
+                        aria-label="Nazwa agenta"
+                      />
+                    </div>
                     <AccessFields value={draft} folders={folders} wide={wide} onChange={setDraft} />
-                    <button type="submit" className="settings-action" disabled={!name.trim()}>
-                      Utwórz token
-                    </button>
+                    <div className="token-submit-row">
+                      <button type="submit" className="filled-button settings-submit" disabled={!name.trim()}>
+                        Utwórz token
+                      </button>
+                    </div>
                   </form>
                 )}
 
@@ -495,8 +499,11 @@ export function SettingsDialog({ open, wide, onClose, onLogout }: { open: boolea
                           aria-expanded={editing === t.id}
                           onClick={() => setEditing((id) => (id === t.id ? null : t.id))}
                         >
-                          <span className="token-name">{t.name}</span>
-                          <span className="token-meta">{tokenSummary(t, folders)}</span>
+                          <span className="token-head-text">
+                            <span className="token-name">{t.name}</span>
+                            <span className="token-meta">{tokenSummary(t, folders)}</span>
+                          </span>
+                          <ChevronIcon className="token-chevron" />
                         </button>
                         <button type="button" className="text-button danger" onClick={() => setRevoking(t)}>
                           Unieważnij

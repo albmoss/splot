@@ -336,6 +336,13 @@ def check_wide_features(page, browser_name):
     assert page.locator('.row[aria-current="true"] .row-progress').inner_text().strip() == "1/2"
 
     page.locator('.folder-row:has-text("Inspiracje")').click()
+    page.wait_for_selector('.board-pane .board-add', timeout=5000)
+    board_search = page.evaluate("""() => {
+        const box = document.querySelector('.board-actions .search');
+        const input = box?.querySelector('input');
+        return { box: box?.getBoundingClientRect().width || 0, input: input?.getBoundingClientRect().width || 0 };
+    }""")
+    assert board_search["box"] >= 200 and board_search["input"] >= 150, f"{browser_name}: board search collapsed {board_search}"
     page.click('.board-pane .board-add')
     page.wait_for_selector('.modal-add[data-open="true"]', timeout=5000)
     page.fill('.modal-add .add-link input', "example.com/styl")
@@ -438,7 +445,7 @@ def run_engine(browser_name):
 
         token_name = f"ui-test-{browser_name}"
         page.fill('.settings-input', token_name)
-        page.click('.settings-action[type="submit"]')
+        page.click('.settings-submit[type="submit"]')
         page.wait_for_selector('.secret', timeout=5000)
         page.evaluate("""(name) => {
             const li = Array.from(document.querySelectorAll('.token-list li')).find(el => el.textContent.includes(name));

@@ -381,6 +381,19 @@ test("a folder-scoped token sees only its folder, never #prywatne, and files onl
   assert.deepEqual(store.backlinks("plan").map((n) => n.id), ["note-home"]);
   const all = store.listNotes({}, { folders: null, board: true });
   assert.ok(Array.isArray(all) && !all.some((n) => n.id === "note-private"));
+
+  const fresh = store.createFolder("Nowy", t0 + 1, "folder-new");
+  store.createNote("Tajne z nowego", false, fresh.id, "note", "user", t0 + 2, "note-new");
+  const scopedTok = store.createToken("tok-scoped", "agent", "read_write", "h-scoped", t0, { folders: [work.id], board: false }, "none");
+  const boardOnlyTok = store.createToken("tok-board", "prop", "read_write", "h-board", t0, { folders: [], board: true }, "all");
+  assert.equal(store.getNote("note-new", scopedTok), null);
+  assert.ok(!store.inScope("note", fresh.id, scopedTok));
+  const boardVisible = store.listNotes({}, boardOnlyTok);
+  assert.deepEqual(Array.isArray(boardVisible) && boardVisible.map((n) => n.id), ["note-board"]);
+  assert.equal(store.getNote("note-new", boardOnlyTok), null);
+  const updated = store.updateToken(scopedTok.id, { folders: [work.id, fresh.id] });
+  assert.ok(updated);
+  assert.equal(store.getNote("note-new", updated)?.id, "note-new");
 });
 
 test("an accepted proposal merges with the user's edit made in the meantime, a rejected one changes nothing", () => {
