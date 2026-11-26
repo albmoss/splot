@@ -201,6 +201,7 @@ const pyDriver = String.raw`
 import json
 import os
 import re
+from time import time
 from playwright.sync_api import sync_playwright
 
 cfg = json.loads(os.environ["NOTATKI_UI_TEST"])
@@ -378,10 +379,64 @@ def check_wide_features(page, browser_name):
     assert page.locator('.folder-delete').count() == 0, f"{browser_name}: editing leaked into wide"
     assert page.locator('.folder-rename').count() == 0, f"{browser_name}: rename button leaked into wide"
 
+BOARD_DOCK_CARDS = 8
+
+
+def seed_board_dock(request):
+    login = request.post("/api/login", data={"password": password})
+    assert login.ok, f"Board fixture login failed: HTTP {login.status}"
+    now = int(time() * 1000)
+    body = "Pierwszy wiersz.\n\nDrugi wiersz.\n\nTrzeci wiersz."
+    changes = [
+        {"id": f"board-dock-{i}", "kind": "inspiration", "body": f"Karta przewijania {i}\n\n{body}",
+         "baseRev": 0, "createdAt": now - i, "editedAt": now - i, "updatedAt": now - i, "deletedAt": None, "pinned": False}
+        for i in range(BOARD_DOCK_CARDS)
+    ]
+    sync = request.post("/api/sync", data={"lastRev": 0, "changes": changes})
+    assert sync.ok, f"Could not seed board cards: HTTP {sync.status}"
+
+
+def check_board_dock(page):
+    page.locator('.folder-pane .folder-row', has_text="Inspiracje").click()
+    expect_nav(page, "webkit", "open board", "list", False)
+    cards = page.locator('.board-grid .tile', has_text="Karta przewijania")
+    cards.nth(BOARD_DOCK_CARDS - 1).wait_for()
+    pane = page.locator('.board-pane')
+    viewport = page.viewport_size
+    height = pane.evaluate("""pane => {
+        const cards = Array.from(pane.querySelectorAll('.board-grid .tile'));
+        return Math.ceil(Math.max(...cards.map(card => card.getBoundingClientRect().bottom))) + 24;
+    }""")
+    page.set_viewport_size({**viewport, "height": height})
+    page.wait_for_function("height => document.querySelector('.board-pane').clientHeight === height", arg=height)
+    bounds = pane.evaluate("""async (pane) => {
+        const footer = document.querySelector('.list-footer');
+        await Promise.allSettled(footer.getAnimations().filter(animation => animation.timeline === document.timeline).map(animation => animation.finished));
+        const cards = pane.querySelectorAll('.board-grid .tile');
+        const lowest = () => Math.max(...[...cards].map(card => card.getBoundingClientRect().bottom));
+        const before = lowest();
+        pane.scrollTo({top: pane.scrollHeight, behavior: 'instant'});
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        return {before, after: lowest(), dock: footer.getBoundingClientRect().top};
+    }""")
+    assert bounds["dock"] < bounds["before"] <= height, f"Expected a board that fits the viewport but not above the dock: {bounds}"
+    assert bounds["after"] <= bounds["dock"], f"Board card covered by dock after scrolling: {bounds}"
+    page.set_viewport_size(viewport)
+    page.click('.list-view .nav-back')
+    expect_nav(page, "webkit", "leave board", "folders", False)
+    print("[test:ui] WebKit board dock OK", flush=True)
+
+
 def run_engine(browser_name):
     print(f"[test:ui] running {browser_name}...", flush=True)
     url = urls[browser_name]
     with sync_playwright() as p:
+        if browser_name == "webkit":
+            request = p.request.new_context(base_url=url, ignore_https_errors=True, extra_http_headers={"Origin": url})
+            try:
+                seed_board_dock(request)
+            finally:
+                request.dispose()
         launcher = getattr(p, browser_name)
         browser = launcher.launch()
         context = browser.new_context(viewport={"width": 393, "height": 852}, device_scale_factor=2, ignore_https_errors=True)
@@ -399,6 +454,14 @@ def run_engine(browser_name):
             page.wait_for_selector('.list-pane', timeout=15000)
 
         console_errors.clear()
+        if browser_name == "webkit":
+            check_board_dock(page)
+        if cfg["boardDockOnly"]:
+            assert not page_errors and not console_errors, (page_errors, console_errors)
+            context.close()
+            browser.close()
+            return
+
         footer_box = page.evaluate("""() => {
             const footer = document.querySelector('.list-footer');
             const btns = Array.from(footer.querySelectorAll('button:not([hidden])')).map(b => b.getBoundingClientRect().right);
@@ -558,7 +621,7 @@ def run_engine(browser_name):
         browser.close()
         print(f"[test:ui] {browser_name} OK", flush=True)
 
-for name in ("chromium", "webkit"):
+for name in (("webkit",) if cfg["boardDockOnly"] else ("chromium", "webkit")):
     run_engine(name)
 `;
 
@@ -618,7 +681,7 @@ const proxy = await startSwProxy(wranglerPort, proxyPort, httpsPort, tls);
 try {
   await waitReady(wranglerUrl, server);
   await runPython(pyDriver, {
-    NOTATKI_UI_TEST: JSON.stringify({ urls, password }),
+    NOTATKI_UI_TEST: JSON.stringify({ urls, password, boardDockOnly: process.argv.includes("--board-dock-only") }),
   });
 } catch (err) {
   console.error(logs);

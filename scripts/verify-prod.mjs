@@ -28,18 +28,38 @@ if (liveAssets.js.length === 0 || liveAssets.css.length === 0) {
   throw new Error(`Unexpected live HTML assets: ${JSON.stringify(liveAssets)}`);
 }
 
-const skipDist = process.argv.includes("--no-dist-check");
-if (!skipDist && existsSync(distHtmlPath)) {
+const compareDist = !process.argv.includes("--no-dist-check") && existsSync(distHtmlPath);
+if (compareDist) {
   const distAssets = extractAssets(readFileSync(distHtmlPath, "utf8"));
   if (JSON.stringify(liveAssets) !== JSON.stringify(distAssets)) {
     throw new Error(`Live assets ${JSON.stringify(liveAssets)} do not match dist/client ${JSON.stringify(distAssets)}`);
   }
 }
 
-for (const path of [...liveAssets.js, ...liveAssets.css, "/sw.js", "/manifest.webmanifest"]) {
-  const res = await fetch(`${targetUrl}${path}`, { cache: "no-store" });
-  if (!res.ok) throw new Error(`GET ${targetUrl}${path} returned ${res.status}`);
+const swUrl = `${targetUrl}/sw.js`;
+const swRes = await fetch(swUrl, { cache: "no-store" });
+if (!swRes.ok) throw new Error(`GET ${swUrl} returned ${swRes.status}`);
+const swSource = await swRes.text();
+const precacheList = swSource.match(/\bprecacheAndRoute\s*\(\s*(\[[^\]]*\])/u)?.[1];
+if (!precacheList) throw new Error(`${swUrl} has no inline Workbox precache list`);
+const precacheUrls = new Set(
+  [...precacheList.matchAll(/[{,]\s*(?:url|"url"|'url')\s*:\s*(["'])([^"']+)\1/gu)]
+    .map(([, , url]) => new URL(url, swUrl).href),
+);
+
+for (const path of [...liveAssets.js, ...liveAssets.css]) {
+  const url = `${targetUrl}${path}`;
+  if (!precacheUrls.has(url)) throw new Error(`${swUrl} does not precache ${path}`);
+  const res = await fetch(url, { cache: "no-store" });
+  if (!res.ok) throw new Error(`GET ${url} returned ${res.status}`);
+  if (compareDist && !Buffer.from(await res.arrayBuffer()).equals(readFileSync(join(root, "dist", "client", path)))) {
+    throw new Error(`Live asset ${path} differs from dist/client`);
+  }
 }
+
+const manifestUrl = `${targetUrl}/manifest.webmanifest`;
+const manifestRes = await fetch(manifestUrl, { cache: "no-store" });
+if (!manifestRes.ok) throw new Error(`GET ${manifestUrl} returned ${manifestRes.status}`);
 
 for (const [method, path] of [
   ["POST", "/api/preview"],
