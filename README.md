@@ -4,6 +4,7 @@ A small notes app in the spirit of Apple Notes. One installable web app for iPho
 
 - First line is the title, autosave while typing, search, pinning, `#tags`, checklists, `[[links]]` between notes with backlinks
 - Lists show progress below the title. Checked items move to the bottom.
+- New tables start with two columns, a header row and one body row.
 - Inspiration board: photos, links and short notes in a grid, with an optional photo slideshow
 - Paste a photo into a note or inspiration from the clipboard
 - Works offline: edits are stored in IndexedDB and synced when the network returns

@@ -65,12 +65,10 @@ function Segmented<T extends string>({
 function AccessFields({
   value,
   folders,
-  wide,
   onChange,
 }: {
   value: TokenSettings;
   folders: FolderOption[];
-  wide: boolean;
   onChange: (next: TokenSettings) => void;
 }) {
   const selected = value.folders;
@@ -80,16 +78,10 @@ function AccessFields({
   };
   return (
     <>
-      {wide ? (
-        <div className="settings-row access-approval">
-          <span>Uprawnienia</span>
-          <Segmented label="Uprawnienia" options={SCOPES} value={value.scope} onChange={(scope) => onChange({ ...value, scope })} />
-        </div>
-      ) : (
-        <div className="settings-row settings-row-picker">
-          <Segmented label="Uprawnienia" options={SCOPES} value={value.scope} onChange={(scope) => onChange({ ...value, scope })} />
-        </div>
-      )}
+      <div className="settings-row access-approval">
+        <span>Uprawnienia</span>
+        <Segmented label="Uprawnienia" options={SCOPES} value={value.scope} onChange={(scope) => onChange({ ...value, scope })} />
+      </div>
       <label className="settings-row settings-switch">
         <span>Wszystkie foldery</span>
         <input
@@ -172,17 +164,19 @@ function AppearanceSettings({ wide }: { wide: boolean }) {
         <div className="settings-card">
           {(["font", "size", "spacing"] as const).map((field) => {
             const { label, options } = APPEARANCE_FIELDS[field];
+            const choices = Object.entries(options);
             return (
-              <label key={field} className="settings-row">
+              <label key={field} className="settings-row settings-picker">
                 <span>{label}</span>
                 <span className="settings-select-field">
+                  {!wide && <span aria-hidden="true">{choices.find(([value]) => value === appearance[field])?.[1]}</span>}
                   <select
                     className="settings-select"
                     name={field}
                     value={appearance[field]}
                     onChange={(e) => setNoteAppearance({ ...appearance, [field]: e.target.value })}
                   >
-                    {Object.entries(options).map(([value, text]) => (
+                    {choices.map(([value, text]) => (
                       <option key={value} value={value}>{text}</option>
                     ))}
                   </select>
@@ -410,8 +404,8 @@ export function SettingsDialog({ open, wide, onClose, onLogout }: { open: boolea
             }}
           >
             <h2>{heading}</h2>
-            <button type="button" className="icon-button glass" aria-label="Zamknij" onClick={onClose}>
-              <CloseIcon />
+            <button type="button" className={wide ? "icon-button glass" : "settings-done"} aria-label={wide ? "Zamknij" : undefined} onClick={onClose}>
+              {wide ? <CloseIcon /> : "Gotowe"}
             </button>
           </header>
 
@@ -424,7 +418,7 @@ export function SettingsDialog({ open, wide, onClose, onLogout }: { open: boolea
             {showGeneral && (
               <>
                 <section className="settings-section">
-                  {wide && <h3>Synchronizacja</h3>}
+                  <h3>Synchronizacja</h3>
                   <div className="settings-card">
                     <div className="settings-row">
                       <span className={`sync-dot sync-${status}`} aria-hidden="true" />
@@ -549,6 +543,7 @@ export function SettingsDialog({ open, wide, onClose, onLogout }: { open: boolea
                   </div>
                 )}
 
+                {!wide && <h4>Nowy token</h4>}
                 {showForm && (
                   <form className="settings-card settings-token-form" onSubmit={create}>
                     <div className="token-name-field">
@@ -563,9 +558,9 @@ export function SettingsDialog({ open, wide, onClose, onLogout }: { open: boolea
                         aria-label="Nazwa agenta"
                       />
                     </div>
-                    <AccessFields value={draft} folders={folders} wide={wide} onChange={setDraft} />
+                    <AccessFields value={draft} folders={folders} onChange={setDraft} />
                     <div className="token-submit-row">
-                      <button type="submit" className="filled-button settings-submit" disabled={!name.trim()}>
+                      <button type="submit" className={wide ? "filled-button settings-submit" : "settings-action settings-submit"} disabled={!name.trim()}>
                         Utwórz token
                       </button>
                     </div>
@@ -573,32 +568,35 @@ export function SettingsDialog({ open, wide, onClose, onLogout }: { open: boolea
                 )}
 
                 {tokens && tokens.length > 0 ? (
-                  <ul className="settings-card token-list">
-                    {tokens.map((t) => (
-                      <li key={t.id} className={editing === t.id ? "token-open" : undefined}>
-                        <button
-                          type="button"
-                          className="token-head"
-                          aria-expanded={editing === t.id}
-                          onClick={() => setEditing((id) => (id === t.id ? null : t.id))}
-                        >
-                          <span className="token-head-text">
-                            <span className="token-name">{t.name}</span>
-                            <span className="token-meta">{tokenSummary(t, folders)}</span>
-                          </span>
-                          <ChevronIcon className="token-chevron" />
-                        </button>
-                        <button type="button" className="text-button danger" onClick={() => setRevoking(t)}>
-                          Unieważnij
-                        </button>
-                        {editing === t.id && (
-                          <div className="token-access">
-                            <AccessFields value={t} folders={folders} wide={wide} onChange={(next) => void saveToken(t.id, next)} />
-                          </div>
-                        )}
-                      </li>
-                    ))}
-                  </ul>
+                  <>
+                    {!wide && <h4>Aktywne tokeny</h4>}
+                    <ul className="settings-card token-list">
+                      {tokens.map((t) => (
+                        <li key={t.id} className={editing === t.id ? "token-open" : undefined}>
+                          <button
+                            type="button"
+                            className="token-head"
+                            aria-expanded={editing === t.id}
+                            onClick={() => setEditing((id) => (id === t.id ? null : t.id))}
+                          >
+                            <span className="token-head-text">
+                              <span className="token-name">{t.name}</span>
+                              <span className="token-meta">{tokenSummary(t, folders)}</span>
+                            </span>
+                            <ChevronIcon className="token-chevron" />
+                          </button>
+                          <button type="button" className="text-button danger" onClick={() => setRevoking(t)}>
+                            Unieważnij
+                          </button>
+                          {editing === t.id && (
+                            <div className="token-access">
+                              <AccessFields value={t} folders={folders} onChange={(next) => void saveToken(t.id, next)} />
+                            </div>
+                          )}
+                        </li>
+                      ))}
+                    </ul>
+                  </>
                 ) : (
                   wide && !creating && tokens !== null && <p className="settings-empty">Brak aktywnych tokenów</p>
                 )}
@@ -607,7 +605,7 @@ export function SettingsDialog({ open, wide, onClose, onLogout }: { open: boolea
 
             {(tracing || debugTaps >= 5) && (
               <section className="settings-section">
-                {wide && <h3>Diagnostyka</h3>}
+                <h3>Diagnostyka</h3>
                 <div className="settings-card">
                   <button
                     type="button"

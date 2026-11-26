@@ -164,7 +164,7 @@ export function FormatBar({ editor, disabled, variant, onAttach }: {
         aria-pressed={inTable}
         disabled={disabled || inTable}
         onMouseDown={keepFocus}
-        onClick={() => run((chain) => chain.insertTable({ rows: 3, cols: 3, withHeaderRow: true }))}
+        onClick={() => run((chain) => chain.insertTable({ rows: 2, cols: 2, withHeaderRow: true }))}
       >
         <TableIcon />
       </button>

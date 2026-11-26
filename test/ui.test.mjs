@@ -349,7 +349,7 @@ def check_wide_features(page, browser_name):
     assert items == [{"text": "mleko", "checked": False}, {"text": "chleb", "checked": True}], f"{browser_name}: unexpected list order {items}"
     assert page.locator('.row[aria-current="true"] .row-progress').inner_text().strip() == "1/2"
 
-    page.locator('.folder-row:has-text("Inspiracje")').click()
+    page.get_by_role("button", name=re.compile("^Inspiracje, tablica:")).click()
     page.wait_for_selector('.board-pane .board-add', timeout=5000)
     board_search = page.evaluate("""() => {
         const box = document.querySelector('.board-actions .search');
@@ -410,7 +410,7 @@ def seed_board_dock(request):
 
 
 def check_board_dock(page):
-    page.locator('.folder-pane .folder-row', has_text="Inspiracje").click()
+    page.get_by_role("button", name=re.compile("^Inspiracje, tablica:")).click()
     expect_nav(page, "webkit", "open board", "list", False)
     cards = page.locator('.board-grid .tile', has_text="Karta przewijania")
     cards.nth(BOARD_DOCK_CARDS - 1).wait_for()

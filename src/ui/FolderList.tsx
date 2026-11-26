@@ -44,7 +44,7 @@ interface RowProps {
   name: string;
   count?: number;
   current: boolean;
-  tone?: "board" | "trash" | "review";
+  tone?: "trash" | "review";
   editable?: boolean;
   swipe?: boolean;
   onClick: () => void;
@@ -319,16 +319,17 @@ export function FolderList(props: FolderListProps) {
         </section>
 
         <section className="group">
-          <ul className="card folder-card">
-            <FolderRow
-              icon={<BoardIcon />}
-              name="Inspiracje"
-              count={props.boardCount}
-              tone="board"
-              current={is({ kind: "board" })}
-              onClick={() => props.onOpen({ kind: "board" })}
-            />
-          </ul>
+          <button
+            type="button"
+            className="board-shortcut"
+            aria-label={`Inspiracje, tablica: ${props.boardCount}`}
+            aria-current={is({ kind: "board" }) || undefined}
+            onClick={() => props.onOpen({ kind: "board" })}
+          >
+            <BoardIcon />
+            <span>Inspiracje</span>
+            <span className="board-shortcut-count">{props.boardCount}</span>
+          </button>
         </section>
 
         {props.tags.length > 0 && (
