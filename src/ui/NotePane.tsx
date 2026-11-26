@@ -374,9 +374,9 @@ export function NotePane({
   }, [editor, note, noteId, trash]);
 
   useEffect(() => {
-    document.title = note ? noteTitle(note.body) || "Nowa notatka" : "Notatki";
+    document.title = note ? noteTitle(note.body) || "Nowa notatka" : "Splot";
     return () => {
-      document.title = "Notatki";
+      document.title = "Splot";
     };
   }, [note]);
 

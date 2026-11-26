@@ -12,8 +12,8 @@ export default defineConfig({
       injectRegister: false,
       includeAssets: ["icon.svg", "apple-touch-icon.png"],
       manifest: {
-        name: "Notatki",
-        short_name: "Notatki",
+        name: "Splot",
+        short_name: "Splot",
         lang: "pl",
         start_url: "/",
         scope: "/",

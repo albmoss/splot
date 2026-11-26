@@ -1258,6 +1258,10 @@ textarea {
   margin-block-start: 4px;
 }
 
+.folder-groups {
+  display: contents;
+}
+
 [data-layout="wide"] .folder-card {
   background: none;
   overflow: visible;
@@ -1314,6 +1318,7 @@ textarea {
 
 .folder-view .list-pane {
   padding-inline: 10px;
+  overflow: hidden;
 }
 
 .folder-view .list-header {
@@ -1322,8 +1327,35 @@ textarea {
   background: none;
 }
 
+.folder-view .list-toolbar {
+  min-block-size: 40px;
+  margin-block: 10px 4px;
+  padding-inline-start: 10px;
+}
+
 .folder-view .list-toolbar > .large-title {
-  font: var(--text-title2);
+  color: color-mix(in srgb, var(--muted) 44%, var(--tool));
+  font: var(--text-footnote);
+  font-weight: 600;
+}
+
+.folder-view .toolbar-actions svg {
+  inline-size: 16px;
+  block-size: 16px;
+}
+
+.folder-view .folder-groups {
+  display: block;
+  flex: 1;
+  min-block-size: 0;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  padding-block: 2px 8px;
+}
+
+.folder-tools {
+  padding-block-start: 8px;
+  border-block-start: 0.5px solid var(--separator);
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -2674,6 +2706,42 @@ textarea {
 .backlink:active {
   background: var(--pressed);
   transform: scale(0.97);
+}
+
+.note-editor > .list-progress {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin-block: 0.75rem 0.875rem;
+  color: color-mix(in srgb, var(--muted) 44%, var(--tool));
+  font: var(--text-footnote);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: normal;
+  user-select: none;
+}
+
+.list-progress progress {
+  appearance: none;
+  inline-size: 48px;
+  block-size: 5px;
+  overflow: clip;
+  border: 0;
+  border-radius: 3px;
+  background: var(--fill);
+}
+
+.list-progress progress::-webkit-progress-bar {
+  background: transparent;
+}
+
+.list-progress progress::-webkit-progress-value {
+  border-radius: 3px;
+  background: var(--accent);
+}
+
+.list-progress progress::-moz-progress-bar {
+  border-radius: 3px;
+  background: var(--accent);
 }
 
 .note-editor ul[data-type="taskList"] {

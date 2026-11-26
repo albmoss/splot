@@ -42,7 +42,7 @@ interface FolderListProps {
 interface RowProps {
   icon: ReactNode;
   name: string;
-  count: number;
+  count?: number;
   current: boolean;
   tone?: "board" | "trash" | "review";
   editable?: boolean;
@@ -139,7 +139,7 @@ function FolderRow({ icon, name, count, current, tone, editable, swipe, onClick,
     >
       <span className="folder-icon">{icon}</span>
       <span className="folder-name">{name}</span>
-      {!inlineEdit && <span className="folder-count">{count}</span>}
+      {!inlineEdit && count !== undefined && <span className="folder-count">{count}</span>}
       {!inlineEdit && <ChevronIcon className="folder-chevron" />}
     </button>
   );
@@ -218,7 +218,7 @@ function FolderRow({ icon, name, count, current, tone, editable, swipe, onClick,
 }
 
 export function FolderList(props: FolderListProps) {
-  const { folders, scope, wide } = props;
+  const { folders, scope, wide, sidebar } = props;
   const [editing, setEditing] = useState(false);
   const [menu, setMenu] = useState<MenuState | null>(null);
   const is = (target: Scope) => scope !== null && sameScope(scope, target);
@@ -227,6 +227,16 @@ export function FolderList(props: FolderListProps) {
   useEffect(() => {
     if (!folders.length || wide) setEditing(false);
   }, [folders.length, wide]);
+  const trashRow = (
+    <FolderRow
+      icon={<TrashIcon />}
+      name="Ostatnio usunięte"
+      count={props.trashCount}
+      tone="trash"
+      current={is({ kind: "trash" })}
+      onClick={() => props.onOpen({ kind: "trash" })}
+    />
+  );
   return (
     <>
     <div className="list-pane folder-pane" data-editing={isEditing || undefined}>
@@ -247,101 +257,106 @@ export function FolderList(props: FolderListProps) {
             <button type="button" className="icon-button glass" aria-label="Nowy folder" title="Nowy folder" onClick={props.onCreate}>
               <FolderPlusIcon />
             </button>
-            <button type="button" className="icon-button glass" aria-label="Ustawienia" title="Ustawienia" onClick={props.onSettings}>
-              <SettingsIcon />
-            </button>
+            {!sidebar && (
+              <button type="button" className="icon-button glass" aria-label="Ustawienia" title="Ustawienia" onClick={props.onSettings}>
+                <SettingsIcon />
+              </button>
+            )}
           </div>
         </div>
       </header>
 
-      {props.proposals > 0 && (
+      <div className="folder-groups">
+        {props.proposals > 0 && (
+          <section className="group">
+            <ul className="card folder-card">
+              <FolderRow icon={<InboxIcon />} name="Do akceptacji" count={props.proposals} tone="review" current={false} onClick={props.onProposals} />
+            </ul>
+          </section>
+        )}
         <section className="group">
           <ul className="card folder-card">
-            <FolderRow icon={<InboxIcon />} name="Do akceptacji" count={props.proposals} tone="review" current={false} onClick={props.onProposals} />
+            {folders.length > 0 && (
+              <FolderRow
+                icon={<FolderIcon />}
+                name="Wszystkie"
+                count={props.allCount}
+                current={is({ kind: "all" })}
+                onClick={() => props.onOpen({ kind: "all" })}
+              />
+            )}
+            <FolderRow
+              icon={<FolderIcon />}
+              name="Notatki"
+              count={props.defaultCount}
+              current={is({ kind: "folder", id: null }) || (folders.length === 0 && is({ kind: "all" }))}
+              onClick={() => props.onOpen(folders.length ? { kind: "folder", id: null } : { kind: "all" })}
+            />
+            {folders.map((folder) => (
+              <FolderRow
+                key={folder.id}
+                icon={<FolderIcon />}
+                name={folder.name}
+                count={folder.count}
+                current={is({ kind: "folder", id: folder.id })}
+                editable
+                swipe={!wide && !isEditing}
+                onClick={() => (isEditing ? props.onRename(folder.id) : props.onOpen({ kind: "folder", id: folder.id }))}
+                onRename={() => props.onRename(folder.id)}
+                onDelete={isEditing || !wide ? () => props.onDelete(folder.id) : undefined}
+                onMenu={(x, y) =>
+                  setMenu(
+                    placeMenu(x, y, [
+                      { label: "Zmień nazwę", icon: <RenameIcon />, danger: false, run: () => props.onRename(folder.id) },
+                      { label: "Usuń", icon: <TrashIcon />, danger: true, run: () => props.onDelete(folder.id) },
+                    ]),
+                  )
+                }
+              />
+            ))}
+            {!sidebar && trashRow}
           </ul>
         </section>
-      )}
-      <section className="group">
-        <ul className="card folder-card">
-          {folders.length > 0 && (
-            <FolderRow
-              icon={<FolderIcon />}
-              name="Wszystkie"
-              count={props.allCount}
-              current={is({ kind: "all" })}
-              onClick={() => props.onOpen({ kind: "all" })}
-            />
-          )}
-          <FolderRow
-            icon={<FolderIcon />}
-            name="Notatki"
-            count={props.defaultCount}
-            current={is({ kind: "folder", id: null }) || (folders.length === 0 && is({ kind: "all" }))}
-            onClick={() => props.onOpen(folders.length ? { kind: "folder", id: null } : { kind: "all" })}
-          />
-          {folders.map((folder) => (
-            <FolderRow
-              key={folder.id}
-              icon={<FolderIcon />}
-              name={folder.name}
-              count={folder.count}
-              current={is({ kind: "folder", id: folder.id })}
-              editable
-              swipe={!wide && !isEditing}
-              onClick={() => (isEditing ? props.onRename(folder.id) : props.onOpen({ kind: "folder", id: folder.id }))}
-              onRename={() => props.onRename(folder.id)}
-              onDelete={isEditing || !wide ? () => props.onDelete(folder.id) : undefined}
-              onMenu={(x, y) =>
-                setMenu(
-                  placeMenu(x, y, [
-                    { label: "Zmień nazwę", icon: <RenameIcon />, danger: false, run: () => props.onRename(folder.id) },
-                    { label: "Usuń", icon: <TrashIcon />, danger: true, run: () => props.onDelete(folder.id) },
-                  ]),
-                )
-              }
-            />
-          ))}
-          <FolderRow
-            icon={<TrashIcon />}
-            name="Ostatnio usunięte"
-            count={props.trashCount}
-            tone="trash"
-            current={is({ kind: "trash" })}
-            onClick={() => props.onOpen({ kind: "trash" })}
-          />
-        </ul>
-      </section>
 
-      <section className="group">
-        <ul className="card folder-card">
-          <FolderRow
-            icon={<BoardIcon />}
-            name="Inspiracje"
-            count={props.boardCount}
-            tone="board"
-            current={is({ kind: "board" })}
-            onClick={() => props.onOpen({ kind: "board" })}
-          />
-        </ul>
-      </section>
-
-      {props.tags.length > 0 && (
         <section className="group">
-          <h2 className="group-label">Tagi</h2>
-          <div className="tag-grid">
-            {props.tags.map((tag) => (
-              <button
-                key={tag}
-                type="button"
-                className="chip"
-                aria-pressed={is({ kind: "tag", tag })}
-                onClick={() => props.onOpen({ kind: "tag", tag })}
-              >
-                #{tag}
-              </button>
-            ))}
-          </div>
+          <ul className="card folder-card">
+            <FolderRow
+              icon={<BoardIcon />}
+              name="Inspiracje"
+              count={props.boardCount}
+              tone="board"
+              current={is({ kind: "board" })}
+              onClick={() => props.onOpen({ kind: "board" })}
+            />
+          </ul>
         </section>
+
+        {props.tags.length > 0 && (
+          <section className="group">
+            <h2 className="group-label">Tagi</h2>
+            <div className="tag-grid">
+              {props.tags.map((tag) => (
+                <button
+                  key={tag}
+                  type="button"
+                  className="chip"
+                  aria-pressed={is({ kind: "tag", tag })}
+                  onClick={() => props.onOpen({ kind: "tag", tag })}
+                >
+                  #{tag}
+                </button>
+              ))}
+            </div>
+          </section>
+        )}
+      </div>
+      {sidebar && (
+        <footer className="folder-tools">
+          <ul className="card folder-card">
+            {trashRow}
+            <FolderRow icon={<SettingsIcon />} name="Ustawienia" tone="trash" current={false} onClick={props.onSettings} />
+          </ul>
+        </footer>
       )}
     </div>
     <ContextMenu menu={menu} />

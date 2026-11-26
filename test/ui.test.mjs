@@ -214,11 +214,10 @@ def tx_y(transform_value):
 
 def open_settings(page):
     page.wait_for_selector('.list-pane', timeout=10000)
-    if not page.locator('button[aria-label="Ustawienia"]:visible').count():
+    settings = page.get_by_role("button", name="Ustawienia", exact=True)
+    if not settings.count():
         page.click('.list-view .nav-back')
-    page.wait_for_selector('button[aria-label="Ustawienia"]:visible', timeout=10000)
-    page.wait_for_timeout(450)
-    page.click('button[aria-label="Ustawienia"]:visible')
+    settings.click(timeout=10000)
 
 NAV_STATE = """() => {
     const nav = history.state && history.state.nav;
@@ -294,6 +293,15 @@ def check_history_nav(page, browser_name):
 
 def check_wide_features(page, browser_name):
     assert page.locator('.folder-pane button', has_text="Edytuj").locator('visible=true').count() == 0, f"{browser_name}: wide should hide Edytuj"
+    footer = page.locator('.folder-view .folder-tools')
+    assert footer.get_by_role("button", name=re.compile("^Ostatnio usunięte")).count() == 1
+    assert footer.get_by_role("button", name="Ustawienia", exact=True).count() == 1
+    open_settings(page)
+    page.wait_for_selector('.modal-settings[data-open="true"]', timeout=5000)
+    page.click('.modal-settings .modal-header button')
+    page.wait_for_selector('.modal-settings[open]', state="hidden", timeout=5000)
+    footer.get_by_role("button", name=re.compile("^Ostatnio usunięte")).click()
+    page.wait_for_selector('.list-view h1:has-text("Ostatnio usunięte")', timeout=5000)
 
     page.click('.folder-pane button[aria-label="Nowy folder"]')
     page.wait_for_selector('.modal-prompt[data-open="true"]', timeout=5000)
@@ -319,6 +327,8 @@ def check_wide_features(page, browser_name):
     page.keyboard.type("Lista zakupów")
     page.wait_for_selector('.note-content .list-ghost', state="visible", timeout=5000)
     assert page.locator('.note-content ul[data-type="taskList"]').count() == 0
+    progress = page.get_by_role("progressbar", name="Postęp listy")
+    assert progress.count() == 0
     page.click('.note-content .list-ghost')
     page.keyboard.type("chleb")
     page.wait_for_selector('.note-content .list-ghost', state="detached", timeout=5000)
@@ -326,8 +336,11 @@ def check_wide_features(page, browser_name):
     page.keyboard.type("mleko")
     page.wait_for_timeout(550)
     assert page.locator('.row[aria-current="true"] .row-progress').inner_text().strip() == "0/2"
+    assert progress.get_attribute("aria-valuetext") == "0 z 2"
+    assert page.locator('.note-editor > :is(h1,p):first-child + .list-progress + ul[data-type="taskList"]').count() == 1
 
     page.locator('.note-content ul[data-type="taskList"] > li > label').first.click()
+    page.wait_for_selector('.list-progress progress[aria-valuetext="1 z 2"]', timeout=5000)
     page.wait_for_timeout(1200)
     items = page.evaluate("""() => Array.from(document.querySelectorAll('.note-content ul[data-type="taskList"] > li')).map(li => ({
         text: li.querySelector(':scope > div')?.textContent.trim(),
@@ -431,7 +444,7 @@ def run_engine(browser_name):
     print(f"[test:ui] running {browser_name}...", flush=True)
     url = urls[browser_name]
     with sync_playwright() as p:
-        if browser_name == "webkit":
+        if browser_name == "webkit" and not cfg["wideFeaturesOnly"]:
             request = p.request.new_context(base_url=url, ignore_https_errors=True, extra_http_headers={"Origin": url})
             try:
                 seed_board_dock(request)
@@ -454,6 +467,15 @@ def run_engine(browser_name):
             page.wait_for_selector('.list-pane', timeout=15000)
 
         console_errors.clear()
+        if cfg["wideFeaturesOnly"]:
+            page.set_viewport_size({"width": 1280, "height": 800})
+            page.wait_for_selector('.folder-view', timeout=5000)
+            check_wide_features(page, browser_name)
+            assert not page_errors and not console_errors, (page_errors, console_errors)
+            context.close()
+            browser.close()
+            print(f"[test:ui] {browser_name} desktop features OK", flush=True)
+            return
         if browser_name == "webkit":
             check_board_dock(page)
         if cfg["boardDockOnly"]:
@@ -681,7 +703,12 @@ const proxy = await startSwProxy(wranglerPort, proxyPort, httpsPort, tls);
 try {
   await waitReady(wranglerUrl, server);
   await runPython(pyDriver, {
-    NOTATKI_UI_TEST: JSON.stringify({ urls, password, boardDockOnly: process.argv.includes("--board-dock-only") }),
+    NOTATKI_UI_TEST: JSON.stringify({
+      urls,
+      password,
+      boardDockOnly: process.argv.includes("--board-dock-only"),
+      wideFeaturesOnly: process.argv.includes("--wide-features-only"),
+    }),
   });
 } catch (err) {
   console.error(logs);

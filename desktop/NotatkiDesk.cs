@@ -535,7 +535,7 @@ namespace NotatkiDesk
 
             string icoPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "app.ico");
             tray.Icon = File.Exists(icoPath) ? new Icon(icoPath) : SystemIcons.Application;
-            tray.Text = "Notatki";
+            tray.Text = "Splot";
             tray.MouseClick += delegate(object s, MouseEventArgs e)
             {
                 if (e.Button == MouseButtons.Left) ShowAllOrCreate();

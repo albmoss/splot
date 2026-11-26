@@ -39,7 +39,7 @@ export function Login({ onSignedIn }: { onSignedIn: () => void }) {
       )}
       <form className="login-card" onSubmit={submit}>
         <img src="/icon.svg" alt="" width="64" height="64" className="login-icon" />
-        <h1>Notatki</h1>
+        <h1>Splot</h1>
         <input
           type="password"
           name="password"

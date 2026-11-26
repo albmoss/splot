@@ -213,16 +213,18 @@ const NoteKindMode = Extension.create<object, KindStorage>({
   },
   addProseMirrorPlugins() {
     const mode = this;
+    let progressDoc: PMNode | undefined;
+    let progress: DecorationSet | null = null;
     return [
       new Plugin({
         props: {
           decorations(state) {
-            if (mode.storage.kind !== "list" || !mode.editor.isEditable) return null;
-            let hasTasks = false;
-            state.doc.forEach((node) => {
-              if (node.type.name === "taskList") hasTasks = true;
-            });
-            if (hasTasks) return null;
+            if (mode.storage.kind !== "list") return null;
+            if (state.doc !== progressDoc) {
+              progressDoc = state.doc;
+              progress = listProgress(state.doc);
+            }
+            if (progress || !mode.editor.isEditable) return progress;
             return DecorationSet.create(state.doc, [
               Decoration.widget(state.doc.content.size, listGhost, { side: 1, key: "list-ghost", ignoreSelection: true }),
             ]);
@@ -232,6 +234,38 @@ const NoteKindMode = Extension.create<object, KindStorage>({
     ];
   },
 });
+
+function listProgress(doc: PMNode): DecorationSet | null {
+  let done = 0;
+  let total = 0;
+  doc.descendants((node) => {
+    if (node.type.name === "taskItem") {
+      total++;
+      if (node.attrs.checked) done++;
+    }
+    return !node.isTextblock;
+  });
+  if (!total) return null;
+
+  const first = doc.firstChild;
+  const position = first?.isTextblock ? first.nodeSize : 0;
+  const count = `${done} z ${total}`;
+  const widget = Decoration.widget(position, () => {
+    const row = document.createElement("div");
+    row.className = "list-progress";
+    const bar = document.createElement("progress");
+    bar.max = total;
+    bar.value = done;
+    bar.setAttribute("aria-label", "Postęp listy");
+    bar.setAttribute("aria-valuetext", count);
+    const label = document.createElement("span");
+    label.setAttribute("aria-hidden", "true");
+    label.textContent = count;
+    row.append(bar, label);
+    return row;
+  }, { side: position ? -1 : 1, key: `progress-${done}-${total}`, ignoreSelection: true });
+  return DecorationSet.create(doc, [widget]);
+}
 
 function listGhost(view: EditorView): HTMLElement {
   const row = document.createElement("div");
