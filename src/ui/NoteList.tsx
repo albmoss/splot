@@ -178,6 +178,7 @@ export function NoteList(props: NoteListProps) {
                     badge={searching ? null : listBadge(note)}
                     detail={searching ? matchingLine(note.body, query) : note.kind === "list" ? "" : noteSnippet(note.body)}
                     thumb={firstImage(note.body)}
+                    disclosure={mode === "trash"}
                     selected={note.id === selectedId}
                     onOpen={() => props.onOpen(note.id)}
                     onMenu={(x, y) => openMenu(note, x, y)}

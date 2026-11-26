@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { useFileUrl } from "../lib/files.ts";
 import { menuOnContext } from "./ContextMenu.tsx";
+import { ChevronIcon } from "./icons.tsx";
 
 export interface SwipeAction {
   label: string;
@@ -17,6 +18,7 @@ interface NoteRowProps {
   badge: ReactNode;
   selected: boolean;
   thumb: string | null;
+  disclosure: boolean;
   onOpen: () => void;
   onMenu: (x: number, y: number) => void;
   leading: SwipeAction;
@@ -43,7 +45,7 @@ function Thumb({ src }: { src: string }) {
   return url ? <img className="row-thumb" src={url} alt="" loading="lazy" decoding="async" draggable={false} /> : <span className="row-thumb" />;
 }
 
-export function NoteRow({ id, title, date, detail, badge, selected, thumb, onOpen, onMenu, leading, trailing }: NoteRowProps) {
+export function NoteRow({ id, title, date, detail, badge, selected, thumb, disclosure, onOpen, onMenu, leading, trailing }: NoteRowProps) {
   const scroller = useRef<HTMLDivElement>(null);
   const lead = useRef<HTMLDivElement>(null);
   const touchedAt = useRef(0);
@@ -175,6 +177,7 @@ export function NoteRow({ id, title, date, detail, badge, selected, thumb, onOpe
               </span>
             </span>
             {thumb && <Thumb src={thumb} />}
+            {disclosure && <ChevronIcon className="row-disclosure narrow-only" />}
           </button>
         </div>
         <div className="swipe-panel trail">

@@ -1,6 +1,25 @@
 import { useSyncExternalStore } from "react";
 
 const SLIDESHOW_KEY = "notatki.slideshow";
+const NOTE_APPEARANCE_KEY = "notatki.noteAppearance";
+const noteFonts = ["default", "system", "verdana", "georgia"] as const;
+const noteSizes = ["default", "small", "large", "extra-large"] as const;
+const noteSpacing = ["default", "compact", "relaxed"] as const;
+
+export type NoteAppearance = {
+  font: typeof noteFonts[number];
+  size: typeof noteSizes[number];
+  spacing: typeof noteSpacing[number];
+};
+
+function appearanceValue<T extends string>(options: readonly [T, ...T[]], value: string | undefined): T {
+  return options.find((option) => option === value) ?? options[0];
+}
+
+function noteAppearanceValue(): string {
+  return localStorage.getItem(NOTE_APPEARANCE_KEY) ?? "";
+}
+
 const listeners = new Set<() => void>();
 
 function slideshowEnabled(): boolean {
@@ -10,7 +29,7 @@ function slideshowEnabled(): boolean {
 function subscribe(listener: () => void) {
   listeners.add(listener);
   const onStorage = (event: StorageEvent) => {
-    if (event.key === SLIDESHOW_KEY) listener();
+    if (event.key === SLIDESHOW_KEY || event.key === NOTE_APPEARANCE_KEY || event.key === null) listener();
   };
   window.addEventListener("storage", onStorage);
   return () => {
@@ -27,4 +46,18 @@ export function setSlideshow(enabled: boolean) {
 
 export function useSlideshow(): boolean {
   return useSyncExternalStore(subscribe, slideshowEnabled);
+}
+
+export function useNoteAppearance(): NoteAppearance {
+  const [font, size, spacing] = useSyncExternalStore(subscribe, noteAppearanceValue).split(":");
+  return {
+    font: appearanceValue(noteFonts, font),
+    size: appearanceValue(noteSizes, size),
+    spacing: appearanceValue(noteSpacing, spacing),
+  };
+}
+
+export function setNoteAppearance({ font, size, spacing }: NoteAppearance) {
+  localStorage.setItem(NOTE_APPEARANCE_KEY, `${font}:${size}:${spacing}`);
+  listeners.forEach((listener) => listener());
 }

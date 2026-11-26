@@ -1,14 +1,14 @@
 import { useLiveQuery } from "dexie-react-hooks";
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useId, useState, type FormEvent } from "react";
 import type { ApiTokenInfo, ApprovalMode, AppSettings, FileUsage, TokenScope } from "../../shared/types.ts";
 import { api, type TokenSettings } from "../lib/api.ts";
 import { db } from "../lib/db.ts";
 import { fileSize, fullDate, plural } from "../lib/format.ts";
 import { applyPwaUpdate, checkPwaUpdate, usePwaUpdate } from "../lib/pwa.ts";
 import { sync, useSyncStatus } from "../lib/sync.ts";
-import { setSlideshow, useSlideshow } from "../lib/prefs.ts";
+import { setNoteAppearance, setSlideshow, useNoteAppearance, useSlideshow, type NoteAppearance } from "../lib/prefs.ts";
 import { setTraceEnabled, traceEnabled } from "../lib/trace.ts";
-import { ChevronIcon, CloseIcon, CopyIcon, KeyIcon, PlusIcon, SettingsIcon, SyncIcon } from "./icons.tsx";
+import { ChevronIcon, CloseIcon, CopyIcon, KeyIcon, PlusIcon, SettingsIcon, SyncIcon, TextIcon } from "./icons.tsx";
 import { ConfirmDialog, Modal } from "./Modal.tsx";
 
 const STATUS_TEXT = {
@@ -132,12 +132,97 @@ function tokenSummary(t: ApiTokenInfo, folders: FolderOption[]): string {
   return parts.join(" · ");
 }
 
-type Tab = "general" | "agents";
+const TABS = [
+  { id: "general", label: "Ogólne", Icon: SettingsIcon },
+  { id: "appearance", label: "Wygląd", Icon: TextIcon },
+  { id: "agents", label: "Agenci AI", Icon: KeyIcon },
+] as const;
+
+type Tab = (typeof TABS)[number]["id"];
+
+const APPEARANCE_FIELDS = {
+  font: {
+    label: "Krój pisma",
+    options: { default: "Domyślny", system: "Systemowy", verdana: "Verdana", georgia: "Georgia" },
+  },
+  size: {
+    label: "Rozmiar tekstu",
+    options: { small: "Mały", default: "Domyślny", large: "Duży", "extra-large": "Bardzo duży" },
+  },
+  spacing: {
+    label: "Interlinia",
+    options: { compact: "Zwarta", default: "Domyślna", relaxed: "Luźna" },
+  },
+} satisfies { [K in keyof NoteAppearance]: { label: string; options: Record<NoteAppearance[K], string> } };
+
+function AppearanceSettings({ wide }: { wide: boolean }) {
+  const appearance = useNoteAppearance();
+  const slideshow = useSlideshow();
+  const slideshowRow = (
+    <label className="settings-row settings-switch">
+      <span>{wide ? "Automatyczny pokaz zdjęć" : "Przewijaj zdjęcia w inspiracjach"}</span>
+      <input type="checkbox" {...{ switch: "" }} checked={slideshow} onChange={(e) => setSlideshow(e.target.checked)} />
+    </label>
+  );
+
+  return (
+    <>
+      <section className="settings-section">
+        <h3>{wide ? "Tekst notatki" : "Wygląd"}</h3>
+        <div className="settings-card">
+          {(["font", "size", "spacing"] as const).map((field) => {
+            const { label, options } = APPEARANCE_FIELDS[field];
+            return (
+              <label key={field} className="settings-row">
+                <span>{label}</span>
+                <span className="settings-select-field">
+                  <select
+                    className="settings-select"
+                    name={field}
+                    value={appearance[field]}
+                    onChange={(e) => setNoteAppearance({ ...appearance, [field]: e.target.value })}
+                  >
+                    {Object.entries(options).map(([value, text]) => (
+                      <option key={value} value={value}>{text}</option>
+                    ))}
+                  </select>
+                  <ChevronIcon />
+                </span>
+              </label>
+            );
+          })}
+          {!wide && slideshowRow}
+        </div>
+      </section>
+      {wide && (
+        <>
+          <section className="settings-section">
+            <h3>Podgląd</h3>
+            <div
+              className="appearance-preview"
+              data-note-font={appearance.font}
+              data-note-size={appearance.size}
+              data-note-spacing={appearance.spacing}
+            >
+              <p>Małe przyjemności</p>
+              <p>Rano kawa i spacer. Wieczorem książka, a później kilka zdań od ręki.</p>
+            </div>
+          </section>
+          <section className="settings-section">
+            <h3>Inspiracje</h3>
+            <div className="settings-card">{slideshowRow}</div>
+          </section>
+        </>
+      )}
+    </>
+  );
+}
 
 export function SettingsDialog({ open, wide, onClose, onLogout }: { open: boolean; wide: boolean; onClose: () => void; onLogout: () => void }) {
   const status = useSyncStatus();
   const update = usePwaUpdate();
   const [tab, setTab] = useState<Tab>("general");
+  const tabId = useId();
   const [creating, setCreating] = useState(false);
   const [tokens, setTokens] = useState<ApiTokenInfo[] | null>(null);
   const [name, setName] = useState("");
@@ -151,7 +236,6 @@ export function SettingsDialog({ open, wide, onClose, onLogout }: { open: boolea
   const [usage, setUsage] = useState<FileUsage | null>(null);
   const [tracing, setTracing] = useState(traceEnabled);
   const [debugTaps, setDebugTaps] = useState(0);
-  const slideshow = useSlideshow();
   const folderRows = useLiveQuery(() => db.folders.toArray(), [], []);
   const folders: FolderOption[] = [
     { id: null, name: "Notatki" },
@@ -239,9 +323,11 @@ export function SettingsDialog({ open, wide, onClose, onLogout }: { open: boolea
   };
 
   const showGeneral = !wide || tab === "general";
+  const showAppearance = wide && tab === "appearance";
   const showAgents = !wide || tab === "agents";
   const showForm = !wide || creating;
-  const heading = wide ? (tab === "agents" ? "Agenci AI" : "Ogólne") : "Ustawienia";
+  const tabIndex = TABS.findIndex(({ id }) => id === tab);
+  const heading = wide ? TABS[tabIndex]!.label : "Ustawienia";
 
   return (
     <Modal open={open} onClose={onClose} label="Ustawienia" className="modal-settings">
@@ -251,50 +337,48 @@ export function SettingsDialog({ open, wide, onClose, onLogout }: { open: boolea
             <div className="settings-nav-title" onClick={() => setDebugTaps((n) => n + 1)}>
               Ustawienia
             </div>
-            <div className="settings-tabs" role="tablist" aria-orientation="vertical" aria-label="Sekcje ustawień">
-              <button
-                type="button"
-                role="tab"
-                className="settings-tab"
-                aria-selected={tab === "general"}
-                onClick={() => setTab("general")}
-              >
-                <span className="settings-tab-icon">
-                  <SettingsIcon />
-                </span>
-                <span>Ogólne</span>
-              </button>
-              <button
-                type="button"
-                role="tab"
-                className="settings-tab"
-                aria-selected={tab === "agents"}
-                onClick={() => setTab("agents")}
-              >
-                <span className="settings-tab-icon">
-                  <KeyIcon />
-                </span>
-                <span>Agenci AI</span>
-                {tokens && tokens.length > 0 && <span className="settings-tab-count">{tokens.length}</span>}
-              </button>
+            <div
+              className="settings-tabs"
+              role="tablist"
+              aria-orientation="vertical"
+              aria-label="Sekcje ustawień"
+              onKeyDown={(event) => {
+                const last = TABS.length - 1;
+                let next: number;
+                switch (event.key) {
+                  case "ArrowDown": next = tabIndex === last ? 0 : tabIndex + 1; break;
+                  case "ArrowUp": next = tabIndex === 0 ? last : tabIndex - 1; break;
+                  case "Home": next = 0; break;
+                  case "End": next = last; break;
+                  default: return;
+                }
+                event.preventDefault();
+                const id = TABS[next]!.id;
+                setTab(id);
+                document.getElementById(`${tabId}-${id}`)?.focus();
+              }}
+            >
+              {TABS.map(({ id, label, Icon }) => (
+                <button
+                  key={id}
+                  id={`${tabId}-${id}`}
+                  type="button"
+                  role="tab"
+                  className="settings-tab"
+                  aria-selected={tab === id}
+                  tabIndex={tab === id ? 0 : -1}
+                  onClick={() => setTab(id)}
+                >
+                  <span className="settings-tab-icon"><Icon /></span>
+                  <span>{label}</span>
+                  {id === "agents" && !!tokens?.length && <span className="settings-tab-count">{tokens.length}</span>}
+                </button>
+              ))}
             </div>
             <div className="settings-nav-foot">
               <div className="settings-nav-status">
                 <span className={`sync-dot sync-${status}`} aria-hidden="true" />
                 <span className="settings-status">{STATUS_TEXT[status]}</span>
-                <button
-                  type="button"
-                  className="icon-button settings-nav-sync"
-                  aria-label="Sprawdź teraz"
-                  title="Sprawdź teraz"
-                  disabled={status === "syncing"}
-                  onClick={() => {
-                    sync.schedule(0);
-                    void checkPwaUpdate();
-                  }}
-                >
-                  <SyncIcon className={status === "syncing" ? "spin" : undefined} />
-                </button>
               </div>
               {usage && (
                 <div className="settings-nav-usage">
@@ -331,7 +415,12 @@ export function SettingsDialog({ open, wide, onClose, onLogout }: { open: boolea
             </button>
           </header>
 
-          <div className="settings-content">
+          <div
+            key={wide ? tab : "narrow"}
+            className="settings-content"
+            role={wide ? "tabpanel" : undefined}
+            aria-labelledby={wide ? `${tabId}-${tab}` : undefined}
+          >
             {showGeneral && (
               <>
                 <section className="settings-section">
@@ -367,15 +456,7 @@ export function SettingsDialog({ open, wide, onClose, onLogout }: { open: boolea
                   </div>
                 </section>
 
-                <section className="settings-section">
-                  {wide && <h3>Wyświetlanie</h3>}
-                  <div className="settings-card">
-                    <label className="settings-row settings-switch">
-                      <span>Przewijaj zdjęcia w inspiracjach</span>
-                      <input type="checkbox" {...{ switch: "" }} checked={slideshow} onChange={(e) => setSlideshow(e.target.checked)} />
-                    </label>
-                  </div>
-                </section>
+                {!wide && <AppearanceSettings wide={false} />}
 
                 {usage && (
                   <section className="settings-section">
@@ -406,6 +487,8 @@ export function SettingsDialog({ open, wide, onClose, onLogout }: { open: boolea
                 )}
               </>
             )}
+
+            {showAppearance && <AppearanceSettings wide={wide} />}
 
             {showAgents && (
               <section className="settings-section">

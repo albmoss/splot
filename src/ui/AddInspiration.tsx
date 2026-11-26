@@ -2,9 +2,9 @@ import { useEffect, useRef, useState, type CSSProperties, type DragEvent } from 
 import { inspirationBody } from "../../shared/board.ts";
 import { api } from "../lib/api.ts";
 import { normalizeLink } from "../lib/board.ts";
-import { addFiles, FileTooLargeError } from "../lib/files.ts";
+import { addFiles, canReadImageClipboard, clipboardFiles, FileTooLargeError, readClipboardImages } from "../lib/files.ts";
 import { createNote } from "../lib/notes.ts";
-import { ChevronIcon, CloseIcon, LinkIcon, PhotoIcon, TextIcon } from "./icons.tsx";
+import { ChevronIcon, CloseIcon, LinkIcon, PasteIcon, PhotoIcon, TextIcon } from "./icons.tsx";
 import { Modal } from "./Modal.tsx";
 
 type Step = "pick" | "link" | "photos";
@@ -44,6 +44,7 @@ export function AddInspiration({ open, anchor, onClose, onCreated }: Props) {
   const [error, setError] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
   const picker = useRef<HTMLInputElement>(null);
+  const clipboardRead = useRef<Promise<File[]> | null>(null);
   const textAfterClose = useRef(false);
   const url = normalizeLink(link);
 
@@ -61,6 +62,7 @@ export function AddInspiration({ open, anchor, onClose, onCreated }: Props) {
 
   const takePhotos = (picked: File[]) => {
     if (!picked.length) return;
+    setError(null);
     setFiles(picked);
     setStep("photos");
   };
@@ -68,7 +70,7 @@ export function AddInspiration({ open, anchor, onClose, onCreated }: Props) {
   useEffect(() => {
     if (!open || step !== "pick") return;
     const onPaste = (event: ClipboardEvent) => {
-      const pasted = images(event.clipboardData?.files);
+      const pasted = clipboardFiles(event.clipboardData).filter((file) => file.type.startsWith("image/"));
       const text = event.clipboardData?.getData("text").trim() ?? "";
       if (pasted.length) {
         event.preventDefault();
@@ -80,8 +82,28 @@ export function AddInspiration({ open, anchor, onClose, onCreated }: Props) {
       }
     };
     document.addEventListener("paste", onPaste);
-    return () => document.removeEventListener("paste", onPaste);
+    return () => {
+      document.removeEventListener("paste", onPaste);
+      clipboardRead.current = null;
+    };
   }, [open, step]);
+
+  const pastePhoto = async () => {
+    if (clipboardRead.current) return;
+    setError(null);
+    const request = readClipboardImages();
+    clipboardRead.current = request;
+    try {
+      const pasted = await request;
+      if (clipboardRead.current !== request) return;
+      if (pasted.length) takePhotos(pasted);
+      else setError("Brak zdjęcia w schowku");
+    } catch {
+      if (clipboardRead.current === request) setError("Schowek niedostępny");
+    } finally {
+      if (clipboardRead.current === request) clipboardRead.current = null;
+    }
+  };
 
   const save = async () => {
     if (busy) return;
@@ -181,6 +203,13 @@ export function AddInspiration({ open, anchor, onClose, onCreated }: Props) {
             <span className="add-drop-title narrow-only">Zdjęcia</span>
             <span className="add-drop-pick wide-only">Wybierz z dysku</span>
           </button>
+          {canReadImageClipboard && (
+            <button type="button" className="add-row" onClick={() => void pastePhoto()}>
+              <PasteIcon />
+              <span>Wklej zdjęcie</span>
+            </button>
+          )}
+          {error && <p className="settings-error" role="status">{error}</p>}
           <form
             className="add-row add-link"
             noValidate
@@ -194,7 +223,7 @@ export function AddInspiration({ open, anchor, onClose, onCreated }: Props) {
               type="url"
               inputMode="url"
               enterKeyHint="next"
-              placeholder="Wklej link"
+              placeholder="https://…"
               value={link}
               onChange={(e) => setLink(e.target.value)}
               autoComplete="off"

@@ -9,7 +9,8 @@ import { hasDraft, writeDraft } from "../lib/draft.ts";
 import { fullDate } from "../lib/format.ts";
 import { flushDraft } from "../lib/notes.ts";
 import { sync } from "../lib/sync.ts";
-import { addFiles, FileTooLargeError, noteFiles } from "../lib/files.ts";
+import { addFiles, canReadImageClipboard, clipboardFiles, FileTooLargeError, noteFiles, readClipboardImages } from "../lib/files.ts";
+import { useNoteAppearance } from "../lib/prefs.ts";
 import { editorExtensions, IMAGE_OPEN_EVENT, LINK_TAP_EVENT, markdownSignature, setEditorKind, TAG_TAP_EVENT, TASK_TOGGLE } from "./editor.ts";
 import {
   BackIcon,
@@ -21,6 +22,7 @@ import {
   FolderIcon,
   HistoryIcon,
   MoreIcon,
+  PasteIcon,
   PinIcon,
   PlusIcon,
   RestoreIcon,
@@ -174,6 +176,7 @@ export function NotePane({
 }: NotePaneProps) {
   const live = useLiveQuery(() => (noteId ? db.notes.get(noteId) : undefined), [noteId]);
   const note = live?.id === noteId ? live : initial?.id === noteId ? initial : undefined;
+  const appearance = useNoteAppearance();
   const loadedId = useRef<string | null>(null);
   const lastBody = useRef("");
   const timer = useRef<number | undefined>(undefined);
@@ -213,7 +216,7 @@ export function NotePane({
         spellcheck: "true",
       },
       handlePaste: (_view, event) => {
-        const files = [...(event.clipboardData?.files ?? [])];
+        const files = clipboardFiles(event.clipboardData);
         if (!files.length) return false;
         event.preventDefault();
         attachRef.current(files);
@@ -293,9 +296,11 @@ export function NotePane({
   }, [editor]);
 
   attachRef.current = async (files, at) => {
-    if (!editor || editor.isDestroyed || !editor.isEditable) return;
+    const id = loadedId.current;
+    if (!id || !editor || editor.isDestroyed || !editor.isEditable) return;
     try {
       const items = await addFiles(files);
+      if (loadedId.current !== id || editor.isDestroyed || !editor.isEditable) return;
       const content = items.map((item) =>
         item.image
           ? { type: "paragraph", content: [{ type: "image", attrs: { src: item.src, alt: item.name } }] }
@@ -305,10 +310,24 @@ export function NotePane({
       (at === undefined ? chain.insertContent(content) : chain.insertContentAt(at, content)).run();
       sync.schedule();
     } catch (error) {
+      if (loadedId.current !== id || editor.isDestroyed) return;
       setAttachError(error instanceof FileTooLargeError ? `${error.fileName} ma ponad 50 MB.` : "Nie udało się dodać pliku.");
     }
   };
   const attach = (files: File[]) => attachRef.current(files);
+
+  const pastePhoto = async () => {
+    const id = loadedId.current;
+    if (!id || !editor?.isEditable) return;
+    try {
+      const files = await readClipboardImages();
+      if (loadedId.current !== id || editor.isDestroyed || !editor.isEditable) return;
+      if (files.length) attach(files);
+      else setAttachError("Brak zdjęcia w schowku");
+    } catch {
+      if (loadedId.current === id && !editor.isDestroyed) setAttachError("Schowek niedostępny");
+    }
+  };
 
   useEffect(() => {
     if (!editor || editor.isDestroyed) return;
@@ -372,7 +391,14 @@ export function NotePane({
   }
 
   return (
-    <div className="note-pane" data-focused={focused || undefined} data-sticky={sticky ? "" : undefined}>
+    <div
+      className="note-pane"
+      data-focused={focused || undefined}
+      data-sticky={sticky ? "" : undefined}
+      data-note-font={appearance.font}
+      data-note-size={appearance.size}
+      data-note-spacing={appearance.spacing}
+    >
       {sticky ? (
         <header
           className="sticky-bar"
@@ -422,8 +448,9 @@ export function NotePane({
         <div className="toolbar-actions">
           {trash ? (
             <>
-              <button type="button" className="icon-button glass" aria-label="Przywróć notatkę" onClick={() => onRestore(noteId)}>
+              <button type="button" className="text-button glass restore-note" aria-label="Przywróć notatkę" onClick={() => onRestore(noteId)}>
                 <RestoreIcon />
+                Przywróć
               </button>
               <button type="button" className="icon-button glass danger" aria-label="Usuń na zawsze" onClick={() => onPurge(noteId)}>
                 <TrashIcon />
@@ -497,6 +524,19 @@ export function NotePane({
                     </button>
                   )}
                 </div>
+                {canReadImageClipboard && !locked && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      closeMenu();
+                      void pastePhoto();
+                    }}
+                  >
+                    <PasteIcon />
+                    <span>Wklej zdjęcie</span>
+                  </button>
+                )}
                 {note?.kind !== "inspiration" && (
                   <button
                     type="button"
@@ -511,11 +551,10 @@ export function NotePane({
                     <span>Przenieś</span>
                   </button>
                 )}
-                {note?.kind !== "list" && (
+                {note?.kind !== "list" && /^[ \t]*[-*+][ \t]+\[[xX]\]/m.test(note?.body ?? "") && (
                   <button
                     type="button"
                     role="menuitem"
-                    disabled={!/^[ \t]*[-*+][ \t]+\[[xX]\]/m.test(note?.body ?? "")}
                     onClick={() => {
                       closeMenu();
                       if (editor) moveCheckedDown(editor);

@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type Ref, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type Ref, type RefObject } from "react";
 import { tileOf } from "../lib/board.ts";
 import type { LocalNote } from "../lib/db.ts";
 import { useFileUrl } from "../lib/files.ts";
@@ -8,6 +8,14 @@ import { BackIcon, LinkIcon, PinIcon, PlusIcon, SearchIcon, TrashIcon, UnpinIcon
 import { listCommitted, vtName } from "./motion.ts";
 
 const SLIDE_MS = 4000;
+const motionPreference = matchMedia("(prefers-reduced-motion: no-preference)");
+
+function subscribeToMotion(listener: () => void) {
+  motionPreference.addEventListener("change", listener);
+  return () => motionPreference.removeEventListener("change", listener);
+}
+
+const motionAllowed = () => motionPreference.matches;
 
 interface BoardProps {
   searchRef: Ref<HTMLInputElement>;
@@ -27,18 +35,20 @@ interface BoardProps {
 interface TileProps {
   note: LocalNote;
   selected: boolean;
+  slideshow: boolean;
   onOpen: () => void;
   onMenu: (x: number, y: number) => void;
 }
 
-function TileImage({ src, lead, active }: { src: string; lead: boolean; active: boolean }) {
+function TileImage({ src, index, active }: { src: string; index: number; active: boolean }) {
   const url = useFileUrl(src);
-  if (!url) return lead ? <span className="tile-placeholder" /> : null;
+  if (!url) return index === 0 ? <span className="tile-placeholder" /> : null;
   return (
     <img
       src={url}
       alt=""
-      className={lead ? undefined : "tile-slide"}
+      className={index === 0 ? "tile-lead" : "tile-slide"}
+      data-slide-index={index}
       data-active={active || undefined}
       loading="lazy"
       decoding="async"
@@ -47,23 +57,38 @@ function TileImage({ src, lead, active }: { src: string; lead: boolean; active: 
   );
 }
 
-function useSlide(id: string, count: number, media: RefObject<HTMLElement | null>): number {
-  const enabled = useSlideshow();
+function useSlide(id: string, count: number, media: RefObject<HTMLElement | null>, enabled: boolean): number {
   const [index, setIndex] = useState(0);
   const rotate = enabled && count > 1;
 
   useEffect(() => {
     setIndex(0);
     const element = media.current;
-    if (!rotate || !element || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    if (!rotate || !element) return;
     const offset = parseInt(id.slice(0, 6), 16) % SLIDE_MS || 0;
     let visible = false;
     let timer = 0;
+    let current = 0;
     const schedule = (delay: number) => {
       clearTimeout(timer);
       if (!visible || document.hidden) return;
       timer = window.setTimeout(() => {
-        setIndex((i) => (i + 1) % count);
+        let first = -1;
+        let next = -1;
+        for (const image of element.querySelectorAll<HTMLImageElement>("img[data-slide-index]")) {
+          if (!image.complete || !image.naturalWidth) continue;
+          const candidate = Number(image.dataset.slideIndex);
+          if (first < 0) first = candidate;
+          if (candidate > current) {
+            next = candidate;
+            break;
+          }
+        }
+        if (next < 0) next = first;
+        if (next >= 0 && next !== current) {
+          current = next;
+          setIndex(next);
+        }
         schedule(SLIDE_MS);
       }, delay);
     };
@@ -84,10 +109,10 @@ function useSlide(id: string, count: number, media: RefObject<HTMLElement | null
   return rotate ? index % count : -1;
 }
 
-function TileView({ note, selected, onOpen, onMenu }: TileProps) {
+function TileView({ note, selected, slideshow, onOpen, onMenu }: TileProps) {
   const tile = useMemo(() => tileOf(note.body), [note.body]);
   const media = useRef<HTMLSpanElement>(null);
-  const slide = useSlide(note.id, tile.images.length, media);
+  const slide = useSlide(note.id, tile.images.length, media, slideshow);
   const empty = !tile.images.length && !tile.host && !tile.lines.length;
   return (
     <li className="tile-item vt" style={{ "--vt": `n-${note.id}` } as CSSProperties}>
@@ -102,7 +127,7 @@ function TileView({ note, selected, onOpen, onMenu }: TileProps) {
         {tile.images.length > 0 && (
           <span className="tile-media" ref={media} data-slide={slide}>
             {(slide < 0 ? tile.images.slice(0, 1) : tile.images).map((src, i) => (
-              <TileImage key={`${i}:${src}`} src={src} lead={i === 0} active={i === slide && i > 0} />
+              <TileImage key={`${i}:${src}`} src={src} index={i} active={i === slide} />
             ))}
             {slide >= 0 ? (
               <span className="tile-dots" aria-hidden="true">
@@ -136,6 +161,9 @@ function TileView({ note, selected, onOpen, onMenu }: TileProps) {
 export function Board(props: BoardProps) {
   const { notes, selectedId, query } = props;
   const [context, setContext] = useState<MenuState | null>(null);
+  const slideshowEnabled = useSlideshow();
+  const allowMotion = useSyncExternalStore(subscribeToMotion, motionAllowed);
+  const slideshow = slideshowEnabled && allowMotion;
   const searching = query.trim().length > 0;
   const pinned = notes.filter((n) => n.pinned);
   const rest = notes.filter((n) => !n.pinned);
@@ -161,6 +189,7 @@ export function Board(props: BoardProps) {
         key={note.id}
         note={note}
         selected={note.id === selectedId}
+        slideshow={slideshow}
         onOpen={() => props.onOpen(note.id)}
         onMenu={(x, y) => openMenu(note, x, y)}
       />

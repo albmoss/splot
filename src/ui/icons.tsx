@@ -49,6 +49,14 @@ export const AttachIcon = (p: IconProps) => (
   </Icon>
 );
 
+export const PasteIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M8 5H6a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2" />
+    <rect x="8" y="2" width="8" height="5" rx="1.5" />
+    <path d="M8 12h8m-8 5h5" />
+  </Icon>
+);
+
 export const SyncIcon = (p: IconProps) => (
   <Icon {...p}>
     <path d="M20 12a8 8 0 0 1-14.2 5M4 12a8 8 0 0 1 14.2-5" />

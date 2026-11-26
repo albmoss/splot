@@ -777,7 +777,7 @@ function Workspace() {
               onPurge={purge}
               onHistory={setHistoryFor}
               createLabel={boardMode ? "Dodaj inspirację" : null}
-              onCreate={trashMode ? undefined : () => void compose()}
+              onCreate={trashMode || (searching && visible.length > 0) ? undefined : () => void compose()}
               onCompose={trashMode ? undefined : () => void compose()}
               onTag={(tag) => {
                 const next: Scope = { kind: "tag", tag };

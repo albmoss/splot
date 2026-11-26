@@ -23,6 +23,32 @@ export function isImage(mime: string): boolean {
   return /^image\/(jpeg|png|gif|webp|avif)$/.test(mime);
 }
 
+export const canReadImageClipboard = typeof navigator.clipboard?.read === "function";
+
+export function clipboardFiles(data: DataTransfer | null): File[] {
+  if (!data) return [];
+  if (data.files.length) return [...data.files];
+  const files: File[] = [];
+  for (const item of data.items) {
+    if (item.kind !== "file") continue;
+    const file = item.getAsFile();
+    if (file) files.push(file);
+  }
+  return files;
+}
+
+export async function readClipboardImages(): Promise<File[]> {
+  const items = await navigator.clipboard.read();
+  const files: File[] = [];
+  for (const item of items) {
+    const type = item.types.find(isImage);
+    if (!type) continue;
+    const blob = await item.getType(type);
+    files.push(new File([blob], `zdjecie.${type.slice(6)}`, { type }));
+  }
+  return files;
+}
+
 async function shrink(file: File): Promise<{ blob: Blob; name: string; mime: string }> {
   const keep = { blob: file as Blob, name: file.name || "plik", mime: file.type || "application/octet-stream" };
   if (!/^image\/(jpeg|png|webp|heic|heif)$/.test(file.type)) return keep;
