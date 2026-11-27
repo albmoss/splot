@@ -531,7 +531,11 @@ textarea {
 .folder-view {
   display: flex;
   flex-direction: column;
-  background: light-dark(#ebebf0, #111113);
+  --muted: light-dark(#535c68, #bac0ca);
+  --folder-selection: light-dark(#d6e9ff, #214d79);
+  --rail-inset: 12px;
+  --rail-slot: 28px;
+  background: light-dark(#eff1f5, #191b20);
   border-inline-end: 0.5px solid var(--separator);
 }
 
@@ -1381,7 +1385,7 @@ textarea {
 }
 
 [data-layout="wide"] .folder-row[aria-current="true"] {
-  background: var(--fill);
+  background: var(--folder-selection, var(--fill));
 }
 
 [data-layout="wide"] .folder-delete {
@@ -1403,14 +1407,13 @@ textarea {
 
 .folder-view .list-toolbar {
   min-block-size: 40px;
-  margin-block: 10px 4px;
-  padding-inline-start: 10px;
+  margin: 8px 0 4px;
+  padding-inline: var(--rail-inset) 8px;
 }
 
 .folder-view .list-toolbar > .large-title {
-  color: color-mix(in srgb, var(--muted) 44%, var(--tool));
-  font: var(--text-footnote);
-  font-weight: 600;
+  padding: 0;
+  font: var(--text-title3);
 }
 
 .folder-view .folder-groups {
@@ -1420,6 +1423,58 @@ textarea {
   overflow-y: auto;
   overscroll-behavior-y: contain;
   padding-block: 2px 8px;
+}
+
+.folder-view .group + .group {
+  margin-block-start: 16px;
+}
+
+.folder-view :is(.folder-row, .board-shortcut) {
+  gap: 10px;
+  min-block-size: 42px;
+  padding-inline: var(--rail-inset);
+}
+
+.folder-view .board-shortcut {
+  min-block-size: 48px;
+  padding-inline: calc(var(--rail-inset) - 1px);
+  border-radius: 10px;
+}
+
+.folder-view .board-shortcut > svg {
+  inline-size: var(--rail-slot);
+  block-size: var(--rail-slot);
+  padding: 3px;
+}
+
+.folder-view :is(.folder-count, .board-shortcut-count) {
+  min-inline-size: var(--rail-slot);
+  padding-inline: 4px;
+  text-align: center;
+  font: var(--text-footnote);
+  font-variant-numeric: tabular-nums;
+}
+
+.folder-view .folder-tools .folder-icon {
+  background: light-dark(#dbe0e7, #363a42);
+  color: light-dark(#414956, #e2e6eb);
+}
+
+.folder-view .folder-row[aria-current="true"] {
+  font-weight: 600;
+}
+
+.folder-view .folder-row[aria-current="true"] .folder-icon {
+  background: light-dark(#286199, #3670ac);
+  color: #fff;
+}
+
+.folder-view .folder-row[aria-current="true"] .folder-count {
+  color: light-dark(#24496f, #deecff);
+}
+
+.folder-view .chip:not([aria-pressed="true"]) {
+  color: light-dark(#395372, #b4cbe4);
 }
 
 .folder-tools {
@@ -1433,7 +1488,7 @@ textarea {
   }
 
   [data-layout="wide"] .folder-row[aria-current="true"]:hover {
-    background: var(--fill);
+    background: var(--folder-selection, var(--fill));
   }
 }
 
