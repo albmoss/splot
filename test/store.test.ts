@@ -453,7 +453,7 @@ test("ideas lifecycle: create, prefix lookup, filter, rate, promote idempotently
     body: "Lekka na wiosnę",
     url: "https://example.com/kurtka",
     images: [`/api/files/${imgA}`],
-    source: "openbot",
+    source: "assistant",
     tokenId: "tok-1",
     now: t0,
   });
@@ -464,7 +464,7 @@ test("ideas lifecycle: create, prefix lookup, filter, rate, promote idempotently
     body: "Ciepłe światło 2700K",
     url: null,
     images: [`/api/files/${imgB}`],
-    source: "openbot",
+    source: "assistant",
     tokenId: "tok-1",
     now: t0 + 1_000,
   });
@@ -528,7 +528,7 @@ test("pending proposals and live ideas protect files from orphan cleanup and exp
   store.addFile({ id: ideaFile, name: "idea.jpg", mime: "image/jpeg", size: 100, createdAt: t0 });
 
   const work = store.createFolder("Praca", t0, "folder-work-01");
-  const token = store.createToken("tok-1", "openbot", "read_write", "h1", t0, { folders: null, board: true, ideas: true }, "all");
+  const token = store.createToken("tok-1", "assistant", "read_write", "h1", t0, { folders: null, board: true, ideas: true }, "all");
   store.addProposal(
     token,
     "prop-insp-1",
@@ -554,7 +554,7 @@ test("pending proposals and live ideas protect files from orphan cleanup and exp
     body: "",
     url: null,
     images: [`/api/files/${ideaFile}`],
-    source: "openbot",
+    source: "assistant",
     tokenId: token.id,
     now: t0 + 3,
   });

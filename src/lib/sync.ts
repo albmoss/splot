@@ -2,6 +2,7 @@ import { useSyncExternalStore } from "react";
 import type { FolderChange, NoteChange } from "../../shared/types.ts";
 import { ApiError, api } from "./api.ts";
 import { baseOf, db, fromServer, getMeta, mergeNote, setMeta } from "./db.ts";
+import { ensureDemoSeeded, IS_DEMO } from "./demo.ts";
 import { hasDraft } from "./draft.ts";
 import { uploadPendingFiles } from "./files.ts";
 
@@ -60,15 +61,23 @@ class SyncEngine {
       window.addEventListener("offline", () => this.started && this.setStatus("offline"));
       document.addEventListener("visibilitychange", () => {
         if (document.visibilityState !== "visible") return;
-        if (this.socket && this.socket.readyState !== WebSocket.OPEN && this.socket.readyState !== WebSocket.CONNECTING) {
+        if (!IS_DEMO && this.socket && this.socket.readyState !== WebSocket.OPEN && this.socket.readyState !== WebSocket.CONNECTING) {
           this.dropSocket(this.socket);
         }
         this.schedule(0);
-        this.connect();
+        if (!IS_DEMO) this.connect();
       });
       window.setInterval(() => {
         if (document.visibilityState === "visible") this.schedule(0);
       }, POLL_MS);
+    }
+    if (IS_DEMO) {
+      void ensureDemoSeeded().then(({ proposals, ideas }) => {
+        this.setProposals(proposals);
+        this.setIdeas(ideas);
+        this.schedule(0);
+      });
+      return;
     }
     this.connect();
     this.schedule(0);
@@ -119,6 +128,7 @@ class SyncEngine {
 
   private async once() {
     if (!this.started) return;
+    if (IS_DEMO) await ensureDemoSeeded();
     if (this.status !== "offline" && this.status !== "error") this.setStatus("syncing");
     await db.transaction("rw", db.notes, async () => {
       for (const note of await db.notes.filter((n) => n.incoming !== undefined).toArray()) {

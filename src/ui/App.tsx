@@ -7,6 +7,7 @@ import type { NoteKind } from "../../shared/types.ts";
 import { api } from "../lib/api.ts";
 import { normalizeLink } from "../lib/board.ts";
 import { db, type LocalFolder, type LocalNote } from "../lib/db.ts";
+import { ensureDemoSeeded, IS_DEMO, resetDemo } from "../lib/demo.ts";
 import { dropDraft } from "../lib/draft.ts";
 import { clipboardFiles, FileTooLargeError, filesToMarkdown } from "../lib/files.ts";
 import { createFolder, deleteFolder, moveToFolder, renameFolder } from "../lib/folders.ts";
@@ -50,11 +51,15 @@ function useMediaQuery(query: string): boolean {
 type Auth = "checking" | "in" | "out";
 
 export function App() {
-  const [auth, setAuth] = useState<Auth>(() => (localStorage.getItem(SIGNED_IN_KEY) ? "in" : "checking"));
+  const [auth, setAuth] = useState<Auth>(() => (IS_DEMO ? "checking" : localStorage.getItem(SIGNED_IN_KEY) ? "in" : "checking"));
   const status = useSyncStatus();
 
   useEffect(() => {
     if (auth !== "checking") return;
+    if (IS_DEMO) {
+      void ensureDemoSeeded().then(() => setAuth("in"));
+      return;
+    }
     api
       .session()
       .then(() => setAuth("in"))
@@ -63,7 +68,7 @@ export function App() {
 
   useEffect(() => {
     if (auth === "in") {
-      localStorage.setItem(SIGNED_IN_KEY, "1");
+      if (!IS_DEMO) localStorage.setItem(SIGNED_IN_KEY, "1");
       void flushDraft();
       sync.start();
     }
@@ -824,6 +829,7 @@ function Workspace() {
       onRename={(id) => setNameDialog({ kind: "rename", id })}
       onDelete={removeFolder}
       onDropFiles={inSidebar ? handleSidebarDrop : undefined}
+      onResetDemo={IS_DEMO ? () => void resetDemo() : undefined}
     />
   );
 
@@ -964,7 +970,7 @@ function Workspace() {
           open(id);
         }}
       />
-      <SettingsDialog open={settingsOpen} wide={wide} onClose={() => setSettingsOpen(false)} onLogout={logout} />
+      <SettingsDialog open={settingsOpen} wide={wide} onClose={() => setSettingsOpen(false)} onLogout={IS_DEMO ? () => void resetDemo() : logout} />
       <MoveDialog
         open={moveFor !== null}
         folders={folders}

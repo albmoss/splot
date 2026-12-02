@@ -70,7 +70,9 @@ export interface LocalFile {
   createdAt: number;
 }
 
-export const db = new Dexie("notatki") as Dexie & {
+const demoEnv = (import.meta as { env?: { MODE?: string; VITE_DEMO?: string } }).env;
+
+export const db = new Dexie(demoEnv?.MODE === "demo" || demoEnv?.VITE_DEMO === "1" ? "splot-demo" : "notatki") as Dexie & {
   notes: EntityTable<LocalNote, "id">;
   meta: EntityTable<MetaEntry, "key">;
   files: EntityTable<LocalFile, "id">;

@@ -3,6 +3,7 @@ import { useEffect, useId, useState, type FormEvent } from "react";
 import type { ApiTokenInfo, ApprovalMode, AppSettings, FileUsage, TokenScope } from "../../shared/types.ts";
 import { api, type TokenSettings } from "../lib/api.ts";
 import { db } from "../lib/db.ts";
+import { IS_DEMO } from "../lib/demo.ts";
 import { fileSize, fullDate, plural } from "../lib/format.ts";
 import { applyPwaUpdate, checkPwaUpdate, usePwaUpdate } from "../lib/pwa.ts";
 import { sync, useSyncStatus } from "../lib/sync.ts";
@@ -12,7 +13,7 @@ import { ChevronIcon, CloseIcon, CopyIcon, KeyIcon, PlusIcon, SettingsIcon, Sync
 import { ConfirmDialog, Modal } from "./Modal.tsx";
 
 const STATUS_TEXT = {
-  idle: "Zsynchronizowano",
+  idle: IS_DEMO ? "Tryb demo" : "Zsynchronizowano",
   syncing: "Synchronizacja…",
   offline: "Offline",
   error: "Brak połączenia",
@@ -395,7 +396,7 @@ export function SettingsDialog({ open, wide, onClose, onLogout }: { open: boolea
                 </button>
               )}
               <button type="button" className="settings-nav-logout" onClick={onLogout}>
-                Wyloguj
+                {IS_DEMO ? "Resetuj demo" : "Wyloguj"}
               </button>
             </div>
           </aside>
@@ -630,7 +631,7 @@ export function SettingsDialog({ open, wide, onClose, onLogout }: { open: boolea
               <section className="settings-section">
                 <div className="settings-card">
                   <button type="button" className="settings-action danger" onClick={onLogout}>
-                    Wyloguj
+                    {IS_DEMO ? "Resetuj demo" : "Wyloguj"}
                   </button>
                 </div>
               </section>

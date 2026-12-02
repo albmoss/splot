@@ -81,8 +81,8 @@ function makeHarness(tokens: Map<string, ApiTokenInfo>) {
 test("POST /ideas bypasses proposal approval, keeps existing /notes compatible, and reads owner ratings", async () => {
   const t0 = 1_700_000_000_000;
   const fullToken: ApiTokenInfo = {
-    id: "tok-openbot",
-    name: "openbot",
+    id: "tok-assistant",
+    name: "assistant",
     scope: "read_write",
     folders: null,
     board: true,

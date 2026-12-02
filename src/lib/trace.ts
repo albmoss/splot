@@ -154,7 +154,10 @@ function uninstall() {
   hud = null;
 }
 
+const IS_DEMO = import.meta.env.MODE === "demo" || import.meta.env.VITE_DEMO === "1";
+
 export function setTraceEnabled(enabled: boolean) {
+  if (IS_DEMO) return;
   if (enabled === traceEnabled()) return;
   if (enabled) {
     localStorage.setItem(KEY, "1");
@@ -171,6 +174,7 @@ export function setTraceEnabled(enabled: boolean) {
 }
 
 export function initTrace() {
+  if (IS_DEMO) return;
   if (localStorage.getItem(KEY) === "1") {
     session = new Date().toISOString().replace(/[:.]/g, "-");
     install();

@@ -3,7 +3,20 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const targetUrl = (process.env.NOTATKI_URL || "").replace(/\/+$/, "");
+function prodVar(name) {
+  if (process.env[name]) return process.env[name];
+  const file = join(root, ".prod.vars");
+  if (!existsSync(file)) return "";
+  const match = readFileSync(file, "utf8").match(new RegExp(`^\\s*${name}\\s*=\\s*"?([^"\\r\\n]*?)"?\\s*$`, "m"));
+  return match?.[1] ?? "";
+}
+
+const rawTargetUrl = prodVar("NOTATKI_URL").replace(/\/+$/, "");
+if (!rawTargetUrl) {
+  console.log("[check-icon-urls] skipped (set NOTATKI_URL in env or .prod.vars)");
+  process.exit(0);
+}
+const targetUrl = rawTargetUrl;
 const distDir = join(root, "dist", "client");
 const manifestPath = join(distDir, "manifest.webmanifest");
 

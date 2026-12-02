@@ -4,14 +4,20 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const targetUrl = (process.env.NOTATKI_URL || "").replace(/\/+$/, "");
+function prodVar(name) {
+  if (process.env[name]) return process.env[name];
+  const file = join(root, ".prod.vars");
+  if (!existsSync(file)) return "";
+  const match = readFileSync(file, "utf8").match(new RegExp(`^\\s*${name}\\s*=\\s*"?([^"\\r\\n]*?)"?\\s*$`, "m"));
+  return match?.[1] ?? "";
+}
+
+const targetUrl = prodVar("NOTATKI_URL").replace(/\/+$/, "");
+if (!targetUrl) throw new Error("Set NOTATKI_URL in environment or .prod.vars");
 const distHtmlPath = join(root, "dist", "client", "index.html");
 
 function prodPassword() {
-  if (process.env.NOTATKI_PROD_PASSWORD) return process.env.NOTATKI_PROD_PASSWORD;
-  const file = join(root, ".prod.vars");
-  if (!existsSync(file)) return "";
-  return readFileSync(file, "utf8").match(/^\s*NOTATKI_PROD_PASSWORD\s*=\s*"?([^"\r\n]*?)"?\s*$/m)?.[1] ?? "";
+  return prodVar("NOTATKI_PROD_PASSWORD");
 }
 
 function extractAssets(html) {

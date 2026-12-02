@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { ApiError } from "./api.ts";
 import { db, type LocalFile } from "./db.ts";
+import { IS_DEMO } from "./demo.ts";
 
 export const FILE_URL = /^\/api\/files\/([0-9a-f-]{36})$/;
 export const MAX_FILE = 50 * 1024 * 1024;
@@ -113,6 +114,10 @@ export async function filesToMarkdown(files: File[]): Promise<{ markdown: string
 
 export async function uploadPendingFiles(): Promise<void> {
   const pending = await db.files.where("pending").equals(1).toArray();
+  if (IS_DEMO) {
+    for (const file of pending) await db.files.update(file.id, { pending: 0 });
+    return;
+  }
   for (const file of pending) {
     const res = await fetch(`/api/files/${file.id}`, {
       method: "PUT",

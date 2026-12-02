@@ -10,6 +10,7 @@ import {
   InboxIcon,
   RenameIcon,
   SettingsIcon,
+  SyncIcon,
   TrashFillIcon,
   TrashIcon,
 } from "./icons.tsx";
@@ -41,6 +42,7 @@ interface FolderListProps {
   onRename: (id: string) => void;
   onDelete: (id: string) => void;
   onDropFiles?: (target: DropTarget, files: File[]) => void;
+  onResetDemo?: () => void;
 }
 
 interface RowProps {
@@ -434,6 +436,7 @@ export function FolderList(props: FolderListProps) {
           <ul className="card folder-card">
             {trashRow}
             <FolderRow icon={<SettingsIcon />} name="Ustawienia" tone="trash" current={false} onClick={props.onSettings} />
+            {props.onResetDemo && <FolderRow icon={<SyncIcon />} name="Resetuj demo" tone="trash" current={false} onClick={props.onResetDemo} />}
           </ul>
         </footer>
       )}

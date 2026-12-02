@@ -7,7 +7,7 @@ Base: `$NOTES_URL/api/v1`. Header on every request: `Authorization: Bearer nt_..
 ```bash
 A="Authorization: Bearer $NOTES_TOKEN"; J="Content-Type: application/json"; B="$NOTES_URL/api/v1"
 curl -H "$A" "$B/notes?format=lines"                 # list: id | title | second line
-curl -H "$A" "$B/notes?q=hermes&format=lines"        # search: "id | title", then up to 2 best matching lines
+curl -H "$A" "$B/notes?q=coffee&format=lines"        # search: "id | title", then up to 2 best matching lines
 curl -H "$A" "$B/notes/5ae5a9be?format=md"           # read one note as Markdown
 curl -X PATCH -H "$A" -H "$J" "$B/notes/5ae5a9be" -d '{"replace":{"old":"po polsku","new":"po polsku (zawsze)"}}'
 curl -X PATCH -H "$A" -H "$J" "$B/notes/5ae5a9be" -d '{"append":"- [ ] nowy punkt"}'

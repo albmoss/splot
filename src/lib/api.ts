@@ -14,6 +14,7 @@ import type {
   TokenAccess,
   TokenScope,
 } from "../../shared/types.ts";
+import { demoApi, IS_DEMO } from "./demo.ts";
 
 export type TokenSettings = Omit<TokenAccess, "ideas"> & { ideas: boolean; scope: TokenScope; approval: ApprovalMode };
 
@@ -41,7 +42,7 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
   return data as T;
 }
 
-export const api = {
+const realApi = {
   login: (password: string) => call<{ ok: true }>("POST", "/login", { password }),
   logout: () => call<{ ok: true }>("POST", "/logout"),
   session: () => call<{ ok: true }>("GET", "/session"),
@@ -68,3 +69,5 @@ export const api = {
   usage: () => call<FileUsage>("GET", "/usage"),
   preview: (url: string) => call<LinkPreview>("POST", "/preview", { url }),
 };
+
+export const api: typeof realApi = IS_DEMO ? demoApi : realApi;

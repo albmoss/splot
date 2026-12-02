@@ -33,8 +33,10 @@ export function usePwaUpdate(): PwaUpdateState {
   return useSyncExternalStore(subscribe, () => snapshot);
 }
 
+const IS_DEMO = import.meta.env.MODE === "demo" || import.meta.env.VITE_DEMO === "1";
+
 export function initPwa() {
-  if (initialized) return;
+  if (IS_DEMO || initialized) return;
   initialized = true;
   applyFn = registerSW({
     immediate: true,
@@ -67,7 +69,7 @@ export function initPwa() {
 }
 
 export async function checkPwaUpdate() {
-  if (!navigator.onLine || !("serviceWorker" in navigator)) return;
+  if (IS_DEMO || !navigator.onLine || !("serviceWorker" in navigator)) return;
   try {
     const reg = registration ?? (await navigator.serviceWorker.getRegistration());
     if (!reg) return;
