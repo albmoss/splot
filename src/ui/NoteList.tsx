@@ -1,10 +1,11 @@
-import { useLayoutEffect, useState, type Ref } from "react";
+import { useLayoutEffect, useRef, useState, type DragEvent, type Ref } from "react";
 import { matchingLine, noteSnippet, noteTitle, taskProgress } from "../../shared/text.ts";
 import type { LocalNote } from "../lib/db.ts";
 import { firstImage } from "../lib/files.ts";
 import { groupLabel, plural, rowDate, trashDaysLeft } from "../lib/format.ts";
 import { ContextMenu, placeMenu, type MenuState } from "./ContextMenu.tsx";
 import {
+  AttachIcon,
   BackIcon,
   ChecklistIcon,
   ComposeIcon,
@@ -43,6 +44,7 @@ interface NoteListProps {
   onRestore: (id: string) => void;
   onPurge: (id: string) => void;
   onEmptyTrash: () => void;
+  onDropFiles?: (files: File[]) => void;
 }
 
 interface Group {
@@ -86,11 +88,15 @@ function listBadge(note: LocalNote) {
 }
 
 export function NoteList(props: NoteListProps) {
-  const { scope, notes, selectedId, query } = props;
+  const { scope, notes, selectedId, query, onDropFiles } = props;
   const mode: ListMode = scope.kind === "trash" ? "trash" : "notes";
   const searching = query.trim().length > 0;
   const groups = groupNotes(notes, mode, searching);
   const [context, setContext] = useState<MenuState | null>(null);
+  const [dragging, setDragging] = useState(false);
+  const dragDepth = useRef(0);
+  const canDrop = mode === "notes" && Boolean(onDropFiles);
+  const hasFiles = (event: DragEvent<HTMLElement>) => event.dataTransfer.types.includes("Files");
 
   useLayoutEffect(listCommitted, [notes]);
 
@@ -119,7 +125,35 @@ export function NoteList(props: NoteListProps) {
 
   return (
     <>
-    <div className="list-pane">
+    <div
+      className="list-pane"
+      data-dragging={dragging || undefined}
+      onDragEnter={(event) => {
+        if (!canDrop || !hasFiles(event)) return;
+        event.preventDefault();
+        dragDepth.current += 1;
+        setDragging(true);
+      }}
+      onDragOver={(event) => {
+        if (!canDrop || !hasFiles(event)) return;
+        event.preventDefault();
+        event.dataTransfer.dropEffect = "copy";
+      }}
+      onDragLeave={() => {
+        if (dragDepth.current <= 0) return;
+        dragDepth.current -= 1;
+        if (dragDepth.current === 0) setDragging(false);
+      }}
+      onDrop={(event) => {
+        dragDepth.current = 0;
+        setDragging(false);
+        if (!canDrop || !hasFiles(event)) return;
+        event.preventDefault();
+        event.stopPropagation();
+        const files = [...(event.dataTransfer.files ?? [])];
+        if (files.length) onDropFiles?.(files);
+      }}
+    >
       <header className="list-header">
         <div className="list-toolbar">
           {props.backLabel !== null && (
@@ -211,6 +245,12 @@ export function NoteList(props: NoteListProps) {
         <button type="button" className="text-button danger empty-trash vt" style={vtName("button", "empty")} onClick={props.onEmptyTrash}>
           Opróżnij kosz
         </button>
+      )}
+      {dragging && (
+        <div className="drop-overlay" aria-hidden="true">
+          <AttachIcon />
+          <span>Nowa notatka</span>
+        </div>
       )}
     </div>
 

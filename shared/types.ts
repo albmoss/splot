@@ -94,6 +94,7 @@ export const APPROVAL_MODES: readonly ApprovalMode[] = ["none", "edits", "all"];
 export interface TokenAccess {
   folders: (string | null)[] | null;
   board: boolean;
+  ideas?: boolean;
 }
 
 export interface ApiTokenInfo extends TokenAccess {
@@ -101,6 +102,7 @@ export interface ApiTokenInfo extends TokenAccess {
   name: string;
   scope: TokenScope;
   approval: ApprovalMode;
+  ideas: boolean;
   createdAt: number;
   lastUsedAt: number | null;
 }
@@ -113,11 +115,44 @@ export interface Proposal {
   tokenName: string;
   noteId: string;
   action: ProposalAction;
+  kind: NoteKind;
+  folderName: string | null;
   title: string;
   before: string;
   after: string | null;
   createdAt: number;
   status: ProposalStatus;
+}
+
+export type IdeaCategory = "styl" | "moodboard" | "projekty" | "pokoj" | "inne";
+export const IDEA_CATEGORIES: readonly IdeaCategory[] = ["styl", "moodboard", "projekty", "pokoj", "inne"];
+export type IdeaRating = "like" | "dislike";
+export const MAX_IDEA_TITLE = 200;
+export const MAX_IDEA_BODY = 20_000;
+export const MAX_IDEA_REASON = 1_000;
+export const MAX_IDEA_IMAGES = 12;
+
+export function isIdeaCategory(value: unknown): value is IdeaCategory {
+  return typeof value === "string" && (IDEA_CATEGORIES as readonly string[]).includes(value);
+}
+
+export function isIdeaRating(value: unknown): value is IdeaRating {
+  return value === "like" || value === "dislike";
+}
+
+export interface Idea {
+  id: string;
+  category: IdeaCategory;
+  title: string;
+  body: string;
+  url: string | null;
+  images: string[];
+  source: string;
+  createdAt: number;
+  rating: IdeaRating | null;
+  reason: string | null;
+  ratedAt: number | null;
+  promotedNoteId: string | null;
 }
 
 export interface AppSettings {

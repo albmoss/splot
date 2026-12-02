@@ -13,6 +13,7 @@ const POLL_MS = 60_000;
 class SyncEngine {
   status: SyncStatus = "idle";
   proposals = 0;
+  ideas = 0;
   private listeners = new Set<() => void>();
   private timer: number | undefined;
   private running = false;
@@ -38,6 +39,12 @@ class SyncEngine {
   setProposals(count: number) {
     if (this.proposals === count) return;
     this.proposals = count;
+    for (const listener of this.listeners) listener();
+  }
+
+  setIdeas(count: number) {
+    if (this.ideas === count) return;
+    this.ideas = count;
     for (const listener of this.listeners) listener();
   }
 
@@ -226,9 +233,10 @@ class SyncEngine {
     socket.addEventListener("message", async (event) => {
       alive = true;
       if (event.data === "pong") return;
-      const message = JSON.parse(String(event.data)) as { type: string; rev: number; proposals?: number };
+      const message = JSON.parse(String(event.data)) as { type: string; rev: number; proposals?: number; ideas?: number };
       if (message.type !== "rev") return;
       this.setProposals(message.proposals ?? 0);
+      if (typeof message.ideas === "number") this.setIdeas(message.ideas);
       if (message.rev > (await getMeta("lastRev", 0))) this.schedule(0);
     });
     socket.addEventListener("close", () => this.dropSocket(socket));
@@ -243,4 +251,8 @@ export function useSyncStatus(): SyncStatus {
 
 export function usePendingProposals(): number {
   return useSyncExternalStore(sync.subscribe, () => sync.proposals);
+}
+
+export function useUnratedIdeas(): number {
+  return useSyncExternalStore(sync.subscribe, () => sync.ideas);
 }

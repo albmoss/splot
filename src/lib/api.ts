@@ -3,6 +3,8 @@ import type {
   AppSettings,
   ApprovalMode,
   FileUsage,
+  Idea,
+  IdeaRating,
   LinkPreview,
   NoteRecord,
   NoteVersion,
@@ -13,7 +15,7 @@ import type {
   TokenScope,
 } from "../../shared/types.ts";
 
-export type TokenSettings = TokenAccess & { scope: TokenScope; approval: ApprovalMode };
+export type TokenSettings = Omit<TokenAccess, "ideas"> & { ideas: boolean; scope: TokenScope; approval: ApprovalMode };
 
 export class ApiError extends Error {
   readonly status: number;
@@ -58,6 +60,11 @@ export const api = {
   saveSettings: (settings: AppSettings) => call<AppSettings>("PUT", "/settings", settings),
   proposals: () => call<{ proposals: Proposal[] }>("GET", "/proposals"),
   decide: (id: string, accept: boolean) => call<{ ok: true }>("POST", `/proposals/${id}/${accept ? "accept" : "reject"}`),
+  ideas: () => call<{ ideas: Idea[] }>("GET", "/ideas"),
+  rateIdea: (id: string, rating: IdeaRating | null, reason?: string | null) =>
+    call<{ idea: Idea }>("POST", `/ideas/${id}/rate`, { rating, ...(reason !== undefined ? { reason } : {}) }),
+  promoteIdea: (id: string) => call<{ idea: Idea; note: NoteRecord }>("POST", `/ideas/${id}/promote`),
+  deleteIdea: (id: string) => call<{ ok: true }>("DELETE", `/ideas/${id}`),
   usage: () => call<FileUsage>("GET", "/usage"),
   preview: (url: string) => call<LinkPreview>("POST", "/preview", { url }),
 };

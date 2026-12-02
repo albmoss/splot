@@ -6,6 +6,7 @@ import { DAY_MS } from "../shared/text.ts";
 import { agentApi } from "./agent.ts";
 import {
   APPROVAL_MODES,
+  isIdeaRating,
   type ApiTokenInfo,
   type AppSettings,
   type ApprovalMode,
@@ -95,7 +96,7 @@ export type AppEnv = {
   Variables: { sessionHash: string; token: ApiTokenInfo };
 };
 
-function tokenAccess(store: Store, value: { folders?: unknown; board?: unknown }): Partial<TokenAccess> | null {
+function tokenAccess(store: Store, value: { folders?: unknown; board?: unknown; ideas?: unknown }): Partial<TokenAccess> | null {
   const out: Partial<TokenAccess> = {};
   if (value.folders !== undefined) {
     if (value.folders === null) out.folders = null;
@@ -108,6 +109,10 @@ function tokenAccess(store: Store, value: { folders?: unknown; board?: unknown }
   if (value.board !== undefined) {
     if (typeof value.board !== "boolean") return null;
     out.board = value.board;
+  }
+  if (value.ideas !== undefined) {
+    if (typeof value.ideas !== "boolean") return null;
+    out.ideas = value.ideas;
   }
   return out;
 }
@@ -174,7 +179,12 @@ export class Notebook extends DurableObject<Env> {
   }
 
   private broadcast() {
-    const message = JSON.stringify({ type: "rev", rev: this.store.currentRev(), proposals: this.store.pendingProposalCount() });
+    const message = JSON.stringify({
+      type: "rev",
+      rev: this.store.currentRev(),
+      proposals: this.store.pendingProposalCount(),
+      ideas: this.store.unratedIdeaCount(),
+    });
     for (const ws of this.ctx.getWebSockets()) {
       try {
         ws.send(message);
@@ -355,7 +365,14 @@ export class Notebook extends DurableObject<Env> {
       if (c.req.header("Upgrade")?.toLowerCase() !== "websocket") return c.json({ error: "expected_websocket" }, 426);
       const { 0: client, 1: server } = new WebSocketPair();
       this.ctx.acceptWebSocket(server, [c.get("sessionHash")]);
-      server.send(JSON.stringify({ type: "rev", rev: this.store.currentRev(), proposals: this.store.pendingProposalCount() }));
+      server.send(
+        JSON.stringify({
+          type: "rev",
+          rev: this.store.currentRev(),
+          proposals: this.store.pendingProposalCount(),
+          ideas: this.store.unratedIdeaCount(),
+        }),
+      );
       return new Response(null, { status: 101, webSocket: client });
     });
 
@@ -383,7 +400,7 @@ export class Notebook extends DurableObject<Env> {
     session.get("/tokens", (c) => c.json({ tokens: this.store.listTokens() }));
 
     session.post("/tokens", async (c) => {
-      const body = await readJson<{ name?: unknown; scope?: unknown; folders?: unknown; board?: unknown; approval?: unknown }>(c);
+      const body = await readJson<{ name?: unknown; scope?: unknown; folders?: unknown; board?: unknown; ideas?: unknown; approval?: unknown }>(c);
       const name = typeof body?.name === "string" ? body.name.trim().slice(0, 60) : "";
       if (!name) return c.json({ error: "name_required" }, 400);
       if (body?.scope !== "read" && body?.scope !== "read_write") return c.json({ error: "invalid_scope" }, 400);
@@ -399,14 +416,14 @@ export class Notebook extends DurableObject<Env> {
         scope,
         await sha256Hex(secret),
         Date.now(),
-        { folders: access.folders ?? null, board: access.board ?? true },
+        { folders: access.folders ?? null, board: access.board ?? true, ideas: access.ideas ?? true },
         approval,
       );
       return c.json({ token: info, secret });
     });
 
     session.patch("/tokens/:id", async (c) => {
-      const body = await readJson<{ scope?: unknown; folders?: unknown; board?: unknown; approval?: unknown }>(c);
+      const body = await readJson<{ scope?: unknown; folders?: unknown; board?: unknown; ideas?: unknown; approval?: unknown }>(c);
       if (!body) return c.json({ error: "bad_request" }, 400);
       if (body.scope !== undefined && body.scope !== "read" && body.scope !== "read_write") return c.json({ error: "invalid_scope" }, 400);
       if (body.approval !== undefined && !isApproval(body.approval)) return c.json({ error: "invalid_approval" }, 400);
@@ -446,6 +463,33 @@ export class Notebook extends DurableObject<Env> {
       return c.json({ ok: true });
     });
 
+    session.get("/ideas", (c) => c.json({ ideas: this.store.listIdeas({ limit: 500 }) }));
+
+    session.post("/ideas/:id/rate", async (c) => {
+      const body = await readJson<{ rating?: unknown; reason?: unknown }>(c);
+      if (!body || (body.rating !== null && !isIdeaRating(body.rating))) return c.json({ error: "invalid_rating" }, 400);
+      if (body.reason !== undefined && body.reason !== null && typeof body.reason !== "string") {
+        return c.json({ error: "invalid_reason" }, 400);
+      }
+      const idea = this.store.rateIdea(c.req.param("id"), body.rating, body.reason ?? null, Date.now());
+      if (idea === "not_found") return c.json({ error: "not_found" }, 404);
+      this.broadcast();
+      return c.json({ idea });
+    });
+
+    session.post("/ideas/:id/promote", (c) => {
+      const result = this.store.promoteIdea(c.req.param("id"), device(c), Date.now(), crypto.randomUUID());
+      if (result === "not_found") return c.json({ error: "not_found" }, 404);
+      this.broadcast();
+      return c.json(result);
+    });
+
+    session.delete("/ideas/:id", (c) => {
+      if (!this.store.deleteIdea(c.req.param("id"), Date.now())) return c.json({ error: "not_found" }, 404);
+      this.broadcast();
+      return c.json({ ok: true });
+    });
+
     session.put("/files/:id", async (c) => {
       const id = c.req.param("id");
       if (!FILE_ID.test(id)) return c.json({ error: "bad_file_id" }, 400);
@@ -482,9 +526,8 @@ export class Notebook extends DurableObject<Env> {
       return c.json({ ok: true });
     });
 
-    const preview = async (c: Context<AppEnv>): Promise<LinkPreview | null> => {
-      const body = await readJson<{ url?: unknown }>(c);
-      const url = previewUrl(body?.url);
+    const previewForUrl = async (rawUrl: unknown): Promise<LinkPreview | null> => {
+      const url = previewUrl(rawUrl);
       if (!url) return null;
       const page = await readPage(url);
       const result: LinkPreview = { url, title: page?.title ?? null, description: page?.description ?? null, image: null };
@@ -497,6 +540,11 @@ export class Notebook extends DurableObject<Env> {
       return result;
     };
 
+    const preview = async (c: Context<AppEnv>): Promise<LinkPreview | null> => {
+      const body = await readJson<{ url?: unknown }>(c);
+      return previewForUrl(body?.url);
+    };
+
     session.post("/preview", async (c) => {
       const result = await preview(c);
       return result ? c.json(result) : c.json({ error: "bad_url" }, 400);
@@ -507,7 +555,7 @@ export class Notebook extends DurableObject<Env> {
     app.use("/api/v1/*", this.requireToken);
     app.route(
       "/api/v1",
-      agentApi({ store: () => this.store, broadcast: () => this.broadcast(), serveFile, storeUpload, preview }),
+      agentApi({ store: () => this.store, broadcast: () => this.broadcast(), serveFile, storeUpload, preview, previewForUrl }),
     );
     app.route("/api", session);
     app.notFound((c) => c.json({ error: "not_found" }, 404));

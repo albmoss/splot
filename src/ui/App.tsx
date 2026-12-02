@@ -2,29 +2,32 @@ import { useLiveQuery } from "dexie-react-hooks";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { flushSync } from "react-dom";
 import { linkKey, linkTargets } from "../../shared/links.ts";
-import { matchesQuery, noteTitle } from "../../shared/text.ts";
+import { appendBlock, extractTags, matchesQuery, MAX_BODY, noteTitle } from "../../shared/text.ts";
 import type { NoteKind } from "../../shared/types.ts";
 import { api } from "../lib/api.ts";
+import { normalizeLink } from "../lib/board.ts";
 import { db, type LocalFolder, type LocalNote } from "../lib/db.ts";
 import { dropDraft } from "../lib/draft.ts";
+import { clipboardFiles, FileTooLargeError, filesToMarkdown } from "../lib/files.ts";
 import { createFolder, deleteFolder, moveToFolder, renameFolder } from "../lib/folders.ts";
 import { plural, statusText } from "../lib/format.ts";
-import { createNote, discardIfEmpty, flushDraft, moveToTrash, restoreFromTrash, setPinned } from "../lib/notes.ts";
-import { sync, usePendingProposals, useSyncStatus } from "../lib/sync.ts";
+import { change, createNote, discardIfEmpty, flushDraft, moveToTrash, restoreFromTrash, setPinned } from "../lib/notes.ts";
+import { sync, usePendingProposals, useSyncStatus, useUnratedIdeas } from "../lib/sync.ts";
 import { trace, traceState } from "../lib/trace.ts";
 import { AddInspiration } from "./AddInspiration.tsx";
 import { Board } from "./Board.tsx";
 import { FolderNameDialog, MoveDialog } from "./FolderDialogs.tsx";
-import { FolderList, type FolderItem } from "./FolderList.tsx";
+import { FolderList, type DropTarget, type FolderItem } from "./FolderList.tsx";
 import { HistoryDialog } from "./HistoryDialog.tsx";
+import { IdeasView } from "./IdeasView.tsx";
 import { Login } from "./Login.tsx";
 import { ConfirmDialog } from "./Modal.tsx";
 import { nextListCommit, transitionActive, viewTransition } from "./motion.ts";
 import { ListFooter, NoteList } from "./NoteList.tsx";
 import { NotePane } from "./NotePane.tsx";
 import { currentNav, parseNav, pushNav, replaceNav, type Nav } from "./nav.ts";
+import { ProposalsView } from "./ProposalsView.tsx";
 import { ALL, folderOf, inScope, sameScope, scopeTitle, type Scope } from "./scope.ts";
-import { ProposalsDialog } from "./ProposalsDialog.tsx";
 import { SettingsDialog } from "./SettingsDialog.tsx";
 import { Sticky } from "./Sticky.tsx";
 
@@ -103,6 +106,7 @@ function Workspace() {
   const sidebar = useMediaQuery(SIDEBAR_QUERY);
   const status = useSyncStatus();
   const proposals = usePendingProposals();
+  const ideasCount = useUnratedIdeas();
   const all = useLiveQuery(() => db.notes.toArray(), [], [] as LocalNote[]);
   const folderRows = useLiveQuery(() => db.folders.toArray(), [], [] as LocalFolder[]);
   const [scope, setScope] = useState<Scope>(() => {
@@ -114,13 +118,14 @@ function Workspace() {
   const [query, setQuery] = useState("");
   const [historyFor, setHistoryFor] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [proposalsOpen, setProposalsOpen] = useState(false);
-  const closeProposals = useCallback(() => setProposalsOpen(false), []);
   const [confirm, setConfirm] = useState<Confirm | null>(null);
   const [moveFor, setMoveFor] = useState<string | null>(null);
   const [nameDialog, setNameDialog] = useState<NameDialog | null>(null);
   const [addOpen, setAddOpen] = useState(false);
   const [addAnchor, setAddAnchor] = useState<DOMRect | null>(null);
+  const [dropError, setDropError] = useState<string | null>(null);
+  const [toast, setToast] = useState<{ id: number; text: string } | null>(null);
+  const showToast = useCallback((text: string) => setToast({ id: Date.now(), text }), []);
 
   const stack = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
@@ -148,6 +153,9 @@ function Workspace() {
   const listScope = showFolders && searching ? ALL : scope;
   const trashMode = scope.kind === "trash";
   const boardMode = scope.kind === "board" && !showFolders;
+  const proposalsMode = scope.kind === "proposals" && !showFolders;
+  const ideasMode = scope.kind === "ideas" && !showFolders;
+  const fullPaneMode = boardMode || proposalsMode || ideasMode;
 
   const tags = useMemo(() => {
     const set = new Set<string>();
@@ -279,11 +287,11 @@ function Workspace() {
           setScope(home);
           setScreen("list");
         });
-        replaceNav({ screen: "list", scope: home });
+        if (!sidebar) replaceNav({ screen: "list", scope: home });
       }
       open(id);
     },
-    [open, wide, visible],
+    [open, wide, visible, sidebar],
   );
 
   const homeOf = useCallback(
@@ -510,6 +518,124 @@ function Workspace() {
   const selectRefFn = useRef(select);
   selectRefFn.current = select;
 
+  const dropToBoard = useCallback(
+    async (files: File[]) => {
+      if (!files.length) return;
+      try {
+        const { markdown } = await filesToMarkdown(files);
+        await createNote(markdown, null, "inspiration");
+        showToast("Dodano do Inspiracji");
+      } catch (error) {
+        setDropError(error instanceof FileTooLargeError ? `${error.fileName} ma ponad 50 MB` : "Nie udało się dodać pliku");
+      }
+    },
+    [showToast],
+  );
+
+  const dropToFolder = useCallback(
+    async (folderId: string | null, files: File[], openAfter: boolean, extraTag?: string) => {
+      if (!files.length) return;
+      try {
+        const { markdown } = await filesToMarkdown(files);
+        const body = extraTag ? `${markdown}\n\n#${extraTag}` : markdown;
+        const id = await createNote(body, folderId, "note");
+        if (openAfter) {
+          justCreated.current = id;
+          open(id);
+        }
+        showToast(openAfter ? "Utworzono notatkę" : "Dodano do folderu");
+      } catch (error) {
+        setDropError(error instanceof FileTooLargeError ? `${error.fileName} ma ponad 50 MB` : "Nie udało się dodać pliku");
+      }
+    },
+    [open, showToast],
+  );
+
+  const appendFilesToOpenNote = useCallback(
+    async (noteId: string, files: File[]) => {
+      if (!files.length) return;
+      try {
+        await flushDraft();
+        const { markdown } = await filesToMarkdown(files);
+        await change(noteId, (note) => {
+          const nextBody = appendBlock(note.body, markdown);
+          if (nextBody.length > MAX_BODY) return null;
+          return { body: nextBody, tags: extractTags(nextBody), editedAt: Date.now() };
+        });
+        showToast("Dodano do notatki");
+      } catch (error) {
+        setDropError(error instanceof FileTooLargeError ? `${error.fileName} ma ponad 50 MB` : "Nie udało się dodać pliku");
+      }
+    },
+    [showToast],
+  );
+
+  const handleSidebarDrop = useCallback(
+    (target: DropTarget, files: File[]) => {
+      if (target.kind === "board") void dropToBoard(files);
+      else void dropToFolder(target.id, files, false);
+    },
+    [dropToBoard, dropToFolder],
+  );
+
+  const handleNoteListDrop = useCallback(
+    (files: File[]) => {
+      const folderId = scopeRef.current.kind === "folder" ? scopeRef.current.id : null;
+      const tag = scopeRef.current.kind === "tag" ? scopeRef.current.tag : undefined;
+      void dropToFolder(folderId, files, wide, tag);
+    },
+    [dropToFolder, wide],
+  );
+
+  const pasteHandlerRef = useRef<(event: ClipboardEvent) => void>(() => {});
+  pasteHandlerRef.current = (event) => {
+    if (document.querySelector("dialog[open]")) return;
+    if (event.target instanceof HTMLElement && event.target.closest("input, textarea, [contenteditable='true']")) return;
+    const inFolders = !sidebar && screenRef.current === "folders";
+    if (inFolders) return;
+    const activeScope = scopeRef.current;
+    const files = clipboardFiles(event.clipboardData);
+    if (files.length > 0) {
+      if (activeScope.kind === "board") {
+        event.preventDefault();
+        if (selectedRef.current) void appendFilesToOpenNote(selectedRef.current, files);
+        else void dropToBoard(files);
+      } else if (activeScope.kind !== "trash" && activeScope.kind !== "proposals" && activeScope.kind !== "ideas") {
+        event.preventDefault();
+        if (selectedRef.current) {
+          void appendFilesToOpenNote(selectedRef.current, files);
+        } else {
+          const folderId = activeScope.kind === "folder" ? activeScope.id : null;
+          const tag = activeScope.kind === "tag" ? activeScope.tag : undefined;
+          void dropToFolder(folderId, files, true, tag);
+        }
+      }
+      return;
+    }
+    if (activeScope.kind === "board" && !selectedRef.current) {
+      const text = event.clipboardData?.getData("text").trim() ?? "";
+      const url = normalizeLink(text);
+      if (!url) return;
+      event.preventDefault();
+      void createNote(`<${url}>`, null, "inspiration").then(() => showToast("Dodano link"));
+    }
+  };
+
+  useEffect(() => {
+    const preventFileDrag = (event: DragEvent) => {
+      if (event.dataTransfer?.types.includes("Files")) event.preventDefault();
+    };
+    const onPaste = (event: ClipboardEvent) => pasteHandlerRef.current(event);
+    window.addEventListener("dragover", preventFileDrag);
+    window.addEventListener("drop", preventFileDrag);
+    document.addEventListener("paste", onPaste);
+    return () => {
+      window.removeEventListener("dragover", preventFileDrag);
+      window.removeEventListener("drop", preventFileDrag);
+      document.removeEventListener("paste", onPaste);
+    };
+  }, []);
+
   useEffect(() => {
     const meta = document.querySelector('meta[name="theme-color"][media*="light"]');
     meta?.setAttribute("content", !wide && selectedId ? "#ffffff" : "#f2f2f7");
@@ -545,7 +671,9 @@ function Workspace() {
         (event.key === "ArrowDown" || event.key === "ArrowUp") &&
         !mod &&
         (!typing || event.target === searchRef.current) &&
-        matchMedia(WIDE_QUERY).matches
+        matchMedia(WIDE_QUERY).matches &&
+        scopeRef.current.kind !== "proposals" &&
+        scopeRef.current.kind !== "ideas"
       ) {
         const list = visibleRef.current;
         if (!list.length) return;
@@ -674,7 +802,7 @@ function Workspace() {
     });
   };
 
-  const showNote = selectedId !== null || (wide && !boardMode);
+  const showNote = selectedId !== null || (wide && !fullPaneMode);
   const moving = moveFor ? all.find((n) => n.id === moveFor) : undefined;
   const renaming = nameDialog?.kind === "rename" ? folders.find((f) => f.id === nameDialog.id) : undefined;
   const folderList = (inSidebar: boolean) => (
@@ -687,14 +815,15 @@ function Workspace() {
       defaultCount={counts.byFolder.get(null) ?? 0}
       trashCount={counts.trash}
       boardCount={counts.board}
+      ideasCount={ideasCount}
       proposals={proposals}
-      onProposals={() => setProposalsOpen(true)}
       tags={tags}
       onOpen={openScope}
       onSettings={() => setSettingsOpen(true)}
       onCreate={() => setNameDialog({ kind: "create", moveNote: null })}
       onRename={(id) => setNameDialog({ kind: "rename", id })}
       onDelete={removeFolder}
+      onDropFiles={inSidebar ? handleSidebarDrop : undefined}
     />
   );
 
@@ -704,6 +833,7 @@ function Workspace() {
       data-layout={wide ? "wide" : "narrow"}
       data-sidebar={sidebar ? "" : undefined}
       data-board={wide && boardMode ? (selectedId === null ? "grid" : "split") : undefined}
+      data-view={wide && (proposalsMode || ideasMode) ? "full" : undefined}
     >
       <div className="status-strip" aria-hidden="true" />
       <div className="stack" ref={stack}>
@@ -711,6 +841,26 @@ function Workspace() {
         <section className="stack-view list-view" ref={listView} inert={!wide && selectedId !== null ? true : undefined}>
           {showFolders && !searching ? (
             folderList(false)
+          ) : listScope.kind === "proposals" ? (
+            <ProposalsView
+              backLabel={sidebar ? null : "Foldery"}
+              onBack={backToFolders}
+              onToast={showToast}
+            />
+          ) : listScope.kind === "ideas" ? (
+            <IdeasView
+              searchRef={searchRef}
+              backLabel={sidebar ? null : "Foldery"}
+              query={query}
+              onQuery={setQuery}
+              onBack={backToFolders}
+              onOpenInspiration={(noteId) => {
+                const existing = all.find((n) => n.id === noteId && n.deletedAt === null);
+                if (existing) reveal(noteId, { kind: "board" });
+                else openScope({ kind: "board" });
+              }}
+              onToast={showToast}
+            />
           ) : listScope.kind === "board" ? (
             <Board
               searchRef={searchRef}
@@ -726,6 +876,7 @@ function Workspace() {
                 setAddAnchor(anchor);
                 setAddOpen(true);
               }}
+              onDropFiles={(files) => void dropToBoard(files)}
               onTogglePin={(note) => togglePin(note.id, !note.pinned)}
               onTrash={trashNote}
             />
@@ -749,15 +900,16 @@ function Workspace() {
               onRestore={restore}
               onPurge={purge}
               onEmptyTrash={emptyTrash}
+              onDropFiles={handleNoteListDrop}
             />
           )}
           <ListFooter
-            count={showFolders || boardMode ? null : plural(visible.length, "notatka", "notatki", "notatek")}
+            count={showFolders || fullPaneMode ? null : plural(visible.length, "notatka", "notatki", "notatek")}
             sync={statusText(status, pendingCount)}
             query={query}
             onQuery={setQuery}
-            onCompose={trashMode && !showFolders ? null : () => void compose()}
-            onComposeList={(trashMode || boardMode) && !showFolders ? null : () => void compose("list")}
+            onCompose={(trashMode || proposalsMode || ideasMode) && !showFolders ? null : () => void compose()}
+            onComposeList={(trashMode || fullPaneMode) && !showFolders ? null : () => void compose("list")}
             addLabel={boardMode ? "Dodaj inspirację" : null}
           />
           <div className="stack-dim" aria-hidden="true" />
@@ -779,6 +931,7 @@ function Workspace() {
               createLabel={boardMode ? "Dodaj inspirację" : null}
               onCreate={trashMode || (searching && visible.length > 0) ? undefined : () => void compose()}
               onCompose={trashMode ? undefined : () => void compose()}
+              onDropNew={trashMode ? undefined : handleNoteListDrop}
               onTag={(tag) => {
                 const next: Scope = { kind: "tag", tag };
                 const unchanged = sameScope(next, scope) && !query && !showFolders;
@@ -812,7 +965,6 @@ function Workspace() {
         }}
       />
       <SettingsDialog open={settingsOpen} wide={wide} onClose={() => setSettingsOpen(false)} onLogout={logout} />
-      <ProposalsDialog open={proposalsOpen} onClose={closeProposals} />
       <MoveDialog
         open={moveFor !== null}
         folders={folders}
@@ -840,6 +992,19 @@ function Workspace() {
         onConfirm={() => confirm?.run()}
         onClose={() => setConfirm(null)}
       />
+      <ConfirmDialog
+        open={dropError !== null}
+        title="Nie można dodać pliku"
+        message={dropError ?? ""}
+        action=""
+        onConfirm={() => {}}
+        onClose={() => setDropError(null)}
+      />
+      {toast && (
+        <div key={toast.id} className="toast app-toast" role="status" onAnimationEnd={() => setToast(null)}>
+          {toast.text}
+        </div>
+      )}
     </div>
   );
 }

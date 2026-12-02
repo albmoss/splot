@@ -101,6 +101,16 @@ export async function addFiles(files: File[]): Promise<Attachment[]> {
   return out;
 }
 
+export function attachmentMarkdown(item: Attachment): string {
+  const label = item.name.replace(/[[\]]/g, "");
+  return item.image ? `![${label}](${item.src})` : `[${label}](${item.src})`;
+}
+
+export async function filesToMarkdown(files: File[]): Promise<{ markdown: string; items: Attachment[] }> {
+  const items = await addFiles(files);
+  return { markdown: items.map(attachmentMarkdown).join("\n\n"), items };
+}
+
 export async function uploadPendingFiles(): Promise<void> {
   const pending = await db.files.where("pending").equals(1).toArray();
   for (const file of pending) {

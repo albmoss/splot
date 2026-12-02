@@ -391,6 +391,156 @@ def check_wide_features(page, browser_name):
     page.wait_for_function("() => document.querySelector('.app')?.dataset.layout === 'wide'")
     assert page.locator('.folder-delete').count() == 0, f"{browser_name}: editing leaked into wide"
     assert page.locator('.folder-rename').count() == 0, f"{browser_name}: rename button leaked into wide"
+    check_desktop_new_features(page, browser_name)
+
+
+def check_desktop_new_features(page, browser_name):
+    prop_title = f"Płaszcz wełniany {browser_name}"
+    idea_title = f"Lniana marynarka {browser_name}"
+    page.wait_for_selector('.folder-view', timeout=5000)
+
+    page.get_by_role("button", name=re.compile("^Inspiracje, tablica:")).click()
+    page.wait_for_selector('.board-pane .board-add', timeout=5000)
+    before_tiles = page.locator('.board-grid .tile').count()
+    page.evaluate("""async () => {
+        const blob = await new Promise((resolve) => {
+            const c = document.createElement('canvas');
+            c.width = 24;
+            c.height = 24;
+            const ctx = c.getContext('2d');
+            ctx.fillStyle = '#0a84ff';
+            ctx.fillRect(0, 0, 24, 24);
+            c.toBlob(resolve, 'image/png');
+        });
+        const file = new File([blob], 'dropped-insp.png', { type: 'image/png' });
+        const dt = new DataTransfer();
+        dt.items.add(file);
+        const ev = new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt });
+        if (!ev.dataTransfer || !ev.dataTransfer.files || !ev.dataTransfer.files.length) {
+            Object.defineProperty(ev, 'dataTransfer', { value: dt });
+        }
+        document.querySelector('.board-pane').dispatchEvent(ev);
+    }""")
+    page.wait_for_function("n => document.querySelectorAll('.board-grid .tile').length > n", arg=before_tiles, timeout=5000)
+    page.wait_for_selector('.board-grid .tile img', timeout=5000)
+    assert page.locator('.modal-add[open]').count() == 0, f"{browser_name}: drop on board should not open modal"
+
+    page.locator('.folder-row:has-text("Wszystkie")').click()
+    page.wait_for_selector('.note-pane .empty-create', timeout=5000)
+    page.evaluate("""async () => {
+        const blob = await new Promise((resolve) => {
+            const c = document.createElement('canvas');
+            c.width = 20;
+            c.height = 20;
+            const ctx = c.getContext('2d');
+            ctx.fillStyle = '#34c759';
+            ctx.fillRect(0, 0, 20, 20);
+            c.toBlob(resolve, 'image/png');
+        });
+        const file = new File([blob], 'pasted-note.png', { type: 'image/png' });
+        const dt = new DataTransfer();
+        dt.items.add(file);
+        const ev = new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: dt });
+        if (!ev.clipboardData || !ev.clipboardData.files || !ev.clipboardData.files.length) {
+            Object.defineProperty(ev, 'clipboardData', { value: dt });
+        }
+        document.dispatchEvent(ev);
+    }""")
+    page.wait_for_selector('.note-content .ProseMirror img:not(.ProseMirror-separator)', timeout=5000)
+
+    token_info = page.evaluate("""async (args) => {
+        const res = await fetch('/api/tokens', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ name: 'ui-agent', scope: 'read_write', folders: null, board: true, ideas: true, approval: 'all' }),
+        });
+        if (!res.ok) throw new Error('Token create failed: ' + res.status);
+        const data = await res.json();
+        const blob = await new Promise((resolve) => {
+            const c = document.createElement('canvas');
+            c.width = 32;
+            c.height = 32;
+            const ctx = c.getContext('2d');
+            ctx.fillStyle = '#af52de';
+            ctx.fillRect(0, 0, 32, 32);
+            c.toBlob(resolve, 'image/png');
+        });
+        const upProp = await fetch('/api/v1/files', {
+            method: 'POST',
+            headers: { Authorization: 'Bearer ' + data.secret, 'Content-Type': 'image/png', 'X-File-Name': 'coat.png' },
+            body: blob,
+        });
+        if (!upProp.ok) throw new Error('Prop upload failed: ' + upProp.status);
+        const propFile = await upProp.json();
+        const propRes = await fetch('/api/v1/notes', {
+            method: 'POST',
+            headers: { Authorization: 'Bearer ' + data.secret, 'Content-Type': 'application/json' },
+            body: JSON.stringify({ kind: 'inspiration', body: args.propTitle + '\\n\\n' + propFile.markdown }),
+        });
+        if (propRes.status !== 202) throw new Error('Expected 202 proposal, got ' + propRes.status);
+
+        const upIdea = await fetch('/api/v1/files', {
+            method: 'POST',
+            headers: { Authorization: 'Bearer ' + data.secret, 'Content-Type': 'image/png', 'X-File-Name': 'jacket.png' },
+            body: blob,
+        });
+        if (!upIdea.ok) throw new Error('Idea upload failed: ' + upIdea.status);
+        const ideaFile = await upIdea.json();
+        const ideaRes = await fetch('/api/v1/ideas', {
+            method: 'POST',
+            headers: { Authorization: 'Bearer ' + data.secret, 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                category: 'styl',
+                title: args.ideaTitle,
+                url: 'https://atelier.test/jacket',
+                images: [ideaFile.file.url],
+                body: 'Pasuje do spodni',
+            }),
+        });
+        if (ideaRes.status !== 201) throw new Error('Expected 201 idea, got ' + ideaRes.status);
+        return { id: data.token.id, secret: data.secret };
+    }""", {"propTitle": prop_title, "ideaTitle": idea_title})
+
+    page.wait_for_selector('.folder-row:has-text("Do akceptacji")', timeout=5000)
+    assert page.locator('.ideas-shortcut-count').inner_text().strip() == "1", f"{browser_name}: expected 1 unrated idea"
+
+    page.locator('.folder-row:has-text("Do akceptacji")').click()
+    page.wait_for_selector('.proposals-pane .proposal-card', timeout=5000)
+    page.wait_for_function("() => { const img = document.querySelector('.proposal-card .proposal-media img'); return Boolean(img && img.complete && img.naturalWidth > 0); }")
+    page.click('.proposal-card .proposal-accept')
+    page.wait_for_selector('.proposals-pane .list-empty:has-text("Brak propozycji")', timeout=5000)
+
+    page.get_by_role("button", name=re.compile("^Inspiracje, tablica:")).click()
+    page.wait_for_selector(f'.board-grid .tile:has-text("{prop_title}")', timeout=5000)
+    assert page.locator(f'.board-grid .tile:has-text("{idea_title}")').count() == 0, f"{browser_name}: idea leaked into Inspiracje"
+
+    page.click('.ideas-shortcut')
+    page.wait_for_selector(f'.ideas-pane .idea-card:has-text("{idea_title}")', timeout=5000)
+    page.wait_for_function("() => { const img = document.querySelector('.idea-card img'); return Boolean(img && img.complete && img.naturalWidth > 0); }")
+    page.click('.idea-card .idea-rate-btn[data-choice="like"]')
+    page.wait_for_selector('.idea-card .idea-reason-input', timeout=5000)
+    page.fill('.idea-card .idea-reason-input', "Świetny krój")
+    page.press('.idea-card .idea-reason-input', "Enter")
+    page.wait_for_selector('.idea-card .idea-reason-save:has-text("Zapisano")', timeout=5000)
+    page.click('.idea-card .idea-promote-btn')
+    page.wait_for_selector('.idea-card .idea-promote-btn[data-promoted="true"]', timeout=5000)
+    page.click('.idea-card .idea-promote-btn[data-promoted="true"]')
+    page.wait_for_selector(f'.board-grid .tile:has-text("{idea_title}")', timeout=5000)
+
+    rated_lines = page.evaluate("""async (token) => {
+        const res = await fetch('/api/v1/ideas?rating=rated&format=lines', {
+            headers: { Authorization: 'Bearer ' + token.secret },
+        });
+        if (!res.ok) throw new Error('GET /api/v1/ideas failed: ' + res.status);
+        const text = await res.text();
+        await fetch('/api/tokens/' + token.id, { method: 'DELETE' });
+        return text;
+    }""", token_info)
+    assert f"styl | like | {idea_title} | Świetny krój" in rated_lines, f"{browser_name}: unexpected rated lines {rated_lines}"
+    page.click('.note-pane button[aria-label="Zamknij notatkę"]')
+    page.locator('.folder-row:has-text("Wszystkie")').click()
+    page.wait_for_function("() => !document.documentElement.hasAttribute('data-vt')")
+    page.wait_for_timeout(100)
 
 BOARD_DOCK_CARDS = 8
 
@@ -414,6 +564,10 @@ def check_board_dock(page):
     expect_nav(page, "webkit", "open board", "list", False)
     cards = page.locator('.board-grid .tile', has_text="Karta przewijania")
     cards.nth(BOARD_DOCK_CARDS - 1).wait_for()
+    page.wait_for_function("""() => {
+        if (document.querySelector('.board-grid .tile-placeholder')) return false;
+        return Array.from(document.querySelectorAll('.board-grid .tile img')).every(img => img.complete && img.naturalWidth > 0);
+    }""", timeout=10000)
     pane = page.locator('.board-pane')
     viewport = page.viewport_size
     height = pane.evaluate("""pane => {

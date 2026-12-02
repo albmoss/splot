@@ -11,6 +11,10 @@ function parseScope(value: unknown): Scope | null {
       return { kind: "trash" };
     case "board":
       return { kind: "board" };
+    case "proposals":
+      return { kind: "proposals" };
+    case "ideas":
+      return { kind: "ideas" };
     case "folder":
       return "id" in value && (typeof value.id === "string" || value.id === null) ? { kind: "folder", id: value.id } : null;
     case "tag":

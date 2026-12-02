@@ -13,16 +13,35 @@ import {
   taskProgress,
   type Replacement,
 } from "../shared/text.ts";
-import { isNoteKind, MAX_FOLDER_NAME, type LinkPreview, type NoteKind, type NoteRecord } from "../shared/types.ts";
-import type { AppEnv } from "./notebook.ts";
-import { folderName, type NotePatch, type ProposalPayload, type Store } from "./store.ts";
+import {
+  IDEA_CATEGORIES,
+  isIdeaCategory,
+  isNoteKind,
+  MAX_FOLDER_NAME,
+  MAX_IDEA_BODY,
+  MAX_IDEA_IMAGES,
+  MAX_IDEA_TITLE,
+  type ApiTokenInfo,
+  type Idea,
+  type IdeaCategory,
+  type IdeaRating,
+  type LinkPreview,
+  type NoteKind,
+  type NoteRecord,
+} from "../shared/types.ts";
+import { folderName, type IdeaPatch, type NotePatch, type ProposalPayload, type Store } from "./store.ts";
 
-export interface AgentDeps {
+export type AgentEnv = {
+  Variables: { token: ApiTokenInfo };
+};
+
+export interface AgentDeps<E extends AgentEnv = AgentEnv> {
   store: () => Store;
   broadcast: () => void;
-  serveFile: (c: Context<AppEnv>) => Promise<Response>;
-  storeUpload: (c: Context<AppEnv>, id: string) => Promise<Response>;
-  preview: (c: Context<AppEnv>) => Promise<LinkPreview | null>;
+  serveFile: (c: Context<E>) => Promise<Response>;
+  storeUpload: (c: Context<E>, id: string) => Promise<Response>;
+  preview: (c: Context<E>) => Promise<LinkPreview | null>;
+  previewForUrl?: (rawUrl: unknown) => Promise<LinkPreview | null>;
 }
 
 const short = (id: string) => id.slice(0, 8);
@@ -43,10 +62,74 @@ function replacements(value: unknown): Replacement[] | null | undefined {
   return valid && list.length > 0 ? (list as Replacement[]) : null;
 }
 
-export function agentApi(deps: AgentDeps) {
-  const agent = new Hono<AppEnv>();
+const UUID_PATTERN = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
+const IDEA_IMAGE_RE = new RegExp(`^(?:!\\[[^\\]]*\\]\\()?(?:\\/api\\/files\\/)?(${UUID_PATTERN})\\)?$`, "i");
+
+function normalizeIdeaUrl(value: unknown): string | null | "invalid" {
+  if (value === undefined || value === null || value === "") return null;
+  if (typeof value !== "string") return "invalid";
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  if (trimmed.length > 2048) return "invalid";
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === "http:" || parsed.protocol === "https:" ? parsed.href : "invalid";
+  } catch {
+    return "invalid";
+  }
+}
+
+function parseIdeaImages(value: unknown, store: Store): string[] | { error: string } {
+  if (value === undefined) return [];
+  if (!Array.isArray(value)) return { error: "invalid_image" };
+  if (value.length > MAX_IDEA_IMAGES) return { error: "too_many_images" };
+  const out: string[] = [];
+  for (const item of value) {
+    if (typeof item !== "string") return { error: "invalid_image" };
+    const match = IDEA_IMAGE_RE.exec(item.trim());
+    if (!match) return { error: "invalid_image" };
+    const uuid = match[1].toLowerCase();
+    if (!store.getFile(uuid)) return { error: "unknown_file" };
+    const src = `/api/files/${uuid}`;
+    if (!out.includes(src)) out.push(src);
+  }
+  return out;
+}
+
+function parseSince(value: string | undefined): number | null | "invalid" {
+  if (value === undefined || !value.trim()) return null;
+  const trimmed = value.trim();
+  if (/^\d+$/.test(trimmed)) {
+    const num = Number(trimmed);
+    return Number.isFinite(num) ? num : "invalid";
+  }
+  const ms = Date.parse(trimmed);
+  return Number.isFinite(ms) ? ms : "invalid";
+}
+
+function ideaSummary(idea: Idea, full: boolean) {
+  const out: Record<string, unknown> = { id: short(idea.id), category: idea.category, title: idea.title };
+  if (idea.url) out.url = idea.url;
+  if (idea.images.length) out.images = idea.images;
+  if (full) {
+    if (idea.body) out.body = idea.body;
+  } else if (idea.body) {
+    const snippet = (noteTitle(idea.body) || idea.body.replace(/\s+/g, " ").trim()).slice(0, 160);
+    if (snippet) out.snippet = snippet;
+  }
+  out.source = idea.source;
+  out.created = minute(idea.createdAt);
+  if (idea.rating) out.rating = idea.rating;
+  if (idea.reason) out.reason = idea.reason;
+  if (idea.ratedAt !== null) out.rated = minute(idea.ratedAt);
+  if (idea.promotedNoteId) out.promoted = short(idea.promotedNoteId);
+  return out;
+}
+
+export function agentApi<E extends AgentEnv = AgentEnv>(deps: AgentDeps<E>) {
+  const agent = new Hono<E>();
   const store = () => deps.store();
-  const author = (c: Context<AppEnv>) => `agent:${c.get("token").name}`;
+  const author = (c: Context<E>) => `agent:${c.get("token").name}`;
   const redacting = () => store().setting("redact_secrets") !== "off";
   const visible = (body: string) => (redacting() ? redactSecrets(body) : body);
 
@@ -63,26 +146,26 @@ export function agentApi(deps: AgentDeps) {
     out.rev = note.rev;
     return out;
   };
-  const backlinks = (c: Context<AppEnv>, note: NoteRecord) =>
+  const backlinks = (c: Context<E>, note: NoteRecord) =>
     store()
       .backlinks(noteTitle(note.body), c.get("token"))
       .filter((n) => n.id !== note.id)
       .map((n) => ({ id: short(n.id), title: noteTitle(visible(n.body)) }));
 
-  const fullNote = (c: Context<AppEnv>, note: NoteRecord) => {
+  const fullNote = (c: Context<E>, note: NoteRecord) => {
     const text = visible(note.body);
     const { title: _title, ...meta } = summary(note, text, store().folderNames());
     const links = backlinks(c, note);
     return { ...meta, ...(links.length ? { backlinks: links } : {}), body: text };
   };
 
-  const written = (c: Context<AppEnv>, note: NoteRecord, warnings: string[]) => {
+  const written = (c: Context<E>, note: NoteRecord, warnings: string[]) => {
     const text = visible(note.body);
     const out = c.req.query("full") === "1" ? fullNote(c, note) : { id: short(note.id), rev: note.rev, title: noteTitle(text) };
     return { note: out, ...(warnings.length ? { warnings } : {}) };
   };
 
-  const resolveFolder = (c: Context<AppEnv>, ref: unknown): string | null | Response => {
+  const resolveFolder = (c: Context<E>, ref: unknown): string | null | Response => {
     if (ref === null || ref === "none") return null;
     if (typeof ref !== "string") return c.json({ error: "unknown_folder" }, 400);
     const id = store().resolveFolder(ref);
@@ -91,7 +174,7 @@ export function agentApi(deps: AgentDeps) {
     return id;
   };
 
-  const target = (c: Context<AppEnv>): NoteRecord | Response => {
+  const target = (c: Context<E>): NoteRecord | Response => {
     const id = store().resolveNoteId(c.req.param("id") ?? "", c.get("token"));
     if (id === "not_found") return c.json({ error: "not_found" }, 404);
     if (id === "ambiguous") return c.json({ error: "ambiguous_id" }, 409);
@@ -174,7 +257,7 @@ export function agentApi(deps: AgentDeps) {
       if (folder instanceof Response) return folder;
       folderId = folder;
     } else if (token.folders && !token.folders.includes(null)) {
-      folderId = token.folders.find((id): id is string => id !== null && store().liveFolderIds().has(id)) ?? null;
+      folderId = token.folders.find((id: string | null): id is string => id !== null && store().liveFolderIds().has(id)) ?? null;
     }
     if (!store().inScope(kind, folderId, token)) return c.json({ error: "out_of_scope" }, 403);
     const normalized = normalizeAgentMarkdown(body.body);
@@ -195,7 +278,7 @@ export function agentApi(deps: AgentDeps) {
     return c.json(written(c, note, warnings), 201);
   });
 
-  const update = (c: Context<AppEnv>, note: NoteRecord, patch: NotePatch, warnings: string[]) => {
+  const update = (c: Context<E>, note: NoteRecord, patch: NotePatch, warnings: string[]) => {
     const token = c.get("token");
     const bodyChanged = patch.body !== undefined && patch.body !== note.body;
     if (token.approval !== "none" && (bodyChanged || (patch.deleted === true && note.deletedAt === null))) {
@@ -327,6 +410,182 @@ export function agentApi(deps: AgentDeps) {
     const result = await deps.preview(c);
     if (!result) return c.json({ error: "bad_url" }, 400);
     return c.json({ ...result, markdown: inspirationBody({ images: [], url: result.url, preview: result, note: "" }) });
+  });
+
+  const requireIdeas = (c: Context<E>): Response | null => (c.get("token").ideas ? null : c.json({ error: "out_of_scope" }, 403));
+
+  const resolveIdea = (c: Context<E>): Idea | Response => {
+    const id = store().resolveIdeaId(c.req.param("id") ?? "");
+    if (id === "not_found") return c.json({ error: "not_found" }, 404);
+    if (id === "ambiguous") return c.json({ error: "ambiguous_id" }, 409);
+    return store().getIdea(id) ?? c.json({ error: "not_found" }, 404);
+  };
+
+  agent.get("/ideas", (c) => {
+    const denied = requireIdeas(c);
+    if (denied) return denied;
+    const category = c.req.query("category");
+    if (category !== undefined && !isIdeaCategory(category)) {
+      return c.json({ error: "invalid_category", allowed: IDEA_CATEGORIES }, 400);
+    }
+    const rating = c.req.query("rating");
+    if (rating !== undefined && rating !== "unrated" && rating !== "rated" && rating !== "like" && rating !== "dislike") {
+      return c.json({ error: "invalid_rating" }, 400);
+    }
+    const since = parseSince(c.req.query("since"));
+    if (since === "invalid") return c.json({ error: "invalid_since" }, 400);
+    const limit = Number(c.req.query("limit") ?? 50);
+    const ideas = store().listIdeas({
+      category: category as IdeaCategory | undefined,
+      rating: rating as "unrated" | "rated" | IdeaRating | undefined,
+      since: since ?? undefined,
+      q: c.req.query("q"),
+      limit: Number.isFinite(limit) ? limit : 50,
+    });
+    if (c.req.query("format") === "lines") {
+      return c.text(
+        ideas
+          .map((i) =>
+            [short(i.id), i.category, i.rating ?? "unrated", i.title, i.reason ?? (i.body ? noteTitle(i.body) : "")]
+              .filter(Boolean)
+              .join(" | "),
+          )
+          .join("\n"),
+      );
+    }
+    const full = c.req.query("full") === "1";
+    return c.json({ ideas: ideas.map((i) => ideaSummary(i, full)) });
+  });
+
+  agent.get("/ideas/:id", (c) => {
+    const denied = requireIdeas(c);
+    if (denied) return denied;
+    const idea = resolveIdea(c);
+    if (idea instanceof Response) return idea;
+    return c.json({ idea: ideaSummary(idea, true) });
+  });
+
+  agent.post("/ideas", async (c) => {
+    const denied = requireIdeas(c);
+    if (denied) return denied;
+    const token = c.get("token");
+    const body = await readJson<{
+      title?: unknown;
+      category?: unknown;
+      body?: unknown;
+      url?: unknown;
+      images?: unknown;
+      preview?: unknown;
+      author?: unknown;
+    }>(c);
+    if (!body) return c.json({ error: "bad_request" }, 400);
+    const title = typeof body.title === "string" ? body.title.trim() : "";
+    if (!title) return c.json({ error: "title_required" }, 400);
+    if (title.length > MAX_IDEA_TITLE) return c.json({ error: "title_too_long", maxLength: MAX_IDEA_TITLE }, 400);
+    const category = body.category === undefined ? "inne" : body.category;
+    if (!isIdeaCategory(category)) return c.json({ error: "invalid_category", allowed: IDEA_CATEGORIES }, 400);
+    if (body.body !== undefined && body.body !== null && typeof body.body !== "string") return c.json({ error: "bad_request" }, 400);
+    let text = typeof body.body === "string" ? normalizeAgentMarkdown(body.body) : "";
+    if (text.length > MAX_IDEA_BODY) return c.json({ error: "body_too_large", maxLength: MAX_IDEA_BODY }, 413);
+    const url = normalizeIdeaUrl(body.url);
+    if (url === "invalid") return c.json({ error: "invalid_url" }, 400);
+    const images = parseIdeaImages(body.images, store());
+    if (!Array.isArray(images)) return c.json({ error: images.error }, 400);
+    const source = typeof body.author === "string" && body.author.trim() ? body.author.trim().slice(0, 40) : token.name;
+    if (body.preview === true && url && deps.previewForUrl) {
+      const page = await deps.previewForUrl(url);
+      if (page?.image) {
+        const match = /!\[[^\]]*\]\((\/api\/files\/[0-9a-f-]{36})\)/.exec(page.image);
+        if (match && !images.includes(match[1]) && images.length < MAX_IDEA_IMAGES) images.push(match[1]);
+      }
+      if (!text.trim() && page?.description) text = page.description;
+    }
+    const warnings = contentWarnings(text);
+    const idea = store().createIdea({
+      id: crypto.randomUUID(),
+      category,
+      title,
+      body: text,
+      url,
+      images,
+      source,
+      tokenId: token.id,
+      now: Date.now(),
+    });
+    deps.broadcast();
+    const full = c.req.query("full") === "1";
+    return c.json(
+      {
+        idea: full
+          ? ideaSummary(idea, true)
+          : { id: short(idea.id), category: idea.category, title: idea.title, created: minute(idea.createdAt) },
+        ...(warnings.length ? { warnings } : {}),
+      },
+      201,
+    );
+  });
+
+  agent.patch("/ideas/:id", async (c) => {
+    const denied = requireIdeas(c);
+    if (denied) return denied;
+    const idea = resolveIdea(c);
+    if (idea instanceof Response) return idea;
+    const body = await readJson<{
+      title?: unknown;
+      category?: unknown;
+      body?: unknown;
+      url?: unknown;
+      images?: unknown;
+    }>(c);
+    if (!body) return c.json({ error: "bad_request" }, 400);
+    const patch: IdeaPatch = {};
+    const warnings: string[] = [];
+    if (body.title !== undefined) {
+      const title = typeof body.title === "string" ? body.title.trim() : "";
+      if (!title) return c.json({ error: "title_required" }, 400);
+      if (title.length > MAX_IDEA_TITLE) return c.json({ error: "title_too_long", maxLength: MAX_IDEA_TITLE }, 400);
+      patch.title = title;
+    }
+    if (body.category !== undefined) {
+      if (!isIdeaCategory(body.category)) return c.json({ error: "invalid_category", allowed: IDEA_CATEGORIES }, 400);
+      patch.category = body.category;
+    }
+    if (body.body !== undefined) {
+      if (body.body !== null && typeof body.body !== "string") return c.json({ error: "bad_request" }, 400);
+      const text = typeof body.body === "string" ? normalizeAgentMarkdown(body.body) : "";
+      if (text.length > MAX_IDEA_BODY) return c.json({ error: "body_too_large", maxLength: MAX_IDEA_BODY }, 413);
+      warnings.push(...contentWarnings(text));
+      patch.body = text;
+    }
+    if (body.url !== undefined) {
+      const url = normalizeIdeaUrl(body.url);
+      if (url === "invalid") return c.json({ error: "invalid_url" }, 400);
+      patch.url = url;
+    }
+    if (body.images !== undefined) {
+      const images = parseIdeaImages(body.images, store());
+      if (!Array.isArray(images)) return c.json({ error: images.error }, 400);
+      patch.images = images;
+    }
+    if (Object.keys(patch).length === 0) return c.json({ error: "nothing_to_update" }, 400);
+    const updated = store().updateIdea(idea.id, patch);
+    if (updated === "not_found") return c.json({ error: "not_found" }, 404);
+    deps.broadcast();
+    const full = c.req.query("full") === "1";
+    return c.json({
+      idea: full ? ideaSummary(updated, true) : { id: short(updated.id), category: updated.category, title: updated.title },
+      ...(warnings.length ? { warnings } : {}),
+    });
+  });
+
+  agent.delete("/ideas/:id", (c) => {
+    const denied = requireIdeas(c);
+    if (denied) return denied;
+    const idea = resolveIdea(c);
+    if (idea instanceof Response) return idea;
+    if (!store().deleteIdea(idea.id, Date.now())) return c.json({ error: "not_found" }, 404);
+    deps.broadcast();
+    return c.json({ ok: true });
   });
 
   return agent;

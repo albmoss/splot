@@ -2,7 +2,7 @@ import { EditorContent, useEditor, type Editor } from "@tiptap/react";
 import { EditorState } from "@tiptap/pm/state";
 import { Fragment, type Node as PMNode } from "@tiptap/pm/model";
 import { useLiveQuery } from "dexie-react-hooks";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from "react";
 import { noteTitle, shareText } from "../../shared/text.ts";
 import { db, mergeNote, type LocalNote } from "../lib/db.ts";
 import { hasDraft, writeDraft } from "../lib/draft.ts";
@@ -13,6 +13,7 @@ import { addFiles, canReadImageClipboard, clipboardFiles, FileTooLargeError, not
 import { useNoteAppearance } from "../lib/prefs.ts";
 import { editorExtensions, IMAGE_OPEN_EVENT, LINK_TAP_EVENT, markdownSignature, setEditorKind, TAG_TAP_EVENT, TASK_TOGGLE } from "./editor.ts";
 import {
+  AttachIcon,
   BackIcon,
   CheckIcon,
   ChecklistIcon,
@@ -149,6 +150,7 @@ interface NotePaneProps {
   backlinks?: { id: string; title: string }[];
   onCreate?: () => void;
   onCompose?: () => void;
+  onDropNew?: (files: File[]) => void;
   createLabel?: string | null;
   sticky?: { drag: () => void; close: () => void; sharing: (active: boolean) => void };
 }
@@ -171,6 +173,7 @@ export function NotePane({
   backlinks,
   onCreate,
   onCompose,
+  onDropNew,
   createLabel,
   sticky,
 }: NotePaneProps) {
@@ -192,6 +195,8 @@ export function NotePane({
   const [toast, setToast] = useState(0);
   const [attachError, setAttachError] = useState<string | null>(null);
   const [scrollEl, setScrollEl] = useState<HTMLDivElement | null>(null);
+  const [dragging, setDragging] = useState(false);
+  const dragDepth = useRef(0);
   const attachRef = useRef<(files: File[], at?: number) => void>(() => {});
   const setScroller = useCallback((el: HTMLDivElement | null) => {
     scroller.current = el;
@@ -382,10 +387,51 @@ export function NotePane({
 
   const closeMenu = () => menu.current?.hidePopover();
 
+  useEffect(() => {
+    dragDepth.current = 0;
+    setDragging(false);
+  }, [noteId, trash]);
+
+  const hasFiles = (event: DragEvent<HTMLElement>) => event.dataTransfer.types.includes("Files");
+
   if (!noteId) {
     return (
-      <div className="note-pane">
+      <div
+        className="note-pane"
+        data-dragging={dragging || undefined}
+        onDragEnter={(event) => {
+          if (!onDropNew || !hasFiles(event)) return;
+          event.preventDefault();
+          dragDepth.current += 1;
+          setDragging(true);
+        }}
+        onDragOver={(event) => {
+          if (!onDropNew || !hasFiles(event)) return;
+          event.preventDefault();
+          event.dataTransfer.dropEffect = "copy";
+        }}
+        onDragLeave={() => {
+          if (dragDepth.current <= 0) return;
+          dragDepth.current -= 1;
+          if (dragDepth.current === 0) setDragging(false);
+        }}
+        onDrop={(event) => {
+          dragDepth.current = 0;
+          setDragging(false);
+          if (!onDropNew || !hasFiles(event)) return;
+          event.preventDefault();
+          event.stopPropagation();
+          const files = [...(event.dataTransfer.files ?? [])];
+          if (files.length) onDropNew(files);
+        }}
+      >
         {onCreate ? <EmptyCreate onCreate={onCreate} label={createLabel ?? "Nowa notatka"} /> : <div className="note-empty">Wybierz notatkę</div>}
+        {dragging && onDropNew && (
+          <div className="drop-overlay" aria-hidden="true">
+            <AttachIcon />
+            <span>Nowa notatka</span>
+          </div>
+        )}
       </div>
     );
   }
@@ -395,9 +441,34 @@ export function NotePane({
       className="note-pane"
       data-focused={focused || undefined}
       data-sticky={sticky ? "" : undefined}
+      data-dragging={dragging && !locked ? "" : undefined}
       data-note-font={appearance.font}
       data-note-size={appearance.size}
       data-note-spacing={appearance.spacing}
+      onDragEnter={(event) => {
+        if (locked || !hasFiles(event)) return;
+        event.preventDefault();
+        dragDepth.current += 1;
+        setDragging(true);
+      }}
+      onDragOver={(event) => {
+        if (locked || !hasFiles(event)) return;
+        event.preventDefault();
+        event.dataTransfer.dropEffect = "copy";
+      }}
+      onDragLeave={() => {
+        if (dragDepth.current <= 0) return;
+        dragDepth.current -= 1;
+        if (dragDepth.current === 0) setDragging(false);
+      }}
+      onDrop={(event) => {
+        dragDepth.current = 0;
+        setDragging(false);
+        if (locked || event.defaultPrevented || !hasFiles(event)) return;
+        event.preventDefault();
+        const files = [...(event.dataTransfer.files ?? [])];
+        if (files.length) attach(files);
+      }}
     >
       {sticky ? (
         <header
@@ -665,6 +736,12 @@ export function NotePane({
         onConfirm={() => {}}
         onClose={() => setAttachError(null)}
       />
+      {dragging && !locked && (
+        <div className="drop-overlay" aria-hidden="true">
+          <AttachIcon />
+          <span>Dodaj do notatki</span>
+        </div>
+      )}
     </div>
   );
 }

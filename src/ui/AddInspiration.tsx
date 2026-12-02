@@ -2,9 +2,9 @@ import { useEffect, useRef, useState, type CSSProperties, type DragEvent } from 
 import { inspirationBody } from "../../shared/board.ts";
 import { api } from "../lib/api.ts";
 import { normalizeLink } from "../lib/board.ts";
-import { addFiles, canReadImageClipboard, clipboardFiles, FileTooLargeError, readClipboardImages } from "../lib/files.ts";
+import { addFiles, attachmentMarkdown, canReadImageClipboard, clipboardFiles, FileTooLargeError, readClipboardImages } from "../lib/files.ts";
 import { createNote } from "../lib/notes.ts";
-import { ChevronIcon, CloseIcon, LinkIcon, PasteIcon, PhotoIcon, TextIcon } from "./icons.tsx";
+import { AttachIcon, ChevronIcon, CloseIcon, LinkIcon, PasteIcon, PhotoIcon, TextIcon } from "./icons.tsx";
 import { Modal } from "./Modal.tsx";
 
 type Step = "pick" | "link" | "photos";
@@ -17,22 +17,33 @@ interface Props {
 }
 
 function Thumbs({ files }: { files: File[] }) {
-  const [urls, setUrls] = useState<string[]>([]);
+  const [items, setItems] = useState<{ url: string | null; name: string }[]>([]);
   useEffect(() => {
-    const next = files.map((file) => URL.createObjectURL(file));
-    setUrls(next);
-    return () => next.forEach((url) => URL.revokeObjectURL(url));
+    const urls: string[] = [];
+    const next = files.map((file) => {
+      if (!file.type.startsWith("image/")) return { url: null, name: file.name };
+      const url = URL.createObjectURL(file);
+      urls.push(url);
+      return { url, name: file.name };
+    });
+    setItems(next);
+    return () => urls.forEach((url) => URL.revokeObjectURL(url));
   }, [files]);
   return (
     <div className="add-thumbs">
-      {urls.map((url) => (
-        <img key={url} src={url} alt="" />
-      ))}
+      {items.map((item, index) =>
+        item.url ? (
+          <img key={`${index}:${item.url}`} src={item.url} alt="" />
+        ) : (
+          <span key={`${index}:${item.name}`} className="add-file-chip">
+            <AttachIcon />
+            <span>{item.name}</span>
+          </span>
+        ),
+      )}
     </div>
   );
 }
-
-const images = (list: FileList | null | undefined) => [...(list ?? [])].filter((file) => file.type.startsWith("image/"));
 
 export function AddInspiration({ open, anchor, onClose, onCreated }: Props) {
   const [step, setStep] = useState<Step>("pick");
@@ -70,7 +81,7 @@ export function AddInspiration({ open, anchor, onClose, onCreated }: Props) {
   useEffect(() => {
     if (!open || step !== "pick") return;
     const onPaste = (event: ClipboardEvent) => {
-      const pasted = clipboardFiles(event.clipboardData).filter((file) => file.type.startsWith("image/"));
+      const pasted = clipboardFiles(event.clipboardData);
       const text = event.clipboardData?.getData("text").trim() ?? "";
       if (pasted.length) {
         event.preventDefault();
@@ -114,7 +125,7 @@ export function AddInspiration({ open, anchor, onClose, onCreated }: Props) {
       if (step === "photos") {
         const items = await addFiles(files);
         body = inspirationBody({
-          images: items.map((item) => `![${item.name.replace(/[[\]]/g, "")}](${item.src})`),
+          images: items.map(attachmentMarkdown),
           url: null,
           preview: null,
           note,
@@ -158,7 +169,7 @@ export function AddInspiration({ open, anchor, onClose, onCreated }: Props) {
       style={style}
     >
       <header className="modal-header">
-        <h2>{step === "link" ? "Link" : step === "photos" ? "Zdjęcia" : "Nowa inspiracja"}</h2>
+        <h2>{step === "link" ? "Link" : step === "photos" ? "Zdjęcia i pliki" : "Nowa inspiracja"}</h2>
         <button type="button" className="icon-button glass" aria-label="Zamknij" onClick={onClose}>
           <CloseIcon />
         </button>
@@ -166,7 +177,6 @@ export function AddInspiration({ open, anchor, onClose, onCreated }: Props) {
       <input
         ref={picker}
         type="file"
-        accept="image/*"
         multiple
         hidden
         onChange={(event) => {
@@ -193,13 +203,13 @@ export function AddInspiration({ open, anchor, onClose, onCreated }: Props) {
               if (!dragFiles(event)) return;
               event.preventDefault();
               setDragging(false);
-              takePhotos(images(event.dataTransfer.files));
+              takePhotos([...(event.dataTransfer.files ?? [])]);
             }}
           >
             <span className="add-drop-icon">
               <PhotoIcon />
             </span>
-            <span className="add-drop-title wide-only">Upuść zdjęcia</span>
+            <span className="add-drop-title wide-only">Upuść zdjęcia lub pliki</span>
             <span className="add-drop-title narrow-only">Zdjęcia</span>
             <span className="add-drop-pick wide-only">Wybierz z dysku</span>
           </button>

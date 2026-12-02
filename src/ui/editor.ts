@@ -1,4 +1,4 @@
-import { Extension, type AnyExtension, type Editor } from "@tiptap/core";
+import { Extension, mergeAttributes, type AnyExtension, type Editor } from "@tiptap/core";
 import Image from "@tiptap/extension-image";
 import { TaskItem, TaskList } from "@tiptap/extension-list";
 import { TableCell, TableHeader, TableKit } from "@tiptap/extension-table";
@@ -64,6 +64,28 @@ export const LINK_TAP_EVENT = "notelinktap";
 export const IMAGE_OPEN_EVENT = "noteimageopen";
 
 const NoteImage = Image.extend({
+  parseHTML() {
+    return [
+      {
+        tag: "img[data-src]",
+        getAttrs: (el) => ({
+          src: (el as HTMLElement).getAttribute("data-src"),
+          alt: (el as HTMLElement).getAttribute("alt"),
+          title: (el as HTMLElement).getAttribute("title"),
+        }),
+      },
+      { tag: 'img[src]:not([src^="data:"])' },
+    ];
+  },
+  renderHTML({ HTMLAttributes }) {
+    const attrs = mergeAttributes(this.options.HTMLAttributes, HTMLAttributes);
+    if (typeof attrs.src === "string" && fileId(attrs.src)) {
+      const cached = cachedFileUrl(attrs.src);
+      const { src, ...rest } = attrs;
+      return ["img", cached ? { ...rest, src: cached, "data-src": src } : { ...rest, "data-src": src }];
+    }
+    return ["img", attrs];
+  },
   addNodeView() {
     return ({ node }) => {
       const img = document.createElement("img");

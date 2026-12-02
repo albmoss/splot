@@ -43,6 +43,7 @@ Use `replace` or `append` instead of sending the whole `body`. With `body`, alwa
 ## What the owner may have restricted
 
 - Token limited to folders: other notes do not exist for you (`404`); writing outside them gets `403 out_of_scope`.
+- `Pomysły` (`ideas`) can be disabled per token in Settings; then `/ideas` calls return `403 out_of_scope`.
 - Notes tagged `#prywatne` are never visible.
 - Secrets (passwords, keys, card numbers, IBAN, PESEL) may appear as `⟦sekret-1a2b3c4d⟧`. Keep these placeholders unchanged when you edit; an unknown one gets `400 unknown_secret`.
 - Edits may need the owner's approval: then the answer is `202 {"proposal":{"id","status":"pending"}}` and nothing changes until they accept. `GET /proposals` lists yours with `title` and `status` (`pending`, `accepted`, `rejected`).
@@ -56,6 +57,43 @@ Body: the owner's words, blank line, link, photos. For a link preview call `POST
 
 Keep what you learn about the owner's taste in the pinned inspiration titled `Gust`: create once with `{"body":"Gust\n\n…","kind":"inspiration","pinned":true}`, then edit with `replace`/`append`, keeping their lines.
 
+## Ideas (proactive suggestions)
+
+Use `Pomysły` (`/ideas`) for proactive suggestions matched to the owner's taste: outfits and items to buy, moodboards, project ideas, room and desk setups. Do not post unsolicited suggestions to `Inspiracje` (`/notes?kind=inspiration`), because Inspirations hold only items the owner chose or promoted.
+
+`POST /ideas` writes straight to `Pomysły` and never queues into `Do akceptacji`, even when `approval` is enabled on the token.
+
+Allowed `category` values: `styl` (outfits and shopping), `moodboard`, `projekty`, `pokoj` (room and desk), `inne`.
+
+```bash
+# 1. Upload an image (optional) and create an idea
+IMG=$(curl -s -X POST -H "$A" -H "Content-Type: image/jpeg" -H "X-File-Name: jacket.jpg" --data-binary @jacket.jpg "$B/files" | node -pe "JSON.parse(fs.readFileSync(0,'utf8')).file.url")
+curl -X POST -H "$A" -H "$J" "$B/ideas" -d "{\"category\":\"styl\",\"title\":\"LNIANA MARYNARKA\",\"url\":\"https://example.com/item\",\"images\":[\"$IMG\"],\"body\":\"Krótki opis i dlaczego pasuje.\"}"
+
+# 2. Submit a URL idea with automatic link preview (fetches preview image and description if body is empty)
+curl -X POST -H "$A" -H "$J" "$B/ideas" -d '{"category":"pokoj","title":"Lampa na biurko","url":"https://example.com/lamp","preview":true}'
+
+# 3. Check duplicates before posting
+curl -H "$A" "$B/ideas?q=example.com&format=lines"
+
+# 4. Read owner feedback (ratings + reasons) to learn taste
+curl -H "$A" "$B/ideas?rating=rated&since=2026-12-01&format=lines"
+curl -H "$A" "$B/ideas?rating=rated&full=1"
+```
+
+`POST /ideas` fields:
+- `title` (required, 1-200 chars), `category` (`styl`, `moodboard`, `projekty`, `pokoj`, `inne`; default `inne`)
+- `body` (optional Markdown, max 20,000 chars), `url` (optional `http`/`https` link)
+- `images` (optional array, max 12 items: `/api/files/<uuid>` URLs, file UUIDs, or Markdown `![...](/api/files/<uuid>)` returned by `POST /files`)
+- `preview` (`true` fetches link preview via `/preview` and adds its image if available)
+- `author` (optional short label shown on the card; defaults to the token name)
+
+`GET /ideas` parameters (all optional): `category`, `rating` (`unrated`, `rated`, `like`, `dislike`), `since` (ISO date like `2026-12-01` or epoch ms; filters `ratedAt` when `rating` is `rated`/`like`/`dislike`, otherwise `createdAt`), `q`, `limit` (1-500, default 50), `format=lines`, `full=1`.
+
+JSON response (`GET /ideas` / `GET /ideas/<id>`): `{"ideas":[...]}` / `{"idea":{...}}` with `id`, `category`, `title`, `url`, `images`, `snippet`/`body`, `source`, `created`, and when rated: `rating` (`like`/`dislike`), `reason`, `rated`, and `promoted` (short id of the created inspiration note if the owner promoted it).
+
+`PATCH /ideas/<id>` updates `title`, `category`, `body`, `url`, or `images` (it cannot change owner ratings). `DELETE /ideas/<id>` removes an idea. Both `?full=1` and 6+ char id prefixes work the same as `/notes`.
+
 ## Other
 
 | Request | Purpose |
@@ -64,7 +102,7 @@ Keep what you learn about the owner's taste in the pinned inspiration titled `Gu
 | `POST /folders {"name"}` | create (1-80 chars); not for folder-limited tokens |
 | `GET /tags` | `{tags:{name:count}}` |
 | `GET /notes/<id>/versions` | earlier versions `{id,savedAt,author,body}`, newest first |
-| `POST /files` | upload: `Content-Type`, `X-File-Name`, raw bytes (50 MB max); answer has `markdown` to put in a note |
-| `GET /files/<id>` | download a file mentioned in a note you can see |
+| `POST /files` | upload: `Content-Type`, `X-File-Name`, raw bytes (50 MB max); answer has `markdown` to put in a note or `file.url` for `/ideas` |
+| `GET /files/<id>` | download a file mentioned in a visible note or idea |
 
 Errors are JSON `{"error":"…"}`. `edited` and other times are UTC, minute precision.

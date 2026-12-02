@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type DragEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { ContextMenu, menuOnContext, placeMenu, type MenuState } from "./ContextMenu.tsx";
 import {
   BoardIcon,
@@ -6,6 +6,7 @@ import {
   ChevronIcon,
   FolderIcon,
   FolderPlusIcon,
+  IdeaIcon,
   InboxIcon,
   RenameIcon,
   SettingsIcon,
@@ -20,6 +21,8 @@ export interface FolderItem {
   count: number;
 }
 
+export type DropTarget = { kind: "board" } | { kind: "folder"; id: string | null };
+
 interface FolderListProps {
   wide: boolean;
   sidebar: boolean;
@@ -29,14 +32,15 @@ interface FolderListProps {
   defaultCount: number;
   trashCount: number;
   boardCount: number;
+  ideasCount: number;
   proposals: number;
   tags: string[];
-  onProposals: () => void;
   onOpen: (scope: Scope) => void;
   onSettings: () => void;
   onCreate: () => void;
   onRename: (id: string) => void;
   onDelete: (id: string) => void;
+  onDropFiles?: (target: DropTarget, files: File[]) => void;
 }
 
 interface RowProps {
@@ -47,13 +51,33 @@ interface RowProps {
   tone?: "trash" | "review";
   editable?: boolean;
   swipe?: boolean;
+  dropTarget?: boolean;
+  onDragOver?: (event: DragEvent<HTMLElement>) => void;
+  onDragLeave?: (event: DragEvent<HTMLElement>) => void;
+  onDrop?: (event: DragEvent<HTMLElement>) => void;
   onClick: () => void;
   onRename?: () => void;
   onDelete?: () => void;
   onMenu?: (x: number, y: number) => void;
 }
 
-function FolderRow({ icon, name, count, current, tone, editable, swipe, onClick, onRename, onDelete, onMenu }: RowProps) {
+function FolderRow({
+  icon,
+  name,
+  count,
+  current,
+  tone,
+  editable,
+  swipe,
+  dropTarget,
+  onDragOver,
+  onDragLeave,
+  onDrop,
+  onClick,
+  onRename,
+  onDelete,
+  onMenu,
+}: RowProps) {
   const scroller = useRef<HTMLDivElement>(null);
   const touchedAt = useRef(0);
   const open = useRef(false);
@@ -135,6 +159,10 @@ function FolderRow({ icon, name, count, current, tone, editable, swipe, onClick,
       type="button"
       className="folder-row"
       aria-current={current ? "true" : undefined}
+      data-drop-target={dropTarget || undefined}
+      onDragOver={onDragOver}
+      onDragLeave={onDragLeave}
+      onDrop={onDrop}
       onClick={() => (swipe && isOpen() ? rest("smooth") : onClick())}
     >
       <span className="folder-icon">{icon}</span>
@@ -218,11 +246,37 @@ function FolderRow({ icon, name, count, current, tone, editable, swipe, onClick,
 }
 
 export function FolderList(props: FolderListProps) {
-  const { folders, scope, wide, sidebar } = props;
+  const { folders, scope, wide, sidebar, onDropFiles } = props;
   const [editing, setEditing] = useState(false);
   const [menu, setMenu] = useState<MenuState | null>(null);
+  const [dropTarget, setDropTarget] = useState<string | null>(null);
   const is = (target: Scope) => scope !== null && sameScope(scope, target);
   const isEditing = editing && !wide;
+
+  const dropProps = (key: string, target: DropTarget) =>
+    onDropFiles
+      ? {
+          dropTarget: dropTarget === key,
+          onDragOver: (event: DragEvent<HTMLElement>) => {
+            if (!event.dataTransfer.types.includes("Files")) return;
+            event.preventDefault();
+            event.dataTransfer.dropEffect = "copy";
+            if (dropTarget !== key) setDropTarget(key);
+          },
+          onDragLeave: (event: DragEvent<HTMLElement>) => {
+            if (event.currentTarget.contains(event.relatedTarget as Node | null)) return;
+            setDropTarget((cur) => (cur === key ? null : cur));
+          },
+          onDrop: (event: DragEvent<HTMLElement>) => {
+            if (!event.dataTransfer.types.includes("Files")) return;
+            event.preventDefault();
+            event.stopPropagation();
+            setDropTarget(null);
+            const files = [...(event.dataTransfer.files ?? [])];
+            if (files.length) onDropFiles(target, files);
+          },
+        }
+      : {};
 
   useEffect(() => {
     if (!folders.length || wide) setEditing(false);
@@ -267,10 +321,17 @@ export function FolderList(props: FolderListProps) {
       </header>
 
       <div className="folder-groups">
-        {props.proposals > 0 && (
+        {(props.proposals > 0 || is({ kind: "proposals" })) && (
           <section className="group">
             <ul className="card folder-card">
-              <FolderRow icon={<InboxIcon />} name="Do akceptacji" count={props.proposals} tone="review" current={false} onClick={props.onProposals} />
+              <FolderRow
+                icon={<InboxIcon />}
+                name="Do akceptacji"
+                count={props.proposals || undefined}
+                tone="review"
+                current={is({ kind: "proposals" })}
+                onClick={() => props.onOpen({ kind: "proposals" })}
+              />
             </ul>
           </section>
         )}
@@ -290,6 +351,7 @@ export function FolderList(props: FolderListProps) {
               name="Notatki"
               count={props.defaultCount}
               current={is({ kind: "folder", id: null }) || (folders.length === 0 && is({ kind: "all" }))}
+              {...dropProps("folder:default", { kind: "folder", id: null })}
               onClick={() => props.onOpen(folders.length ? { kind: "folder", id: null } : { kind: "all" })}
             />
             {folders.map((folder) => (
@@ -301,6 +363,7 @@ export function FolderList(props: FolderListProps) {
                 current={is({ kind: "folder", id: folder.id })}
                 editable
                 swipe={!wide && !isEditing}
+                {...dropProps(`folder:${folder.id}`, { kind: "folder", id: folder.id })}
                 onClick={() => (isEditing ? props.onRename(folder.id) : props.onOpen({ kind: "folder", id: folder.id }))}
                 onRename={() => props.onRename(folder.id)}
                 onDelete={isEditing || !wide ? () => props.onDelete(folder.id) : undefined}
@@ -318,17 +381,32 @@ export function FolderList(props: FolderListProps) {
           </ul>
         </section>
 
-        <section className="group">
+        <section className="group spaces-group">
           <button
             type="button"
             className="board-shortcut"
             aria-label={`Inspiracje, tablica: ${props.boardCount}`}
             aria-current={is({ kind: "board" }) || undefined}
+            data-drop-target={dropTarget === "board" || undefined}
+            onDragOver={dropProps("board", { kind: "board" }).onDragOver}
+            onDragLeave={dropProps("board", { kind: "board" }).onDragLeave}
+            onDrop={dropProps("board", { kind: "board" }).onDrop}
             onClick={() => props.onOpen({ kind: "board" })}
           >
             <BoardIcon />
             <span>Inspiracje</span>
             <span className="board-shortcut-count">{props.boardCount}</span>
+          </button>
+          <button
+            type="button"
+            className="ideas-shortcut"
+            aria-label={props.ideasCount > 0 ? `Pomysły, nowe: ${props.ideasCount}` : "Pomysły"}
+            aria-current={is({ kind: "ideas" }) || undefined}
+            onClick={() => props.onOpen({ kind: "ideas" })}
+          >
+            <IdeaIcon />
+            <span>Pomysły</span>
+            {props.ideasCount > 0 && <span className="ideas-shortcut-count">{props.ideasCount}</span>}
           </button>
         </section>
 

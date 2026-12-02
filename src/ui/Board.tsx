@@ -1,10 +1,10 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type Ref, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type DragEvent, type Ref, type RefObject } from "react";
 import { tileOf } from "../lib/board.ts";
 import type { LocalNote } from "../lib/db.ts";
 import { useFileUrl } from "../lib/files.ts";
 import { useSlideshow } from "../lib/prefs.ts";
 import { ContextMenu, menuOnContext, placeMenu, type MenuState } from "./ContextMenu.tsx";
-import { BackIcon, LinkIcon, PinIcon, PlusIcon, SearchIcon, TrashIcon, UnpinIcon } from "./icons.tsx";
+import { AttachIcon, BackIcon, LinkIcon, PhotoIcon, PinIcon, PlusIcon, SearchIcon, TrashIcon, UnpinIcon } from "./icons.tsx";
 import { listCommitted, vtName } from "./motion.ts";
 
 const SLIDE_MS = 4000;
@@ -28,6 +28,7 @@ interface BoardProps {
   onBack: () => void;
   onOpen: (id: string) => void;
   onAdd: (anchor: DOMRect) => void;
+  onDropFiles?: (files: File[]) => void;
   onTogglePin: (note: LocalNote) => void;
   onTrash: (id: string) => void;
 }
@@ -113,7 +114,7 @@ function TileView({ note, selected, slideshow, onOpen, onMenu }: TileProps) {
   const tile = useMemo(() => tileOf(note.body), [note.body]);
   const media = useRef<HTMLSpanElement>(null);
   const slide = useSlide(note.id, tile.images.length, media, slideshow);
-  const empty = !tile.images.length && !tile.host && !tile.lines.length;
+  const empty = !tile.images.length && !tile.files.length && !tile.host && !tile.lines.length;
   return (
     <li className="tile-item vt" style={{ "--vt": `n-${note.id}` } as CSSProperties}>
       <button
@@ -146,6 +147,17 @@ function TileView({ note, selected, slideshow, onOpen, onMenu }: TileProps) {
             <span>{tile.host}</span>
           </span>
         )}
+        {tile.files.length > 0 && (
+          <span className="tile-files">
+            {tile.files.slice(0, 2).map((file, i) => (
+              <span key={`${i}:${file.src}`} className="tile-file">
+                <AttachIcon />
+                <span>{file.name}</span>
+              </span>
+            ))}
+            {tile.files.length > 2 && <span className="tile-file-more">+{tile.files.length - 2}</span>}
+          </span>
+        )}
         {tile.lines.length > 0 && <span className="tile-text">{tile.lines.slice(0, note.pinned ? 8 : 4).join("\n")}</span>}
         {empty && <span className="tile-text tile-empty">Nowa inspiracja</span>}
         {note.pinned && (
@@ -159,8 +171,10 @@ function TileView({ note, selected, slideshow, onOpen, onMenu }: TileProps) {
 }
 
 export function Board(props: BoardProps) {
-  const { notes, selectedId, query } = props;
+  const { notes, selectedId, query, onDropFiles } = props;
   const [context, setContext] = useState<MenuState | null>(null);
+  const [dragging, setDragging] = useState(false);
+  const dragDepth = useRef(0);
   const slideshowEnabled = useSlideshow();
   const allowMotion = useSyncExternalStore(subscribeToMotion, motionAllowed);
   const slideshow = slideshowEnabled && allowMotion;
@@ -169,6 +183,8 @@ export function Board(props: BoardProps) {
   const rest = notes.filter((n) => !n.pinned);
 
   useLayoutEffect(listCommitted, [notes]);
+
+  const hasFiles = (event: DragEvent<HTMLElement>) => event.dataTransfer.types.includes("Files");
 
   const openMenu = (note: LocalNote, x: number, y: number) =>
     setContext(
@@ -197,7 +213,35 @@ export function Board(props: BoardProps) {
 
   return (
     <>
-      <div className="list-pane board-pane">
+      <div
+        className="list-pane board-pane"
+        data-dragging={dragging || undefined}
+        onDragEnter={(event) => {
+          if (!onDropFiles || !hasFiles(event)) return;
+          event.preventDefault();
+          dragDepth.current += 1;
+          setDragging(true);
+        }}
+        onDragOver={(event) => {
+          if (!onDropFiles || !hasFiles(event)) return;
+          event.preventDefault();
+          event.dataTransfer.dropEffect = "copy";
+        }}
+        onDragLeave={() => {
+          if (dragDepth.current <= 0) return;
+          dragDepth.current -= 1;
+          if (dragDepth.current === 0) setDragging(false);
+        }}
+        onDrop={(event) => {
+          dragDepth.current = 0;
+          setDragging(false);
+          if (!onDropFiles || !hasFiles(event)) return;
+          event.preventDefault();
+          event.stopPropagation();
+          const files = [...(event.dataTransfer.files ?? [])];
+          if (files.length) onDropFiles(files);
+        }}
+      >
         <header className="list-header">
           <div className="list-toolbar">
             {props.backLabel !== null && (
@@ -248,6 +292,12 @@ export function Board(props: BoardProps) {
           </>
         )}
         {rest.length > 0 && <ul className="board-grid">{tiles(rest)}</ul>}
+        {dragging && (
+          <div className="drop-overlay" aria-hidden="true">
+            <PhotoIcon />
+            <span>Upuść do Inspiracji</span>
+          </div>
+        )}
       </div>
 
       <ContextMenu menu={context} />

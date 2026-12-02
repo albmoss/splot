@@ -1,14 +1,20 @@
+import { inspirationBody } from "../shared/board.ts";
 import { linkKey, linkTargets } from "../shared/links.ts";
 import { mergeText } from "../shared/merge.ts";
 import { redactSecrets } from "../shared/secrets.ts";
 import { appendBlock, DAY_MS, extractTags, matchesQuery, MAX_BODY, MAX_QUERY, noteTitle, TRASH_DAYS } from "../shared/text.ts";
 import {
+  isIdeaCategory,
   isNoteKind,
   MAX_FOLDER_NAME,
+  MAX_IDEA_REASON,
   type ApiTokenInfo,
   type ApprovalMode,
   type FolderChange,
   type FolderRecord,
+  type Idea,
+  type IdeaCategory,
+  type IdeaRating,
   type NoteChange,
   type NoteKind,
   type NoteRecord,
@@ -114,6 +120,24 @@ const SCHEMA = [
     decided_at INTEGER
   )`,
   `CREATE INDEX IF NOT EXISTS proposals_status ON proposals (status, created_at)`,
+  `CREATE TABLE IF NOT EXISTS ideas (
+    id TEXT PRIMARY KEY,
+    category TEXT NOT NULL DEFAULT 'inne',
+    title TEXT NOT NULL,
+    body TEXT NOT NULL DEFAULT '',
+    url TEXT,
+    images TEXT NOT NULL DEFAULT '[]',
+    source TEXT NOT NULL,
+    token_id TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    rating TEXT,
+    reason TEXT,
+    rated_at INTEGER,
+    promoted_note_id TEXT,
+    deleted_at INTEGER
+  )`,
+  `CREATE INDEX IF NOT EXISTS ideas_created ON ideas (deleted_at, created_at DESC)`,
+  `CREATE INDEX IF NOT EXISTS ideas_rating ON ideas (deleted_at, rating, rated_at DESC)`,
 ];
 
 export const HIDDEN_TAG = "prywatne";
@@ -186,9 +210,10 @@ interface TokenRow {
   folders: string | null;
   board: number;
   approval: ApprovalMode;
+  ideas: number;
 }
 
-const TOKEN_COLUMNS = "id, name, scope, created_at, last_used_at, folders, board, approval";
+const TOKEN_COLUMNS = "id, name, scope, created_at, last_used_at, folders, board, approval, ideas";
 
 function toToken(row: TokenRow, lastUsedAt = row.last_used_at): ApiTokenInfo {
   return {
@@ -197,9 +222,60 @@ function toToken(row: TokenRow, lastUsedAt = row.last_used_at): ApiTokenInfo {
     scope: row.scope,
     folders: row.folders === null ? null : (JSON.parse(row.folders) as (string | null)[]),
     board: row.board === 1,
+    ideas: row.ideas !== 0,
     approval: row.approval,
     createdAt: row.created_at,
     lastUsedAt,
+  };
+}
+
+interface IdeaRow {
+  id: string;
+  category: string;
+  title: string;
+  body: string;
+  url: string | null;
+  images: string;
+  source: string;
+  token_id: string;
+  created_at: number;
+  rating: string | null;
+  reason: string | null;
+  rated_at: number | null;
+  promoted_note_id: string | null;
+  deleted_at: number | null;
+}
+
+export interface IdeaQuery {
+  category?: IdeaCategory;
+  rating?: "unrated" | "rated" | IdeaRating;
+  since?: number;
+  q?: string;
+  limit?: number;
+}
+
+export interface IdeaPatch {
+  category?: IdeaCategory;
+  title?: string;
+  body?: string;
+  url?: string | null;
+  images?: string[];
+}
+
+function toIdea(row: IdeaRow): Idea {
+  return {
+    id: row.id,
+    category: isIdeaCategory(row.category) ? row.category : "inne",
+    title: row.title,
+    body: row.body,
+    url: row.url,
+    images: JSON.parse(row.images) as string[],
+    source: row.source,
+    createdAt: row.created_at,
+    rating: row.rating === "like" || row.rating === "dislike" ? row.rating : null,
+    reason: row.reason,
+    ratedAt: row.rated_at,
+    promotedNoteId: row.promoted_note_id,
   };
 }
 
@@ -340,6 +416,7 @@ export class Store {
     if (!tokenColumns.has("folders")) sql.run("ALTER TABLE api_tokens ADD COLUMN folders TEXT");
     if (!tokenColumns.has("board")) sql.run("ALTER TABLE api_tokens ADD COLUMN board INTEGER NOT NULL DEFAULT 1");
     if (!tokenColumns.has("approval")) sql.run("ALTER TABLE api_tokens ADD COLUMN approval TEXT NOT NULL DEFAULT 'none'");
+    if (!tokenColumns.has("ideas")) sql.run("ALTER TABLE api_tokens ADD COLUMN ideas INTEGER NOT NULL DEFAULT 1");
   }
 
   currentRev(): number {
@@ -676,7 +753,19 @@ export class Store {
   fileVisible(fileId: string, access: TokenAccess): boolean {
     const params: unknown[] = [fileId];
     const scope = this.scopeWhere(access, params);
-    return this.sql.all(`SELECT 1 FROM notes WHERE deleted_at IS NULL AND instr(body, ?) > 0 AND ${scope} LIMIT 1`, ...params).length > 0;
+    if (this.sql.all(`SELECT 1 FROM notes WHERE deleted_at IS NULL AND instr(body, ?) > 0 AND ${scope} LIMIT 1`, ...params).length > 0) {
+      return true;
+    }
+    if (access.ideas ?? true) {
+      return (
+        this.sql.all(
+          "SELECT 1 FROM ideas WHERE deleted_at IS NULL AND (instr(images, ?) > 0 OR instr(body, ?) > 0) LIMIT 1",
+          fileId,
+          fileId,
+        ).length > 0
+      );
+    }
+    return false;
   }
 
   private isLiveFolder(id: string): boolean {
@@ -862,6 +951,8 @@ export class Store {
         `SELECT id FROM files WHERE created_at < ?
           AND NOT EXISTS (SELECT 1 FROM notes WHERE instr(notes.body, files.id) > 0)
           AND NOT EXISTS (SELECT 1 FROM note_versions WHERE instr(note_versions.body, files.id) > 0)
+          AND NOT EXISTS (SELECT 1 FROM proposals WHERE proposals.status = 'pending' AND instr(proposals.payload, files.id) > 0)
+          AND NOT EXISTS (SELECT 1 FROM ideas WHERE ideas.deleted_at IS NULL AND (instr(ideas.images, files.id) > 0 OR instr(ideas.body, files.id) > 0))
           LIMIT 1000`,
         now - FILE_ORPHAN_GRACE_MS,
       )
@@ -906,11 +997,12 @@ export class Store {
     scope: TokenScope,
     tokenHash: string,
     now: number,
-    access: TokenAccess = { folders: null, board: true },
+    access: TokenAccess = { folders: null, board: true, ideas: true },
     approval: ApprovalMode = "none",
   ): ApiTokenInfo {
+    const ideas = access.ideas ?? true;
     this.sql.run(
-      "INSERT INTO api_tokens (id, name, token_hash, scope, created_at, folders, board, approval) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+      "INSERT INTO api_tokens (id, name, token_hash, scope, created_at, folders, board, approval, ideas) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
       id,
       name,
       tokenHash,
@@ -919,8 +1011,9 @@ export class Store {
       access.folders === null ? null : JSON.stringify(access.folders),
       access.board ? 1 : 0,
       approval,
+      ideas ? 1 : 0,
     );
-    return { id, name, scope, ...access, approval, createdAt: now, lastUsedAt: null };
+    return { id, name, scope, folders: access.folders, board: access.board, ideas, approval, createdAt: now, lastUsedAt: null };
   }
 
   updateToken(id: string, change: Partial<TokenAccess> & { scope?: TokenScope; approval?: ApprovalMode }): ApiTokenInfo | null {
@@ -928,10 +1021,19 @@ export class Store {
     if (!row) return null;
     const folders = change.folders === undefined ? row.folders : change.folders === null ? null : JSON.stringify(change.folders);
     const board = change.board === undefined ? row.board : change.board ? 1 : 0;
+    const ideas = change.ideas === undefined ? row.ideas : change.ideas ? 1 : 0;
     const scope = change.scope ?? row.scope;
     const approval = change.approval ?? row.approval;
-    this.sql.run("UPDATE api_tokens SET folders = ?, board = ?, scope = ?, approval = ? WHERE id = ?", folders, board, scope, approval, id);
-    return toToken({ ...row, folders, board, scope, approval });
+    this.sql.run(
+      "UPDATE api_tokens SET folders = ?, board = ?, ideas = ?, scope = ?, approval = ? WHERE id = ?",
+      folders,
+      board,
+      ideas,
+      scope,
+      approval,
+      id,
+    );
+    return toToken({ ...row, folders, board, ideas, scope, approval });
   }
 
   listTokens(): ApiTokenInfo[] {
@@ -993,14 +1095,25 @@ export class Store {
   }
 
   pendingProposals(): Proposal[] {
-    return this.sql.all<ProposalRow>("SELECT * FROM proposals WHERE status = 'pending' ORDER BY created_at").map((row) => {
+    const folders = this.folderNames();
+    return this.sql.all<ProposalRow>("SELECT * FROM proposals WHERE status = 'pending' ORDER BY created_at DESC").map((row) => {
       const payload = JSON.parse(row.payload) as ProposalPayload;
+      const existing = this.row(row.note_id);
+      const kind: NoteKind = isNoteKind(payload.kind)
+        ? payload.kind
+        : existing && isNoteKind(existing.kind)
+          ? existing.kind
+          : "note";
+      const fid = kind === "inspiration" ? null : payload.folderId !== undefined ? payload.folderId : (existing?.folder_id ?? null);
+      const folderName = fid ? (folders.get(fid) ?? null) : null;
       const after = row.action === "delete" ? null : (payload.body ?? row.base_body);
       return {
         id: row.id,
         tokenName: row.token_name,
         noteId: row.note_id,
         action: row.action,
+        kind,
+        folderName,
         title: noteTitle(after ?? row.base_body),
         before: row.base_body,
         after,
@@ -1047,6 +1160,175 @@ export class Store {
     }
     close(typeof result === "string" ? "rejected" : "accepted");
     return typeof result === "string" ? "failed" : result;
+  }
+
+  unratedIdeaCount(): number {
+    return this.sql.all<{ n: number }>("SELECT COUNT(*) AS n FROM ideas WHERE deleted_at IS NULL AND rating IS NULL")[0]?.n ?? 0;
+  }
+
+  getIdea(id: string): Idea | null {
+    const row = this.sql.all<IdeaRow>("SELECT * FROM ideas WHERE id = ? AND deleted_at IS NULL", id)[0];
+    return row ? toIdea(row) : null;
+  }
+
+  resolveIdeaId(ref: string): string | "not_found" | "ambiguous" {
+    const id = ref.trim().toLowerCase();
+    if (!/^[0-9a-f-]{6,36}$/.test(id)) return "not_found";
+    const rows = this.sql.all<{ id: string }>("SELECT id FROM ideas WHERE deleted_at IS NULL AND id LIKE ? LIMIT 2", `${id}%`);
+    if (rows.length === 0) return "not_found";
+    return rows.length > 1 ? "ambiguous" : rows[0].id;
+  }
+
+  listIdeas(query: IdeaQuery = {}): Idea[] {
+    const limit = Math.min(Math.max(Math.trunc(query.limit ?? 100) || 100, 1), 500);
+    const where = ["deleted_at IS NULL"];
+    const params: unknown[] = [];
+    if (query.category) {
+      where.push("category = ?");
+      params.push(query.category);
+    }
+    if (query.rating === "unrated") {
+      where.push("rating IS NULL");
+    } else if (query.rating === "rated") {
+      where.push("rating IS NOT NULL");
+    } else if (query.rating === "like" || query.rating === "dislike") {
+      where.push("rating = ?");
+      params.push(query.rating);
+    }
+    const ratedOrder = query.rating === "rated" || query.rating === "like" || query.rating === "dislike";
+    if (query.since !== undefined) {
+      where.push(ratedOrder ? "rated_at >= ?" : "created_at >= ?");
+      params.push(query.since);
+    }
+    const order = ratedOrder ? "ORDER BY rated_at DESC, created_at DESC" : "ORDER BY created_at DESC";
+    const q = query.q?.trim().slice(0, MAX_QUERY);
+    if (!q) {
+      return this.sql.all<IdeaRow>(`SELECT * FROM ideas WHERE ${where.join(" AND ")} ${order} LIMIT ?`, ...params, limit).map(toIdea);
+    }
+    const rows = this.sql.all<IdeaRow>(`SELECT * FROM ideas WHERE ${where.join(" AND ")} ${order}`, ...params);
+    const out: Idea[] = [];
+    for (const row of rows) {
+      if (matchesQuery([row.title, row.body, row.url ?? "", row.reason ?? ""].join("\n"), q)) out.push(toIdea(row));
+      if (out.length >= limit) break;
+    }
+    return out;
+  }
+
+  createIdea(input: {
+    id: string;
+    category: IdeaCategory;
+    title: string;
+    body: string;
+    url: string | null;
+    images: string[];
+    source: string;
+    tokenId: string;
+    now: number;
+  }): Idea {
+    this.sql.run(
+      `INSERT INTO ideas (id, category, title, body, url, images, source, token_id, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      input.id,
+      input.category,
+      input.title,
+      input.body,
+      input.url,
+      JSON.stringify(input.images),
+      input.source,
+      input.tokenId,
+      input.now,
+    );
+    return {
+      id: input.id,
+      category: input.category,
+      title: input.title,
+      body: input.body,
+      url: input.url,
+      images: input.images,
+      source: input.source,
+      createdAt: input.now,
+      rating: null,
+      reason: null,
+      ratedAt: null,
+      promotedNoteId: null,
+    };
+  }
+
+  updateIdea(id: string, patch: IdeaPatch): Idea | "not_found" {
+    const existing = this.getIdea(id);
+    if (!existing) return "not_found";
+    const category = patch.category ?? existing.category;
+    const title = patch.title ?? existing.title;
+    const body = patch.body ?? existing.body;
+    const url = patch.url === undefined ? existing.url : patch.url;
+    const images = patch.images === undefined ? existing.images : patch.images;
+    this.sql.run(
+      "UPDATE ideas SET category = ?, title = ?, body = ?, url = ?, images = ? WHERE id = ? AND deleted_at IS NULL",
+      category,
+      title,
+      body,
+      url,
+      JSON.stringify(images),
+      id,
+    );
+    return { ...existing, category, title, body, url, images };
+  }
+
+  rateIdea(id: string, rating: IdeaRating | null, reason: string | null, now: number): Idea | "not_found" {
+    const existing = this.getIdea(id);
+    if (!existing) return "not_found";
+    if (rating === null) {
+      this.sql.run("UPDATE ideas SET rating = NULL, reason = NULL, rated_at = NULL WHERE id = ? AND deleted_at IS NULL", id);
+      return { ...existing, rating: null, reason: null, ratedAt: null };
+    }
+    const trimmed = typeof reason === "string" && reason.trim() ? reason.trim().slice(0, MAX_IDEA_REASON) : null;
+    this.sql.run("UPDATE ideas SET rating = ?, reason = ?, rated_at = ? WHERE id = ? AND deleted_at IS NULL", rating, trimmed, now, id);
+    return { ...existing, rating, reason: trimmed, ratedAt: now };
+  }
+
+  promoteIdea(id: string, author: string, now: number, noteId: string): { idea: Idea; note: NoteRecord } | "not_found" {
+    return this.sql.tx(() => {
+      const idea = this.getIdea(id);
+      if (!idea) return "not_found";
+      if (idea.promotedNoteId) {
+        const existing = this.row(idea.promotedNoteId);
+        if (existing && existing.deleted_at === null) return { idea, note: toRecord(existing) };
+      }
+      const images = idea.images.map((src) => {
+        const match = /^\/api\/files\/([0-9a-f-]{36})$/.exec(src);
+        const label = (match ? (this.getFile(match[1])?.name ?? "zdjecie") : "zdjecie").replace(/[[\]]/g, "");
+        return `![${label}](${src})`;
+      });
+      const body = inspirationBody({
+        images,
+        url: idea.url,
+        preview: null,
+        note: [idea.title, idea.body].filter(Boolean).join("\n\n"),
+      });
+      const note = toRecord(
+        this.write({
+          id: noteId,
+          body,
+          pinned: 0,
+          created_at: now,
+          edited_at: now,
+          updated_at: now,
+          deleted_at: null,
+          updated_by: author,
+          folder_id: null,
+          kind: "inspiration",
+        }),
+      );
+      this.sql.run("UPDATE ideas SET promoted_note_id = ? WHERE id = ?", note.id, idea.id);
+      return { idea: { ...idea, promotedNoteId: note.id }, note };
+    });
+  }
+
+  deleteIdea(id: string, now: number): boolean {
+    const existing = this.getIdea(id);
+    if (!existing) return false;
+    this.sql.run("UPDATE ideas SET deleted_at = ? WHERE id = ? AND deleted_at IS NULL", now, id);
+    return true;
   }
 
   createSession(idHash: string, device: string, now: number) {

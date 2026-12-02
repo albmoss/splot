@@ -30,7 +30,7 @@ const APPROVALS: { value: ApprovalMode; label: string }[] = [
   { value: "all", label: "Wszystko" },
 ];
 
-const NEW_TOKEN: TokenSettings = { scope: "read_write", folders: null, board: true, approval: "none" };
+const NEW_TOKEN: TokenSettings = { scope: "read_write", folders: null, board: true, ideas: true, approval: "none" };
 
 type FolderOption = { id: string | null; name: string };
 
@@ -102,6 +102,10 @@ function AccessFields({
         <span>Inspiracje</span>
         <input type="checkbox" {...{ switch: "" }} checked={value.board} onChange={(e) => onChange({ ...value, board: e.target.checked })} />
       </label>
+      <label className="settings-row settings-switch">
+        <span>Pomysły</span>
+        <input type="checkbox" {...{ switch: "" }} checked={value.ideas} onChange={(e) => onChange({ ...value, ideas: e.target.checked })} />
+      </label>
       {value.scope === "read_write" && (
         <div className="settings-row access-approval">
           <span>Akceptacja</span>
@@ -119,6 +123,7 @@ function tokenSummary(t: ApiTokenInfo, folders: FolderOption[]): string {
     parts.push(names.length === 0 ? "bez folderów" : names.length === 1 ? names[0] : plural(names.length, "folder", "foldery", "folderów"));
   }
   if (!t.board) parts.push("bez inspiracji");
+  if (!t.ideas) parts.push("bez pomysłów");
   if (t.scope === "read_write" && t.approval !== "none") parts.push(t.approval === "all" ? "wszystko do akceptacji" : "edycje do akceptacji");
   parts.push(t.lastUsedAt ? `użyty ${fullDate(t.lastUsedAt)}` : "nieużyty");
   return parts.join(" · ");

@@ -421,3 +421,157 @@ test("an accepted proposal merges with the user's edit made in the meantime, a r
   );
   assert.equal(store.decideProposal(add.id, true, t0 + 4), "not_found");
 });
+
+test("api_tokens table gains ideas column once and defaults existing tokens to ideas enabled", () => {
+  const db = new DatabaseSync(":memory:");
+  db.exec(`CREATE TABLE api_tokens (
+    id TEXT PRIMARY KEY, name TEXT NOT NULL, token_hash TEXT NOT NULL UNIQUE, scope TEXT NOT NULL,
+    created_at INTEGER NOT NULL, last_used_at INTEGER, revoked_at INTEGER
+  )`);
+  db.exec(`INSERT INTO api_tokens VALUES ('t1', 'legacy', 'h1', 'read_write', 100, NULL, NULL)`);
+  makeStore(db);
+  const store = makeStore(db);
+  const cols = db.prepare("PRAGMA table_info(api_tokens)").all();
+  assert.equal(cols.filter((c) => c.name === "ideas").length, 1);
+  const token = store.findToken("h1", 200);
+  assert.equal(token?.ideas, true);
+  assert.equal(store.listTokens()[0]?.ideas, true);
+});
+
+test("ideas lifecycle: create, prefix lookup, filter, rate, promote idempotently, and delete", () => {
+  const store = makeStore();
+  const t0 = 17_000_000;
+  const imgA = "aaaa1111-1111-4111-8111-111111111111";
+  const imgB = "bbbb2222-2222-4222-8222-222222222222";
+  store.addFile({ id: imgA, name: "kurtka.jpg", mime: "image/jpeg", size: 500, createdAt: t0 });
+  store.addFile({ id: imgB, name: "biurko.jpg", mime: "image/jpeg", size: 600, createdAt: t0 });
+
+  const idea1 = store.createIdea({
+    id: "11111111-aaaa-4111-8111-111111111111",
+    category: "styl",
+    title: "Kurtka z lnu",
+    body: "Lekka na wiosnę",
+    url: "https://example.com/kurtka",
+    images: [`/api/files/${imgA}`],
+    source: "openbot",
+    tokenId: "tok-1",
+    now: t0,
+  });
+  const idea2 = store.createIdea({
+    id: "11111122-bbbb-4222-8222-222222222222",
+    category: "pokoj",
+    title: "Lampa na biurko",
+    body: "Ciepłe światło 2700K",
+    url: null,
+    images: [`/api/files/${imgB}`],
+    source: "openbot",
+    tokenId: "tok-1",
+    now: t0 + 1_000,
+  });
+
+  assert.equal(store.unratedIdeaCount(), 2);
+  assert.equal(store.resolveIdeaId("111111"), "ambiguous");
+  assert.equal(store.resolveIdeaId("11111111"), idea1.id);
+
+  assert.deepEqual(store.listIdeas({ category: "styl" }).map((i) => i.id), [idea1.id]);
+  assert.deepEqual(store.listIdeas({ q: "2700k" }).map((i) => i.id), [idea2.id]);
+
+  const liked = store.rateIdea(idea1.id, "like", "  Fajny krój  ", t0 + 2_000);
+  assert.ok(typeof liked === "object");
+  assert.equal(liked.rating, "like");
+  assert.equal(liked.reason, "Fajny krój");
+  assert.equal(store.unratedIdeaCount(), 1);
+  assert.deepEqual(store.listIdeas({ rating: "rated", since: t0 + 2_000 }).map((i) => i.id), [idea1.id]);
+  assert.deepEqual(store.listIdeas({ rating: "unrated" }).map((i) => i.id), [idea2.id]);
+
+  const updated = store.updateIdea(idea1.id, { title: "Lniana kurtka" });
+  assert.ok(typeof updated === "object");
+  assert.equal(updated.rating, "like");
+  assert.equal(updated.reason, "Fajny krój");
+
+  const promoted1 = store.promoteIdea(idea1.id, "user:a", t0 + 3_000, "insp-0001");
+  assert.ok(typeof promoted1 === "object");
+  assert.equal(promoted1.note.kind, "inspiration");
+  assert.equal(promoted1.note.folderId, null);
+  assert.match(promoted1.note.body, /Lniana kurtka/);
+  assert.match(promoted1.note.body, /https:\/\/example\.com\/kurtka/);
+  assert.match(promoted1.note.body, /!\[kurtka\.jpg\]\(\/api\/files\/aaaa1111-1111-4111-8111-111111111111\)/);
+
+  const promotedAgain = store.promoteIdea(idea1.id, "user:a", t0 + 4_000, "insp-0002");
+  assert.ok(typeof promotedAgain === "object");
+  assert.equal(promotedAgain.note.id, "insp-0001");
+
+  store.updateNote("insp-0001", { deleted: true }, "user:a", t0 + 5_000);
+  const rePromoted = store.promoteIdea(idea1.id, "user:a", t0 + 6_000, "insp-0003");
+  assert.ok(typeof rePromoted === "object");
+  assert.equal(rePromoted.note.id, "insp-0003");
+
+  assert.equal(store.rateIdea(idea2.id, "dislike", "Za mała", t0 + 7_000) !== "not_found", true);
+  assert.equal(store.unratedIdeaCount(), 0);
+  const cleared = store.rateIdea(idea2.id, null, null, t0 + 8_000);
+  assert.ok(typeof cleared === "object");
+  assert.equal(cleared.rating, null);
+  assert.equal(cleared.reason, null);
+  assert.equal(store.unratedIdeaCount(), 1);
+
+  assert.equal(store.deleteIdea(idea2.id, t0 + 9_000), true);
+  assert.equal(store.getIdea(idea2.id), null);
+  assert.equal(store.unratedIdeaCount(), 0);
+});
+
+test("pending proposals and live ideas protect files from orphan cleanup and expose proposal targets", () => {
+  const store = makeStore();
+  const t0 = 18_000_000;
+  const propFile = "cccc3333-3333-4333-8333-333333333333";
+  const ideaFile = "dddd4444-4444-4444-8444-444444444444";
+  store.addFile({ id: propFile, name: "prop.jpg", mime: "image/jpeg", size: 100, createdAt: t0 });
+  store.addFile({ id: ideaFile, name: "idea.jpg", mime: "image/jpeg", size: 100, createdAt: t0 });
+
+  const work = store.createFolder("Praca", t0, "folder-work-01");
+  const token = store.createToken("tok-1", "openbot", "read_write", "h1", t0, { folders: null, board: true, ideas: true }, "all");
+  store.addProposal(
+    token,
+    "prop-insp-1",
+    "create",
+    { body: `Nowa rzecz\n\n![prop.jpg](/api/files/${propFile})`, kind: "inspiration", folderId: null },
+    { body: "", rev: 0 },
+    t0 + 1,
+    "prop-1",
+  );
+  store.addProposal(
+    token,
+    "prop-note-1",
+    "create",
+    { body: "Notatka do pracy", kind: "note", folderId: work.id },
+    { body: "", rev: 0 },
+    t0 + 2,
+    "prop-2",
+  );
+  store.createIdea({
+    id: "idea-file-1",
+    category: "moodboard",
+    title: "Mood",
+    body: "",
+    url: null,
+    images: [`/api/files/${ideaFile}`],
+    source: "openbot",
+    tokenId: token.id,
+    now: t0 + 3,
+  });
+
+  const pending = store.pendingProposals();
+  assert.equal(pending[0].id, "prop-2");
+  assert.equal(pending[0].kind, "note");
+  assert.equal(pending[0].folderName, "Praca");
+  assert.equal(pending[1].id, "prop-1");
+  assert.equal(pending[1].kind, "inspiration");
+  assert.equal(pending[1].folderName, null);
+
+  assert.equal(store.fileVisible(ideaFile, { folders: null, board: true, ideas: true }), true);
+  assert.equal(store.fileVisible(ideaFile, { folders: null, board: true, ideas: false }), false);
+  assert.deepEqual(store.orphanFiles(t0 + DAY_MS + 100), []);
+
+  store.decideProposal("prop-1", false, t0 + DAY_MS + 200);
+  store.deleteIdea("idea-file-1", t0 + DAY_MS + 200);
+  assert.deepEqual(store.orphanFiles(t0 + DAY_MS + 300).sort(), [propFile, ideaFile].sort());
+});

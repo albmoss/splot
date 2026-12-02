@@ -323,3 +323,27 @@ export const KeyIcon = (p: IconProps) => (
     <path d="m11.5 11.5 8-8M16.5 6.5l2.5 2.5M14 9l2 2" />
   </Icon>
 );
+
+export const IdeaIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.8 10.6c.7.6 1.3 1.5 1.4 2.4h4.8c.1-.9.7-1.8 1.4-2.4A6 6 0 0 0 12 3Z" />
+  </Icon>
+);
+
+export const ThumbUpIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M7 11v9H4.5a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1H7Zm0 0 3.3-6.4a1.5 1.5 0 0 1 2.8.8L12.5 10h6a2 2 0 0 1 2 2.4l-1.2 6a2 2 0 0 1-2 1.6H7" />
+  </Icon>
+);
+
+export const ThumbDownIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M7 13V4H4.5a1 1 0 0 0-1 1v7a1 1 0 0 0 1 1H7Zm0 0 3.3 6.4a1.5 1.5 0 0 0 2.8-.8L12.5 14h6a2 2 0 0 0 2-2.4l-1.2-6a2 2 0 0 0-2-1.6H7" />
+  </Icon>
+);
+
+export const ExternalLinkIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M15 4h5v5M10 14 20 4M19 13v5a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h5" />
+  </Icon>
+);
