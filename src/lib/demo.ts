@@ -19,11 +19,12 @@ import type {
   TokenScope,
 } from "../../shared/types.ts";
 import { db } from "./db.ts";
+import { DEMO_IMAGE_URLS } from "./demoAssets.ts";
 
 export const IS_DEMO = import.meta.env.MODE === "demo" || import.meta.env.VITE_DEMO === "1";
 
 const STATE_KEY = "splot.demo.v1";
-const SEED_VERSION = 1;
+const SEED_VERSION = 2;
 const MAX_FILE = 50 * 1024 * 1024;
 const LIMIT_BYTES = 9 * 1024 * 1024 * 1024;
 
@@ -89,24 +90,10 @@ function writeState(state: DemoState) {
   localStorage.setItem(STATE_KEY, JSON.stringify(state));
 }
 
-async function renderArt(width: number, height: number, draw: (ctx: CanvasRenderingContext2D, w: number, h: number) => void): Promise<ArrayBuffer> {
-  const canvas = document.createElement("canvas");
-  canvas.width = width;
-  canvas.height = height;
-  const ctx = canvas.getContext("2d")!;
-  draw(ctx, width, height);
-  const blob = await new Promise<Blob>((resolve, reject) => {
-    canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("canvas_failed"))), "image/png");
-  });
-  return blob.arrayBuffer();
-}
-
-function fillGradient(ctx: CanvasRenderingContext2D, w: number, h: number, top: string, bottom: string) {
-  const grad = ctx.createLinearGradient(0, 0, w, h);
-  grad.addColorStop(0, top);
-  grad.addColorStop(1, bottom);
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, w, h);
+async function fetchAssetBuffer(url: string): Promise<ArrayBuffer> {
+  const res = await fetch(url);
+  if (!res.ok) throw new Error("demo_asset_failed");
+  return res.arrayBuffer();
 }
 
 async function createDemoAssets(): Promise<Record<string, { id: string; src: string; name: string; mime: string; data: ArrayBuffer }>> {
@@ -117,217 +104,14 @@ async function createDemoAssets(): Promise<Record<string, { id: string; src: str
     mime: string;
     make: () => Promise<ArrayBuffer>;
   }[] = [
-    {
-      key: "setup",
-      id: "10000000-0000-4000-8000-000000000001",
-      name: "setup_biurka.png",
-      mime: "image/png",
-      make: () =>
-        renderArt(640, 480, (ctx, w, h) => {
-          fillGradient(ctx, w, h, "#eef2f6", "#cfd8e3");
-          ctx.fillStyle = "#d9c2a3";
-          ctx.fillRect(0, 340, w, 140);
-          ctx.fillStyle = "#b89f7d";
-          ctx.fillRect(0, 340, w, 6);
-          ctx.fillStyle = "#1e293b";
-          ctx.beginPath();
-          ctx.roundRect(150, 120, 340, 195, 14);
-          ctx.fill();
-          ctx.fillStyle = "#0f172a";
-          ctx.beginPath();
-          ctx.roundRect(162, 132, 316, 171, 8);
-          ctx.fill();
-          ctx.fillStyle = "#94a3b8";
-          ctx.fillRect(302, 315, 36, 25);
-          ctx.fillRect(268, 334, 104, 6);
-          const screen = ctx.createLinearGradient(162, 132, 478, 303);
-          screen.addColorStop(0, "#16135e");
-          screen.addColorStop(1, "#3b82f6");
-          ctx.fillStyle = screen;
-          ctx.beginPath();
-          ctx.roundRect(172, 142, 296, 151, 6);
-          ctx.fill();
-          ctx.fillStyle = "#e6e3ff";
-          ctx.fillRect(194, 166, 92, 10);
-          ctx.fillStyle = "rgba(255,255,255,0.45)";
-          ctx.fillRect(194, 188, 180, 7);
-          ctx.fillRect(194, 204, 140, 7);
-          ctx.fillStyle = "#f8fafc";
-          ctx.beginPath();
-          ctx.roundRect(510, 296, 42, 44, [6, 6, 12, 12]);
-          ctx.fill();
-        }),
-    },
-    {
-      key: "lampka",
-      id: "10000000-0000-4000-8000-000000000002",
-      name: "lampka_alu.png",
-      mime: "image/png",
-      make: () =>
-        renderArt(600, 450, (ctx, w, h) => {
-          fillGradient(ctx, w, h, "#0f766e", "#115e59");
-          const glow = ctx.createRadialGradient(340, 180, 12, 340, 240, 220);
-          glow.addColorStop(0, "rgba(254, 243, 199, 0.72)");
-          glow.addColorStop(1, "rgba(254, 243, 199, 0)");
-          ctx.fillStyle = glow;
-          ctx.fillRect(0, 0, w, h);
-          ctx.strokeStyle = "#e2e8f0";
-          ctx.lineWidth = 10;
-          ctx.lineCap = "round";
-          ctx.beginPath();
-          ctx.moveTo(210, 390);
-          ctx.lineTo(250, 220);
-          ctx.lineTo(350, 140);
-          ctx.stroke();
-          ctx.fillStyle = "#f1f5f9";
-          ctx.beginPath();
-          ctx.ellipse(210, 392, 58, 14, 0, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.beginPath();
-          ctx.moveTo(325, 130);
-          ctx.lineTo(405, 175);
-          ctx.lineTo(355, 200);
-          ctx.closePath();
-          ctx.fill();
-        }),
-    },
-    {
-      key: "marynarka",
-      id: "10000000-0000-4000-8000-000000000003",
-      name: "marynarka_len.png",
-      mime: "image/png",
-      make: () =>
-        renderArt(600, 450, (ctx, w, h) => {
-          fillGradient(ctx, w, h, "#e7e5e4", "#a8a29e");
-          ctx.fillStyle = "#d6d3d1";
-          ctx.beginPath();
-          ctx.roundRect(195, 76, 210, 300, 20);
-          ctx.fill();
-          ctx.strokeStyle = "#78716c";
-          ctx.lineWidth = 3;
-          ctx.beginPath();
-          ctx.moveTo(300, 90);
-          ctx.lineTo(300, 368);
-          ctx.moveTo(258, 92);
-          ctx.lineTo(300, 205);
-          ctx.lineTo(342, 92);
-          ctx.stroke();
-          ctx.fillStyle = "#57534e";
-          ctx.beginPath();
-          ctx.arc(300, 232, 6, 0, Math.PI * 2);
-          ctx.arc(300, 274, 6, 0, Math.PI * 2);
-          ctx.fill();
-        }),
-    },
-    {
-      key: "overshirt",
-      id: "10000000-0000-4000-8000-000000000004",
-      name: "overshirt_ecru.png",
-      mime: "image/png",
-      make: () =>
-        renderArt(600, 450, (ctx, w, h) => {
-          fillGradient(ctx, w, h, "#e8dcc8", "#c6b092");
-          ctx.fillStyle = "#f5efe6";
-          ctx.beginPath();
-          ctx.roundRect(190, 74, 220, 302, 18);
-          ctx.fill();
-          ctx.strokeStyle = "#b59d7e";
-          ctx.lineWidth = 3;
-          ctx.strokeRect(218, 178, 56, 62);
-          ctx.strokeRect(326, 178, 56, 62);
-          ctx.beginPath();
-          ctx.moveTo(300, 82);
-          ctx.lineTo(300, 366);
-          ctx.stroke();
-        }),
-    },
-    {
-      key: "stal",
-      id: "10000000-0000-4000-8000-000000000005",
-      name: "stal_szczotkowana.png",
-      mime: "image/png",
-      make: () =>
-        renderArt(480, 360, (ctx, w, h) => {
-          fillGradient(ctx, w, h, "#cbd5e1", "#64748b");
-          ctx.strokeStyle = "rgba(255,255,255,0.22)";
-          ctx.lineWidth = 2;
-          for (let y = 18; y < h; y += 14) {
-            ctx.beginPath();
-            ctx.moveTo(0, y);
-            ctx.lineTo(w, y);
-            ctx.stroke();
-          }
-        }),
-    },
-    {
-      key: "dab",
-      id: "10000000-0000-4000-8000-000000000006",
-      name: "bielony_dab.png",
-      mime: "image/png",
-      make: () =>
-        renderArt(480, 360, (ctx, w, h) => {
-          fillGradient(ctx, w, h, "#eadbc8", "#c8b193");
-          ctx.strokeStyle = "rgba(120, 85, 45, 0.18)";
-          ctx.lineWidth = 3;
-          for (let y = 24; y < h; y += 26) {
-            ctx.beginPath();
-            ctx.moveTo(0, y);
-            ctx.bezierCurveTo(160, y - 10, 320, y + 12, w, y - 4);
-            ctx.stroke();
-          }
-        }),
-    },
-    {
-      key: "ceramika",
-      id: "10000000-0000-4000-8000-000000000007",
-      name: "ceramika_mat.png",
-      mime: "image/png",
-      make: () =>
-        renderArt(480, 360, (ctx, w, h) => {
-          fillGradient(ctx, w, h, "#334155", "#0f172a");
-          ctx.fillStyle = "#e2e8f0";
-          ctx.beginPath();
-          ctx.arc(240, 180, 92, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.fillStyle = "#cbd5e1";
-          ctx.beginPath();
-          ctx.arc(258, 196, 62, 0, Math.PI * 2);
-          ctx.fill();
-        }),
-    },
-    {
-      key: "tolomeo",
-      id: "10000000-0000-4000-8000-000000000008",
-      name: "tolomeo_lampa.png",
-      mime: "image/png",
-      make: () =>
-        renderArt(600, 450, (ctx, w, h) => {
-          fillGradient(ctx, w, h, "#1e3a8a", "#0284c7");
-          const spot = ctx.createRadialGradient(370, 180, 10, 370, 260, 230);
-          spot.addColorStop(0, "rgba(255, 247, 214, 0.78)");
-          spot.addColorStop(1, "rgba(255, 247, 214, 0)");
-          ctx.fillStyle = spot;
-          ctx.fillRect(0, 0, w, h);
-          ctx.strokeStyle = "#f8fafc";
-          ctx.lineWidth = 8;
-          ctx.lineCap = "round";
-          ctx.beginPath();
-          ctx.moveTo(190, 390);
-          ctx.lineTo(255, 195);
-          ctx.lineTo(365, 145);
-          ctx.stroke();
-          ctx.fillStyle = "#e2e8f0";
-          ctx.beginPath();
-          ctx.ellipse(190, 394, 52, 12, 0, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.beginPath();
-          ctx.moveTo(340, 134);
-          ctx.lineTo(418, 184);
-          ctx.lineTo(348, 206);
-          ctx.closePath();
-          ctx.fill();
-        }),
-    },
+    { key: "setup", id: "10000000-0000-4000-8000-000000000001", name: "setup_biurka.jpg", mime: "image/jpeg", make: () => fetchAssetBuffer(DEMO_IMAGE_URLS.setup) },
+    { key: "lampka", id: "10000000-0000-4000-8000-000000000002", name: "lampka_alu.jpg", mime: "image/jpeg", make: () => fetchAssetBuffer(DEMO_IMAGE_URLS.lampka) },
+    { key: "marynarka", id: "10000000-0000-4000-8000-000000000003", name: "marynarka_len.jpg", mime: "image/jpeg", make: () => fetchAssetBuffer(DEMO_IMAGE_URLS.marynarka) },
+    { key: "overshirt", id: "10000000-0000-4000-8000-000000000004", name: "overshirt_ecru.jpg", mime: "image/jpeg", make: () => fetchAssetBuffer(DEMO_IMAGE_URLS.overshirt) },
+    { key: "stal", id: "10000000-0000-4000-8000-000000000005", name: "stal_szczotkowana.jpg", mime: "image/jpeg", make: () => fetchAssetBuffer(DEMO_IMAGE_URLS.stal) },
+    { key: "dab", id: "10000000-0000-4000-8000-000000000006", name: "bielony_dab.jpg", mime: "image/jpeg", make: () => fetchAssetBuffer(DEMO_IMAGE_URLS.dab) },
+    { key: "ceramika", id: "10000000-0000-4000-8000-000000000007", name: "ceramika_mat.jpg", mime: "image/jpeg", make: () => fetchAssetBuffer(DEMO_IMAGE_URLS.ceramika) },
+    { key: "tolomeo", id: "10000000-0000-4000-8000-000000000008", name: "tolomeo_lampa.jpg", mime: "image/jpeg", make: () => fetchAssetBuffer(DEMO_IMAGE_URLS.tolomeo) },
     {
       key: "specPdf",
       id: "10000000-0000-4000-8000-000000000009",
@@ -353,8 +137,8 @@ async function createDemoAssets(): Promise<Record<string, { id: string; src: str
 let seedingPromise: Promise<{ proposals: number; ideas: number }> | null = null;
 
 export async function ensureDemoSeeded(): Promise<{ proposals: number; ideas: number }> {
-  const alreadySeeded = (await db.meta.get("demoSeeded"))?.value === true;
-  if (alreadySeeded && localStorage.getItem(STATE_KEY)) {
+  const seededVersion = (await db.meta.get("demoSeeded"))?.value;
+  if (seededVersion === SEED_VERSION && localStorage.getItem(STATE_KEY)) {
     const state = readState();
     return {
       proposals: state.proposals.length,
@@ -394,13 +178,13 @@ export async function ensureDemoSeeded(): Promise<{ proposals: number; ideas: nu
     const setupBody = [
       "Setup biurka",
       "Jasny blat, jedno ciepłe źródło światła i porządek w kablach. #dom",
-      `![setup_biurka.png](${assets.setup.src})`,
+      `![${assets.setup.name}](${assets.setup.src})`,
     ].join("\n\n");
 
     const trashBody = "Stary szkic\n\nTa notatka leży w koszu i można ją przywrócić jednym kliknięciem.";
 
     const gustBody = "Gust\n\nProste formy, naturalne materiały, stonowane kolory, zero dużych logo.";
-    const inspPhotoBody = `Jasny setup biurka\n\n![setup_biurka.png](${assets.setup.src})`;
+    const inspPhotoBody = `Jasny setup biurka\n\n![${assets.setup.name}](${assets.setup.src})`;
     const inspLinkBody = "Czysta typografia i layout\n\n<https://linear.app>";
     const inspFileBody = `Katalog wymiarów\n\n[${assets.specPdf.name}](${assets.specPdf.src})`;
 
@@ -687,6 +471,9 @@ export async function ensureDemoSeeded(): Promise<{ proposals: number; ideas: nu
     }));
 
     await db.transaction("rw", db.notes, db.folders, db.files, db.meta, async () => {
+      await db.notes.clear();
+      await db.folders.clear();
+      await db.files.clear();
       await db.folders.bulkPut(folders.map((folder) => ({ ...folder, dirty: 0 as const })));
       await db.notes.bulkPut(
         rawNotes.map((note) => ({
@@ -697,7 +484,7 @@ export async function ensureDemoSeeded(): Promise<{ proposals: number; ideas: nu
       );
       await db.files.bulkPut(fileRecords);
       await db.meta.put({ key: "lastRev", value: 12 });
-      await db.meta.put({ key: "demoSeeded", value: true });
+      await db.meta.put({ key: "demoSeeded", value: SEED_VERSION });
     });
 
     const state: DemoState = {

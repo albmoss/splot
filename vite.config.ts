@@ -17,6 +17,21 @@ function demoPwaStub(): Plugin {
   };
 }
 
+function prodDemoStub(): Plugin {
+  const virtualId = "\0prod-demo-stub";
+  return {
+    name: "prod-demo-stub",
+    enforce: "pre",
+    resolveId(id, importer) {
+      if (importer && (id.endsWith("demoAssets.ts") || id.endsWith("demoAssets"))) return virtualId;
+      return null;
+    },
+    load(id) {
+      return id === virtualId ? "export const DEMO_IMAGE_URLS = {};" : null;
+    },
+  };
+}
+
 export default defineConfig(({ mode }) => {
   const demo = mode === "demo" || process.env.VITE_DEMO === "1";
   if (demo) {
@@ -28,7 +43,9 @@ export default defineConfig(({ mode }) => {
     };
   }
   return {
+    define: { "import.meta.env.VITE_DEMO": JSON.stringify("0") },
     plugins: [
+      prodDemoStub(),
       react(),
       cloudflare(),
       VitePWA({
