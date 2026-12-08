@@ -24,7 +24,7 @@ import { DEMO_IMAGE_URLS } from "./demoAssets.ts";
 export const IS_DEMO = import.meta.env.MODE === "demo" || import.meta.env.VITE_DEMO === "1";
 
 const STATE_KEY = "splot.demo.v1";
-const SEED_VERSION = 2;
+const SEED_VERSION = 3;
 const MAX_FILE = 50 * 1024 * 1024;
 const LIMIT_BYTES = 9 * 1024 * 1024 * 1024;
 
@@ -104,14 +104,14 @@ async function createDemoAssets(): Promise<Record<string, { id: string; src: str
     mime: string;
     make: () => Promise<ArrayBuffer>;
   }[] = [
-    { key: "setup", id: "10000000-0000-4000-8000-000000000001", name: "setup_biurka.jpg", mime: "image/jpeg", make: () => fetchAssetBuffer(DEMO_IMAGE_URLS.setup) },
-    { key: "lampka", id: "10000000-0000-4000-8000-000000000002", name: "lampka_alu.jpg", mime: "image/jpeg", make: () => fetchAssetBuffer(DEMO_IMAGE_URLS.lampka) },
-    { key: "marynarka", id: "10000000-0000-4000-8000-000000000003", name: "marynarka_len.jpg", mime: "image/jpeg", make: () => fetchAssetBuffer(DEMO_IMAGE_URLS.marynarka) },
-    { key: "overshirt", id: "10000000-0000-4000-8000-000000000004", name: "overshirt_ecru.jpg", mime: "image/jpeg", make: () => fetchAssetBuffer(DEMO_IMAGE_URLS.overshirt) },
-    { key: "stal", id: "10000000-0000-4000-8000-000000000005", name: "stal_szczotkowana.jpg", mime: "image/jpeg", make: () => fetchAssetBuffer(DEMO_IMAGE_URLS.stal) },
-    { key: "dab", id: "10000000-0000-4000-8000-000000000006", name: "bielony_dab.jpg", mime: "image/jpeg", make: () => fetchAssetBuffer(DEMO_IMAGE_URLS.dab) },
-    { key: "ceramika", id: "10000000-0000-4000-8000-000000000007", name: "ceramika_mat.jpg", mime: "image/jpeg", make: () => fetchAssetBuffer(DEMO_IMAGE_URLS.ceramika) },
-    { key: "tolomeo", id: "10000000-0000-4000-8000-000000000008", name: "tolomeo_lampa.jpg", mime: "image/jpeg", make: () => fetchAssetBuffer(DEMO_IMAGE_URLS.tolomeo) },
+    { key: "mac", id: "10000000-0000-4000-8000-000000000001", name: "macintosh_classic.jpg", mime: "image/jpeg", make: () => fetchAssetBuffer(DEMO_IMAGE_URLS.mac) },
+    { key: "lawa", id: "10000000-0000-4000-8000-000000000002", name: "lampa_lawa.jpg", mime: "image/jpeg", make: () => fetchAssetBuffer(DEMO_IMAGE_URLS.lawa) },
+    { key: "skyline", id: "10000000-0000-4000-8000-000000000003", name: "skyline_r32.jpg", mime: "image/jpeg", make: () => fetchAssetBuffer(DEMO_IMAGE_URLS.skyline) },
+    { key: "sneakers", id: "10000000-0000-4000-8000-000000000004", name: "sneakersy_noc.jpg", mime: "image/jpeg", make: () => fetchAssetBuffer(DEMO_IMAGE_URLS.sneakers) },
+    { key: "beton", id: "10000000-0000-4000-8000-000000000005", name: "brutalizm_mediolan.jpg", mime: "image/jpeg", make: () => fetchAssetBuffer(DEMO_IMAGE_URLS.beton) },
+    { key: "chrom", id: "10000000-0000-4000-8000-000000000006", name: "chrom_lakier.jpg", mime: "image/jpeg", make: () => fetchAssetBuffer(DEMO_IMAGE_URLS.chrom) },
+    { key: "tokio", id: "10000000-0000-4000-8000-000000000007", name: "tokio_deszcz.jpg", mime: "image/jpeg", make: () => fetchAssetBuffer(DEMO_IMAGE_URLS.tokio) },
+    { key: "audio", id: "10000000-0000-4000-8000-000000000008", name: "sciana_audio.jpg", mime: "image/jpeg", make: () => fetchAssetBuffer(DEMO_IMAGE_URLS.audio) },
     {
       key: "specPdf",
       id: "10000000-0000-4000-8000-000000000009",
@@ -172,19 +172,19 @@ export async function ensureDemoSeeded(): Promise<{ proposals: number; ideas: nu
 
     const planBody = [
       "Plan tygodnia",
-      "- [x] Przejrzeć notatkę [[Witaj w Splot]]\n- [ ] Wybrać lampkę na biurko w Pomysłach\n- [ ] Uporządkować archiwum #praca",
+      "- [x] Przejrzeć notatkę [[Witaj w Splot]]\n- [ ] Ocenić nowe pomysły od agenta\n- [ ] Uporządkować archiwum #praca",
     ].join("\n\n");
 
     const setupBody = [
       "Setup biurka",
-      "Jasny blat, jedno ciepłe źródło światła i porządek w kablach. #dom",
-      `![${assets.setup.name}](${assets.setup.src})`,
+      "Ciemny kąt, jedno ciepłe światło i stary Macintosh na honorowym miejscu. #dom",
+      `![${assets.mac.name}](${assets.mac.src})`,
     ].join("\n\n");
 
     const trashBody = "Stary szkic\n\nTa notatka leży w koszu i można ją przywrócić jednym kliknięciem.";
 
-    const gustBody = "Gust\n\nProste formy, naturalne materiały, stonowane kolory, zero dużych logo.";
-    const inspPhotoBody = `Jasny setup biurka\n\n![${assets.setup.name}](${assets.setup.src})`;
+    const gustBody = "Gust\n\nRetro sprzęt, nocne miasto, surowy beton i ciepłe pomarańczowe światło.";
+    const inspPhotoBody = `Macintosh Classic\n\n![${assets.mac.name}](${assets.mac.src})`;
     const inspLinkBody = "Czysta typografia i layout\n\n<https://linear.app>";
     const inspFileBody = `Katalog wymiarów\n\n[${assets.specPdf.name}](${assets.specPdf.src})`;
 
@@ -338,22 +338,22 @@ export async function ensureDemoSeeded(): Promise<{ proposals: number; ideas: nu
         action: "create",
         kind: "inspiration",
         folderName: null,
-        title: "Lampka z anodowanego aluminium",
+        title: "Lampa lawa w pomarańczu",
         before: "",
-        after: `Lampka z anodowanego aluminium\n\n![${assets.lampka.name}](${assets.lampka.src})`,
+        after: `Lampa lawa w pomarańczu\n\n![${assets.lawa.name}](${assets.lawa.src})`,
         createdAt: now - 8 * min,
         status: "pending",
       },
       {
         id: "demo-prop-3",
         tokenName: "asystent",
-        noteId: "demo-prop-note-coat",
+        noteId: "demo-prop-note-skyline",
         action: "create",
         kind: "inspiration",
         folderName: null,
-        title: "Lniana marynarka ecru",
+        title: "Nissan Skyline R32 nocą",
         before: "",
-        after: `Lniana marynarka ecru\n\n<https://example.com/linen-jacket>\n\nLekki fason dopasowany do notatki Gust.\n\n![${assets.marynarka.name}](${assets.marynarka.src})`,
+        after: `Nissan Skyline R32 nocą\n\n<https://example.com/skyline-r32>\n\nCzerwony lakier pod latarniami, pasuje do notatki Gust.\n\n![${assets.skyline.name}](${assets.skyline.src})`,
         createdAt: now - 12 * min,
         status: "pending",
       },
@@ -363,10 +363,10 @@ export async function ensureDemoSeeded(): Promise<{ proposals: number; ideas: nu
       {
         id: "demo-idea-1",
         category: "styl",
-        title: "Overshirt z grubej bawełny",
-        body: "Neutralny piaskowy odcień, dobrze łączy się z granatem i czernią.",
-        url: "https://example.com/overshirt",
-        images: [assets.overshirt.src],
+        title: "Low-topy w czerni i pomarańczu",
+        body: "Kontrastowe sneakersy pod ciemne spodnie i nocne wyjścia.",
+        url: "https://example.com/low-tops",
+        images: [assets.sneakers.src],
         source: "asystent",
         createdAt: now - 5 * min,
         rating: null,
@@ -377,10 +377,10 @@ export async function ensureDemoSeeded(): Promise<{ proposals: number; ideas: nu
       {
         id: "demo-idea-2",
         category: "moodboard",
-        title: "Moodboard: dąb, stal i matowa ceramika",
-        body: "Zestawienie materiałów pod nowy kąt do pracy.",
+        title: "Moodboard: beton, chrom i neon",
+        body: "Brutalizm z Mediolanu, detal klasycznego auta i Tokio po deszczu.",
         url: null,
-        images: [assets.stal.src, assets.dab.src, assets.ceramika.src],
+        images: [assets.beton.src, assets.chrom.src, assets.tokio.src],
         source: "asystent",
         createdAt: now - 12 * min,
         rating: null,
@@ -405,14 +405,14 @@ export async function ensureDemoSeeded(): Promise<{ proposals: number; ideas: nu
       {
         id: "demo-idea-4",
         category: "pokoj",
-        title: "Lampa biurkowa Artemide Tolomeo",
-        body: "Klasyczne ramię z aluminium, stabilna podstawa i ciepłe światło.",
-        url: "https://example.com/tolomeo",
-        images: [assets.tolomeo.src],
+        title: "Ściana audio z orzecha",
+        body: "Zabudowa na winyle, dwa gramofony i tuner na środku.",
+        url: "https://example.com/audio-wall",
+        images: [assets.audio.src],
         source: "asystent",
         createdAt: now - 35 * min,
         rating: "like",
-        reason: "Świetna forma, ciepła barwa",
+        reason: "Ciepłe drewno i porządek",
         ratedAt: now - 10 * min,
         promotedNoteId: null,
       },
