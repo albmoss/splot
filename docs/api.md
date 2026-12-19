@@ -47,7 +47,7 @@ Use `replace` or `append` instead of sending the whole `body`. With `body`, alwa
 - `Pomysły` (`ideas`), `Feed` (`feed`), and `Panele` (`panels`) can be disabled per token in Settings; calls to a disabled section return `403 out_of_scope`.
 - Notes tagged `#prywatne` are never visible.
 - Secrets (passwords, keys, card numbers, IBAN, PESEL) may appear as `⟦sekret-1a2b3c4d⟧`. Keep these placeholders unchanged when you edit; an unknown one gets `400 unknown_secret`.
-- Edits may need the owner's approval: then the answer is `202 {"proposal":{"id","status":"pending"}}` and nothing changes until they accept. `GET /proposals` lists yours with `title` and `status` (`pending`, `accepted`, `rejected`).
+- Note writes apply immediately by default. For `read_write` tokens, `approval: "edits"` queues changes to existing notes, including moves, pins and deletions. `"all"` also queues new notes. Pending requests appear in **Do zatwierdzenia**. The API returns `202 {"proposal":{"id","status":"pending"}}` and nothing changes until they accept. `GET /proposals` lists yours with `title` and `status` (`pending`, `accepted`, `rejected`).
 - Limit: 120 requests/min (`429`, `Retry-After`).
 
 ## Board (inspirations)
@@ -60,9 +60,9 @@ Keep what you learn about the owner's taste in the pinned inspiration titled `Gu
 
 ## Ideas (proactive suggestions)
 
-Use `Pomysły` (`/ideas`) for proactive suggestions matched to the owner's taste: outfits and items to buy, moodboards, project ideas, room and desk setups. Do not post unsolicited suggestions to `Inspiracje` (`/notes?kind=inspiration`), because Inspirations hold only items the owner chose or promoted.
+Write directly to the owner's notes with `/notes` by default. For inspiration cards, use `POST /notes` with `kind: "inspiration"`.
 
-`POST /ideas` writes straight to `Pomysły` and never queues into `Do akceptacji`, even when `approval` is enabled on the token.
+Use `/ideas` only when the owner wants a separate collection of suggestions. New standard tokens have this permission off by default. Existing tokens keep their settings. The owner can open the collection under **Ustawienia → Agenci AI → Otwórz pomysły**. Idea submissions bypass note approval.
 
 Allowed `category` values: `styl` (outfits and shopping), `moodboard`, `projekty`, `pokoj` (room and desk), `inne`.
 

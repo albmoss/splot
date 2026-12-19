@@ -27,16 +27,16 @@ const SCOPES: { value: TokenScope; label: string }[] = [
 ];
 
 const APPROVALS: { value: ApprovalMode; label: string }[] = [
-  { value: "none", label: "Bez" },
-  { value: "edits", label: "Edycje" },
-  { value: "all", label: "Wszystko" },
+  { value: "none", label: "Od razu" },
+  { value: "edits", label: "Pytaj przy edycji" },
+  { value: "all", label: "Zawsze pytaj" },
 ];
 
 const NEW_TOKEN: TokenSettings = {
   scope: "read_write",
   folders: null,
   board: true,
-  ideas: true,
+  ideas: false,
   feed: true,
   panels: true,
   approval: "none",
@@ -101,7 +101,7 @@ function AccessFields({
       </div>
       {value.scope === "full" ? (
         <div className="settings-row settings-full-summary">
-          <span>Wszystkie foldery, notatki, Inspiracje, Pomysły, Feed, Panele · bez akceptacji</span>
+          <span>Wszystkie foldery i funkcje · zapis od razu</span>
         </div>
       ) : (
         <>
@@ -138,10 +138,21 @@ function AccessFields({
             <input type="checkbox" {...{ switch: "" }} checked={value.panels} onChange={(e) => onChange({ ...value, panels: e.target.checked })} />
           </label>
           {value.scope === "read_write" && (
-            <div className="settings-row access-approval">
-              <span>Akceptacja</span>
-              <Segmented label="Akceptacja" options={APPROVALS} value={value.approval} onChange={(approval) => onChange({ ...value, approval })} />
-            </div>
+            <label className="settings-row settings-picker">
+              <span>Zapis notatek</span>
+              <span className="settings-select-field">
+                <span className="narrow-only" aria-hidden="true">{APPROVALS.find((option) => option.value === value.approval)?.label}</span>
+                <select
+                  className="settings-select"
+                  aria-label="Zapis notatek"
+                  value={value.approval}
+                  onChange={(e) => onChange({ ...value, approval: e.target.value as ApprovalMode })}
+                >
+                  {APPROVALS.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
+                </select>
+                <ChevronIcon />
+              </span>
+            </label>
           )}
         </>
       )}
@@ -159,7 +170,6 @@ function tokenSummary(t: ApiTokenInfo, folders: FolderOption[]): string {
     parts.push(names.length === 0 ? "bez folderów" : names.length === 1 ? names[0] : plural(names.length, "folder", "foldery", "folderów"));
   }
   if (!t.board) parts.push("bez inspiracji");
-  if (!t.ideas) parts.push("bez pomysłów");
   if (!t.feed) parts.push("bez feedu");
   if (!t.panels) parts.push("bez paneli");
   if (t.scope === "read_write" && t.approval !== "none") parts.push(t.approval === "all" ? "wszystko do akceptacji" : "edycje do akceptacji");
@@ -255,7 +265,7 @@ function AppearanceSettings({ wide }: { wide: boolean }) {
   );
 }
 
-export function SettingsDialog({ open, wide, onClose, onLogout }: { open: boolean; wide: boolean; onClose: () => void; onLogout: () => void }) {
+export function SettingsDialog({ open, wide, onClose, onLogout, onIdeas }: { onIdeas: () => void; open: boolean; wide: boolean; onClose: () => void; onLogout: () => void }) {
   const status = useSyncStatus();
   const update = usePwaUpdate();
   const [tab, setTab] = useState<Tab>("general");
@@ -654,6 +664,9 @@ export function SettingsDialog({ open, wide, onClose, onLogout }: { open: boolea
                 ) : (
                   wide && !creating && tokens !== null && <p className="settings-empty">Brak aktywnych tokenów</p>
                 )}
+                <div className="settings-card">
+                  <button type="button" className="settings-action" onClick={onIdeas}>Otwórz pomysły</button>
+                </div>
               </section>
             )}
 

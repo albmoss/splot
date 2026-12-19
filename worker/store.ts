@@ -1718,6 +1718,12 @@ export class Store {
         title: noteTitle(after ?? row.base_body),
         before: row.base_body,
         after,
+        changes: existing ? {
+          pinned: payload.pinned !== undefined && payload.pinned !== Boolean(existing.pinned) ? payload.pinned : undefined,
+          restored: payload.deleted === false && existing.deleted_at !== null,
+          moved: payload.folderId !== undefined && fid !== existing.folder_id,
+          kind: kind !== existing.kind ? kind : undefined,
+        } : undefined,
         createdAt: row.created_at,
         status: row.status,
       };

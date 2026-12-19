@@ -15,7 +15,7 @@ import { clipboardFiles, FileTooLargeError, filesToMarkdown } from "../lib/files
 import { createFolder, deleteFolder, moveToFolder, renameFolder } from "../lib/folders.ts";
 import { plural, statusText } from "../lib/format.ts";
 import { change, createNote, discardIfEmpty, flushDraft, moveToTrash, restoreFromTrash, setPinned, setPrivate } from "../lib/notes.ts";
-import { sync, usePendingProposals, useSyncStatus, useUnratedIdeas } from "../lib/sync.ts";
+import { sync, usePendingProposals, useSyncStatus } from "../lib/sync.ts";
 import { trace, traceState } from "../lib/trace.ts";
 import { AddInspiration } from "./AddInspiration.tsx";
 import { Board } from "./Board.tsx";
@@ -105,7 +105,6 @@ function Workspace() {
   const sidebar = useMediaQuery(SIDEBAR_QUERY);
   const status = useSyncStatus();
   const proposals = usePendingProposals();
-  const ideasCount = useUnratedIdeas();
   const all = useLiveQuery(() => db.notes.toArray(), [], [] as LocalNote[]);
   const folderRows = useLiveQuery(() => db.folders.toArray(), [], [] as LocalFolder[]);
   const [scope, setScope] = useState<Scope>(() => {
@@ -869,7 +868,6 @@ function Workspace() {
       defaultCount={counts.byFolder.get(null) ?? 0}
       trashCount={counts.trash}
       boardCount={counts.board}
-      ideasCount={ideasCount}
       proposals={proposals}
       tags={tags}
       onOpen={openScope}
@@ -1061,7 +1059,16 @@ function Workspace() {
           open(id);
         }}
       />
-      <SettingsDialog open={settingsOpen} wide={wide} onClose={() => setSettingsOpen(false)} onLogout={IS_DEMO ? () => void resetDemo() : logout} />
+      <SettingsDialog
+        open={settingsOpen}
+        wide={wide}
+        onClose={() => setSettingsOpen(false)}
+        onIdeas={() => {
+          setSettingsOpen(false);
+          openScope({ kind: "ideas" });
+        }}
+        onLogout={IS_DEMO ? () => void resetDemo() : logout}
+      />
       <MoveDialog
         open={moveFor !== null}
         folders={folders}

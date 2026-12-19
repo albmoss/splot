@@ -81,6 +81,42 @@ function makeHarness(tokens: Map<string, ApiTokenInfo>) {
   return { store, req, broadcasts: () => broadcasts, previewFileId };
 }
 
+test("note approval covers metadata changes and direct tokens still write immediately", async () => {
+  const token: ApiTokenInfo = {
+    id: "agent", name: "editor", scope: "read_write", folders: null, board: true,
+    ideas: false, feed: true, panels: true, approval: "edits", createdAt: 1, lastUsedAt: null,
+  };
+  const { store, req } = makeHarness(new Map([
+    ["review", token], ["direct", { ...token, id: "direct", approval: "none" as const }],
+  ]));
+  const id = "11111111-1111-4111-8111-111111111111";
+  store.createNote("Zakupy", false, null, "note", "user", 1, id);
+  const patch = (key: string, body: object) => req(`/notes/${id}`, key, { method: "PATCH", body: JSON.stringify(body) });
+  assert.equal((await patch("review", { pinned: true })).status, 202);
+  const [proposal] = store.pendingProposals();
+  assert.equal(proposal.changes?.pinned, true);
+  assert.equal(store.getNote(id)?.pinned, false);
+  store.decideProposal(proposal.id, true, Date.now());
+  assert.equal(store.getNote(id)?.pinned, true);
+  assert.equal((await patch("review", { kind: "list" })).status, 202);
+  const [conversion] = store.pendingProposals();
+  assert.equal(conversion.changes?.kind, "list");
+  store.decideProposal(conversion.id, false, Date.now());
+  assert.equal(store.getNote(id)?.kind, "note");
+  const folder = store.createFolder("Dom", Date.now(), "22222222-2222-4222-8222-222222222222");
+  assert.equal((await patch("review", { folder: folder.id })).status, 202);
+  const [move] = store.pendingProposals();
+  assert.equal(move.changes?.moved, true);
+  assert.equal(move.folderName, "Dom");
+  assert.equal(store.getNote(id)?.folderId, null);
+  store.decideProposal(move.id, true, Date.now());
+  assert.equal(store.getNote(id)?.folderId, folder.id);
+  assert.equal((await req("/notes", "review", { method: "POST", body: JSON.stringify({ body: "Nowa" }) })).status, 201);
+  assert.equal((await patch("direct", { pinned: false })).status, 200);
+  assert.equal(store.getNote(id)?.pinned, false);
+  assert.equal(store.pendingProposalCount(), 0);
+});
+
 test("POST /ideas bypasses proposal approval, keeps existing /notes compatible, and reads owner ratings", async () => {
   const t0 = 1_700_000_000_000;
   const fullToken: ApiTokenInfo = {

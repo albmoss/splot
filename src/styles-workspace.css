@@ -484,6 +484,15 @@
   margin-block-start: 24px;
 }
 
+.folder-pane .spaces-group > :only-child {
+  grid-column: 1 / -1;
+}
+
+.folder-pane .review-shortcut .space-label {
+  white-space: normal;
+  line-height: 1.15;
+}
+
 .folder-pane .spaces-group > button {
   position: relative;
   overflow: hidden;
@@ -514,15 +523,15 @@
   transform: rotate(36deg);
 }
 
-.folder-pane .spaces-group .ideas-shortcut::before,
-.folder-pane .spaces-group .ideas-shortcut::after {
+.folder-pane .spaces-group .review-shortcut::before,
+.folder-pane .spaces-group .review-shortcut::after {
   border-radius: 50%;
   inline-size: 82px;
   block-size: 82px;
   inset: auto -30px -39px auto;
 }
 
-.folder-pane .spaces-group .ideas-shortcut::after {
+.folder-pane .spaces-group .review-shortcut::after {
   inline-size: 60px;
   block-size: 60px;
   inset: auto -20px -29px auto;
@@ -550,7 +559,7 @@
   block-size: 23px;
 }
 
-.folder-pane .spaces-group :is(.board-shortcut-count, .ideas-shortcut-count) {
+.folder-pane .spaces-group :is(.board-shortcut-count, .review-shortcut-count) {
   position: absolute;
   inset: 10px 11px auto auto;
   min-inline-size: 0;

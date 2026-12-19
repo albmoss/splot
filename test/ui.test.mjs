@@ -583,10 +583,11 @@ def check_desktop_new_features(page, browser_name):
     }""", {"propTitle": prop_title, "ideaTitle": idea_title})
 
     page.click('.folder-reveal')
-    page.wait_for_selector('.folder-row:has-text("Do akceptacji")', timeout=5000)
-    assert page.locator('.ideas-shortcut-count').inner_text().strip() == "1", f"{browser_name}: expected 1 unrated idea"
+    page.wait_for_selector('.review-shortcut', timeout=5000)
+    assert page.locator('.review-shortcut-count').inner_text().strip() == "1"
+    assert not page.locator('.folder-pane .ideas-shortcut').count()
 
-    page.locator('.folder-row:has-text("Do akceptacji")').click()
+    page.locator('.review-shortcut').click()
     page.wait_for_selector('.proposals-pane .proposal-card', timeout=5000)
     page.wait_for_function("() => { const img = document.querySelector('.proposal-card .proposal-media img'); return Boolean(img && img.complete && img.naturalWidth > 0); }")
     page.click('.proposal-card .proposal-accept')
@@ -598,7 +599,10 @@ def check_desktop_new_features(page, browser_name):
     page.wait_for_selector(f'.board-grid .tile:has-text("{prop_title}")', timeout=5000)
     assert page.locator(f'.board-grid .tile:has-text("{idea_title}")').count() == 0, f"{browser_name}: idea leaked into Inspiracje"
 
-    page.click('.ideas-shortcut')
+    page.wait_for_selector('.review-shortcut', state="detached", timeout=5000)
+    open_settings(page)
+    page.click('.settings-tab:has-text("Agenci AI")')
+    page.click('button:has-text("Otwórz pomysły")')
     page.wait_for_selector(f'.ideas-pane .idea-card:has-text("{idea_title}")', timeout=5000)
     page.wait_for_function("() => { const img = document.querySelector('.idea-card img'); return Boolean(img && img.complete && img.naturalWidth > 0); }")
     page.click('.idea-card .idea-rate-btn[data-choice="like"]')
@@ -826,6 +830,11 @@ def run_engine(browser_name):
         page.wait_for_selector('.settings-new-token', timeout=5000)
         page.click('.settings-new-token')
         page.wait_for_selector('.settings-token-form .settings-input', timeout=5000)
+        form = page.locator('.settings-token-form')
+        assert form.get_by_label("Zapis notatek").input_value() == "none"
+        assert not form.get_by_label("Pomysły").is_checked()
+        form.get_by_label("Zapis notatek").select_option("all")
+        assert form.get_by_label("Zapis notatek").input_value() == "all"
         page.click('.settings-tab:has-text("Ogólne")')
         assert page.locator('.modal-settings .settings-action', has_text="Zapisuj gesty").count() == 0, f"{browser_name}: trace should start hidden"
         for _ in range(5):

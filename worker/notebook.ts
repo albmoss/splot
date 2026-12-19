@@ -464,7 +464,7 @@ export class Notebook extends DurableObject<Env> {
         {
           folders: access.folders ?? null,
           board: access.board ?? true,
-          ideas: access.ideas ?? true,
+          ideas: access.ideas ?? false,
           feed: access.feed ?? true,
           panels: access.panels ?? true,
         },

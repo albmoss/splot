@@ -717,49 +717,27 @@ export async function ensureDemoSeeded(): Promise<{ proposals: number; ideas: nu
         folderId: null,
         kind: "inspiration",
       },
+      ...[assets.lawa, assets.skyline].map((image, index) => {
+        const createdAt = now - (8 + index * 4) * min;
+        const title = index === 0 ? "Lampa lawa w pomarańczu" : "Nissan Skyline R32 nocą";
+        return {
+          id: `demo-insp-${image.id}`,
+          body: `${title}\n\n![${image.name}](${image.src})`,
+          pinned: false,
+          tags: [],
+          createdAt,
+          editedAt: createdAt,
+          updatedAt: createdAt,
+          deletedAt: null,
+          rev: 41 + index,
+          updatedBy: "asystent",
+          folderId: null,
+          kind: "inspiration" as const,
+        };
+      }),
     ];
 
-    const proposals: Proposal[] = [
-      {
-        id: "demo-prop-1",
-        tokenName: "asystent",
-        noteId: "demo-note-shopping",
-        action: "update",
-        kind: "list",
-        folderName: null,
-        title: "Zakupy do domu",
-        before: shoppingBody,
-        after: `${shoppingBody}\n- [ ] filtr do dzbanka`,
-        createdAt: now - 6 * min,
-        status: "pending",
-      },
-      {
-        id: "demo-prop-2",
-        tokenName: "asystent",
-        noteId: "demo-prop-note-lamp",
-        action: "create",
-        kind: "inspiration",
-        folderName: null,
-        title: "Lampa lawa w pomarańczu",
-        before: "",
-        after: `Lampa lawa w pomarańczu\n\n![${assets.lawa.name}](${assets.lawa.src})`,
-        createdAt: now - 8 * min,
-        status: "pending",
-      },
-      {
-        id: "demo-prop-3",
-        tokenName: "asystent",
-        noteId: "demo-prop-note-skyline",
-        action: "create",
-        kind: "inspiration",
-        folderName: null,
-        title: "Nissan Skyline R32 nocą",
-        before: "",
-        after: `Nissan Skyline R32 nocą\n\n<https://example.com/skyline-r32>\n\nCzerwony lakier pod latarniami, pasuje do notatki Gust.\n\n![${assets.skyline.name}](${assets.skyline.src})`,
-        createdAt: now - 12 * min,
-        status: "pending",
-      },
-    ];
+    const proposals: Proposal[] = [];
 
     const ideas: Idea[] = [
       {

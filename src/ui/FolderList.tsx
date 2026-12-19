@@ -7,7 +7,6 @@ import {
   ChevronIcon,
   FolderIcon,
   FolderPlusIcon,
-  IdeaIcon,
   InboxIcon,
   RenameIcon,
   SettingsIcon,
@@ -35,7 +34,6 @@ interface FolderListProps {
   defaultCount: number;
   trashCount: number;
   boardCount: number;
-  ideasCount: number;
   proposals: number;
   tags: string[];
   onOpen: (scope: Scope) => void;
@@ -52,7 +50,7 @@ interface RowProps {
   name: string;
   count?: number;
   current: boolean;
-  tone?: "trash" | "review";
+  tone?: "trash";
   dropTarget?: boolean;
   onDragOver?: (event: DragEvent<HTMLElement>) => void;
   onDragLeave?: (event: DragEvent<HTMLElement>) => void;
@@ -215,21 +213,6 @@ export function FolderList(props: FolderListProps) {
         </header>
 
         <div className="folder-groups">
-          {(props.proposals > 0 || is({ kind: "proposals" })) && (
-            <section className="group">
-              <ul className="card folder-card">
-                <FolderRow
-                  icon={<InboxIcon />}
-                  name="Do akceptacji"
-                  count={props.proposals || undefined}
-                  tone="review"
-                  current={is({ kind: "proposals" })}
-                  onClick={() => props.onOpen({ kind: "proposals" })}
-                />
-              </ul>
-            </section>
-          )}
-
           <section className="group treemap-group">
             {folders.length > 0 && (
               <button
@@ -270,19 +253,18 @@ export function FolderList(props: FolderListProps) {
               <span className="space-label">Inspiracje</span>
               <span className="board-shortcut-count">{props.boardCount}</span>
             </button>
-            <button
-              type="button"
-              className="ideas-shortcut"
-              aria-label={props.ideasCount > 0 ? `Pomysły, nowe: ${props.ideasCount}` : "Pomysły"}
-              aria-current={is({ kind: "ideas" }) || undefined}
-              onClick={() => props.onOpen({ kind: "ideas" })}
-            >
-              <span className="space-icon space-icon-ideas">
-                <IdeaIcon />
-              </span>
-              <span className="space-label">Pomysły</span>
-              {props.ideasCount > 0 && <span className="ideas-shortcut-count">{props.ideasCount}</span>}
-            </button>
+            {props.proposals > 0 && (
+              <button
+                type="button"
+                className="review-shortcut"
+                aria-current={is({ kind: "proposals" }) || undefined}
+                onClick={() => props.onOpen({ kind: "proposals" })}
+              >
+                <span className="space-icon"><InboxIcon /></span>
+                <span className="space-label">Do zatwierdzenia</span>
+                <span className="review-shortcut-count">{props.proposals}</span>
+              </button>
+            )}
           </section>
 
           {props.tags.length > 0 && (

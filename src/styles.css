@@ -1234,7 +1234,7 @@ textarea {
 }
 
 .board-shortcut,
-.ideas-shortcut {
+.review-shortcut {
   display: flex;
   align-items: center;
   gap: 10px;
@@ -1270,11 +1270,6 @@ textarea {
   color: light-dark(#7c4a99, #c9a3e2);
 }
 
-.space-icon-ideas {
-  background: color-mix(in srgb, var(--ideas) 13%, transparent);
-  color: light-dark(#1f6f68, #78c9bf);
-}
-
 .space-label {
   flex: 1;
   min-inline-size: 0;
@@ -1284,7 +1279,7 @@ textarea {
 }
 
 .board-shortcut-count,
-.ideas-shortcut-count {
+.review-shortcut-count {
   margin-inline-start: auto;
   color: var(--muted);
   font: var(--text-footnote);
@@ -1292,24 +1287,24 @@ textarea {
 }
 
 .board-shortcut:active,
-.ideas-shortcut:active {
+.review-shortcut:active {
   background: var(--pressed);
 }
 
 .board-shortcut[aria-current="true"],
-.ideas-shortcut[aria-current="true"] {
+.review-shortcut[aria-current="true"] {
   background: var(--folder-selection, var(--fill));
   font-weight: 600;
 }
 
 @media (hover: hover) and (pointer: fine) {
   .board-shortcut:hover,
-  .ideas-shortcut:hover {
+  .review-shortcut:hover {
     background: var(--pressed);
   }
 
   .board-shortcut[aria-current="true"]:hover,
-  .ideas-shortcut[aria-current="true"]:hover {
+  .review-shortcut[aria-current="true"]:hover {
     background: var(--folder-selection, var(--fill));
   }
 }
@@ -1328,11 +1323,6 @@ textarea {
 [data-tone="trash"] .folder-icon {
   background: color-mix(in srgb, #8e8e93 22%, transparent);
   color: light-dark(#636366, #aeaeb2);
-}
-
-[data-tone="review"] .folder-icon {
-  background: color-mix(in srgb, #ff9f0a 22%, transparent);
-  color: light-dark(#c93400, #ff9f0a);
 }
 
 .folder-name {
@@ -1434,11 +1424,6 @@ textarea {
   block-size: 18px;
 }
 
-[data-tone="review"] .folder-count {
-  color: light-dark(#c93400, #ff9f0a);
-  font-weight: 600;
-}
-
 .folder-pane .toolbar-actions .icon-button:not(.done-button),
 .folder-pane .toolbar-actions .text-button,
 .format-bar > .icon-button:not([aria-pressed="true"]):not([aria-expanded="true"]),
@@ -1499,7 +1484,7 @@ textarea {
   margin-block-start: 12px;
 }
 
-.folder-view :is(.folder-row, .board-shortcut, .ideas-shortcut) {
+.folder-view :is(.folder-row, .board-shortcut, .review-shortcut) {
   gap: 10px;
   min-block-size: 38px;
   padding-inline: var(--rail-inset);
@@ -1507,7 +1492,7 @@ textarea {
   border-radius: 10px;
 }
 
-.folder-view :is(.folder-count, .board-shortcut-count, .ideas-shortcut-count) {
+.folder-view :is(.folder-count, .board-shortcut-count, .review-shortcut-count) {
   min-inline-size: var(--rail-slot);
   padding-inline: 4px;
   text-align: center;
@@ -1515,11 +1500,11 @@ textarea {
   font-variant-numeric: tabular-nums;
 }
 
-.folder-view :is(.board-shortcut, .ideas-shortcut)[aria-current="true"] {
+.folder-view :is(.board-shortcut, .review-shortcut)[aria-current="true"] {
   background: var(--folder-selection, var(--fill));
 }
 
-.folder-view :is(.board-shortcut, .ideas-shortcut)[aria-current="true"] :is(.board-shortcut-count, .ideas-shortcut-count) {
+.folder-view :is(.board-shortcut, .review-shortcut)[aria-current="true"] :is(.board-shortcut-count, .review-shortcut-count) {
   color: light-dark(#24496f, #deecff);
 }
 

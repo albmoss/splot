@@ -371,7 +371,12 @@ export function agentApi<E extends AgentEnv = AgentEnv>(deps: AgentDeps<E>) {
   const update = (c: Context<E>, note: NoteRecord, patch: NotePatch, warnings: string[]) => {
     const token = tok(c);
     const bodyChanged = patch.body !== undefined && patch.body !== note.body;
-    if (token.approval !== "none" && (bodyChanged || (patch.deleted === true && note.deletedAt === null))) {
+    const metadataChanged =
+      (patch.pinned !== undefined && patch.pinned !== note.pinned) ||
+      (patch.deleted !== undefined && patch.deleted !== (note.deletedAt !== null)) ||
+      (patch.kind !== undefined && patch.kind !== note.kind) ||
+      (patch.folderId !== undefined && patch.folderId !== note.folderId);
+    if (token.approval !== "none" && (bodyChanged || metadataChanged)) {
       const payload: ProposalPayload = { ...patch, body: bodyChanged ? patch.body : undefined };
       const action = patch.deleted === true && !bodyChanged ? "delete" : "update";
       const proposal = store().addProposal(token, note.id, action, payload, { body: note.body, rev: note.rev }, Date.now(), crypto.randomUUID());

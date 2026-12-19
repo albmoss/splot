@@ -61,6 +61,10 @@ function DiffBlock({ before, after }: { before: string; after: string }) {
   );
 }
 
+const kindNames: Record<NoteKind, string> = {
+  note: "Notatka", list: "Lista", inspiration: "Inspiracja", feed: "Feed", panels: "Panele", gallery: "Galeria",
+};
+
 function destinationLabel(kind: NoteKind, folderName: string | null): string {
   if (kind === "inspiration") return "Inspiracja";
   if (kind === "list") return folderName ? `Lista · ${folderName}` : "Lista";
@@ -140,7 +144,7 @@ export function ProposalsView({ backLabel, onBack, onToast }: ProposalsViewProps
       if (nextActive) setActiveId(nextActive);
       try {
         await api.decide(id, accept);
-        onToast(accept ? "Zaakceptowano" : "Odrzucono");
+        onToast(accept ? "Zatwierdzono" : "Odrzucono");
       } catch {
         setError("Nie udało się zapisać decyzji");
         load();
@@ -179,7 +183,7 @@ export function ProposalsView({ backLabel, onBack, onToast }: ProposalsViewProps
       setError("Nie wszystkie zmiany dało się zastosować");
       load();
     } else {
-      onToast(accept ? "Zaakceptowano wszystkie" : "Odrzucono wszystkie");
+      onToast(accept ? "Zatwierdzono wszystkie" : "Odrzucono wszystkie");
     }
     sync.schedule(0);
   };
@@ -229,7 +233,7 @@ export function ProposalsView({ backLabel, onBack, onToast }: ProposalsViewProps
                 <span>{backLabel}</span>
               </button>
             )}
-            <h1 className="large-title">Do akceptacji</h1>
+            <h1 className="large-title">Do zatwierdzenia</h1>
             {proposals !== null && proposals.length > 0 && <span className="view-count-pill">{proposals.length}</span>}
             <div className="toolbar-actions proposals-toolbar-actions">
               {filtered.length > 1 && (
@@ -240,7 +244,7 @@ export function ProposalsView({ backLabel, onBack, onToast }: ProposalsViewProps
                   onClick={() => void decideAll(filtered, true)}
                 >
                   <CheckIcon />
-                  <span>Akceptuj wszystkie</span>
+                  <span>Zatwierdź wszystkie</span>
                 </button>
               )}
             </div>
@@ -277,7 +281,15 @@ export function ProposalsView({ backLabel, onBack, onToast }: ProposalsViewProps
         {filtered.length > 0 && (
           <ul className="proposals-grid">
             {filtered.map((p) => {
-              const showDiff = diffMode[p.id] ?? p.action === "update";
+              const hasDiff = p.action !== "delete" && p.before !== p.after;
+              const showDiff = hasDiff && (diffMode[p.id] ?? p.action === "update");
+              const changes = p.changes;
+              const details = [
+                changes?.restored && "Przywróć z kosza",
+                changes?.moved && `Przenieś do ${p.folderName ?? "Notatki"}`,
+                changes?.kind && `Zmień typ na „${kindNames[changes.kind]}”`,
+                changes?.pinned !== undefined && (changes.pinned ? "Przypnij" : "Odepnij"),
+              ].filter(Boolean);
               const afterText = p.after ?? "";
               const preview = tileOf(afterText);
               const lines = p.action === "delete" ? plainLines(p.before, 4) : preview.lines;
@@ -304,7 +316,7 @@ export function ProposalsView({ backLabel, onBack, onToast }: ProposalsViewProps
                         {ACTION_LABELS[p.action]}
                       </span>
                     </div>
-                    {p.action !== "delete" && (
+                    {hasDiff && (
                       <button
                         type="button"
                         className="proposal-mode-toggle"
@@ -313,7 +325,7 @@ export function ProposalsView({ backLabel, onBack, onToast }: ProposalsViewProps
                           setDiffMode((prev) => ({ ...prev, [p.id]: !showDiff }));
                         }}
                       >
-                        {showDiff ? "Podgląd" : "Diff"}
+                        {showDiff ? "Podgląd" : "Zmiany"}
                       </button>
                     )}
                   </div>
@@ -322,6 +334,7 @@ export function ProposalsView({ backLabel, onBack, onToast }: ProposalsViewProps
                     {p.tokenName} · {rowDate(p.createdAt)}
                   </div>
 
+                  {details.length > 0 && <div className="proposal-meta">{details.join(" · ")}</div>}
                   {preview.images.length > 0 && (
                     <div className="proposal-media" data-count={Math.min(preview.images.length, 4)}>
                       {preview.images.slice(0, 4).map((src, i) => (
@@ -330,7 +343,7 @@ export function ProposalsView({ backLabel, onBack, onToast }: ProposalsViewProps
                     </div>
                   )}
 
-                  {showDiff && p.action !== "delete" ? (
+                  {showDiff ? (
                     <>
                       <div className="proposal-title">{p.title || "Bez tytułu"}</div>
                       <DiffBlock before={p.before} after={afterText} />
@@ -387,7 +400,7 @@ export function ProposalsView({ backLabel, onBack, onToast }: ProposalsViewProps
                       }}
                     >
                       <CheckIcon />
-                      <span>Akceptuj</span>
+                      <span>Zatwierdź</span>
                     </button>
                   </div>
                 </li>

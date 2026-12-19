@@ -129,6 +129,7 @@ export interface Proposal {
   title: string;
   before: string;
   after: string | null;
+  changes?: { pinned?: boolean; restored?: boolean; moved?: boolean; kind?: NoteKind };
   createdAt: number;
   status: ProposalStatus;
 }
