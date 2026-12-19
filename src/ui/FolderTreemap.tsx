@@ -28,117 +28,29 @@ interface TreemapTile {
   areaPct: number;
 }
 
-interface WeightedNode {
-  folder: TreemapFolder;
-  tone: number;
-  order: number;
-  weight: number;
-  area: number;
-}
-
-function worstAspect(areas: number[], side: number): number {
-  if (!areas.length || side <= 0) return Infinity;
-  let sum = 0;
-  let min = Infinity;
-  let max = 0;
-  for (const a of areas) {
-    sum += a;
-    if (a < min) min = a;
-    if (a > max) max = a;
-  }
-  if (sum <= 0 || min <= 0) return Infinity;
-  const s2 = side * side;
-  const sum2 = sum * sum;
-  return Math.max((s2 * max) / sum2, sum2 / (s2 * min));
-}
-
-function squarify(folders: TreemapFolder[], boxW: number, boxH: number): TreemapTile[] {
-  if (!folders.length) return [];
-  const totalArea = boxW * boxH;
-  const raw = folders.map((folder, index) => ({
-    folder,
-    tone: index % 6,
-    order: index,
-    weight: Math.pow(Math.max(0, folder.count) + 4, 0.62),
-    area: 0,
-  }));
-  const totalWeight = raw.reduce((acc, item) => acc + item.weight, 0) || 1;
-  const nodes: WeightedNode[] = raw
-    .map((item) => ({ ...item, area: (item.weight / totalWeight) * totalArea }))
-    .sort((a, b) => b.area - a.area || a.order - b.order);
-
+function mobileMap(folders: TreemapFolder[]) {
+  const sorted = folders.map((folder, tone) => ({ folder, tone: tone % 6 }))
+    .sort((a, b) => b.folder.count - a.folder.count);
+  const max = Math.max(1, sorted[0]?.folder.count ?? 0);
   const tiles: TreemapTile[] = [];
-  let x = 0;
-  let y = 0;
-  let w = boxW;
-  let h = boxH;
-  let i = 0;
-
-  while (i < nodes.length) {
-    const side = Math.min(w, h);
-    const row: WeightedNode[] = [nodes[i]!];
-    const rowAreas: number[] = [nodes[i]!.area];
-    let currentWorst = worstAspect(rowAreas, side);
-    i++;
-
-    while (i < nodes.length) {
-      const candidate = nodes[i]!;
-      const nextWorst = worstAspect([...rowAreas, candidate.area], side);
-      if (nextWorst <= currentWorst) {
-        row.push(candidate);
-        rowAreas.push(candidate.area);
-        currentWorst = nextWorst;
-        i++;
-      } else {
-        break;
-      }
-    }
-
-    const rowSum = rowAreas.reduce((acc, a) => acc + a, 0);
-    if (w >= h) {
-      const stripW = h > 0 ? Math.min(w, rowSum / h) : 0;
-      let curY = y;
-      for (let idx = 0; idx < row.length; idx++) {
-        const node = row[idx]!;
-        const isLast = idx === row.length - 1;
-        const itemH = isLast ? Math.max(0, y + h - curY) : stripW > 0 ? node.area / stripW : 0;
-        tiles.push({
-          folder: node.folder,
-          tone: node.tone,
-          left: (x / boxW) * 100,
-          top: (curY / boxH) * 100,
-          width: (stripW / boxW) * 100,
-          height: (itemH / boxH) * 100,
-          areaPct: (node.area / totalArea) * 100,
-        });
-        curY += itemH;
-      }
-      x += stripW;
-      w = Math.max(0, w - stripW);
-    } else {
-      const stripH = w > 0 ? Math.min(h, rowSum / w) : 0;
-      let curX = x;
-      for (let idx = 0; idx < row.length; idx++) {
-        const node = row[idx]!;
-        const isLast = idx === row.length - 1;
-        const itemW = isLast ? Math.max(0, x + w - curX) : stripH > 0 ? node.area / stripH : 0;
-        tiles.push({
-          folder: node.folder,
-          tone: node.tone,
-          left: (curX / boxW) * 100,
-          top: (y / boxH) * 100,
-          width: (itemW / boxW) * 100,
-          height: (stripH / boxH) * 100,
-          areaPct: (node.area / totalArea) * 100,
-        });
-        curX += itemW;
-      }
-      y += stripH;
-      h = Math.max(0, h - stripH);
-    }
+  let height = 0;
+  for (let i = 0; i < sorted.length;) {
+    const lead = i === 0;
+    const row = sorted.slice(i, i + (lead ? 1 : 2));
+    const size = lead ? 128 : row.length === 1 ? 64 : 90 + 28 * Math.sqrt(row[0].folder.count / max);
+    const width = row.length === 1 ? 100 : 50 + 7 * (row[0].folder.count - row[1].folder.count) / max;
+    row.forEach(({ folder, tone }, index) => {
+      tiles.push({ folder, tone, left: index ? width : 0, width: index ? 100 - width : width,
+        top: height, height: size, areaPct: lead ? 30 : 15 });
+    });
+    height += size;
+    i += row.length;
   }
-
-  return tiles;
+  for (const tile of tiles) {
+    tile.top *= 100 / height;
+    tile.height *= 100 / height;
+  }
+  return { tiles, height };
 }
 
 function sidebarMap(folders: TreemapFolder[]) {
@@ -202,8 +114,7 @@ function sidebarMap(folders: TreemapFolder[]) {
 export function FolderTreemap({ folders, editing, sidebar }: { folders: TreemapFolder[]; editing?: boolean; sidebar: boolean }) {
   const { tiles, height } = useMemo(() => {
     if (sidebar) return sidebarMap(folders);
-    const height = folders.length <= 3 ? 230 : folders.length <= 6 ? 284 : 332;
-    return { tiles: squarify(folders, 240, height), height };
+    return mobileMap(folders);
   }, [folders, sidebar]);
 
   return (
@@ -212,7 +123,7 @@ export function FolderTreemap({ folders, editing, sidebar }: { folders: TreemapF
         const { folder } = tile;
         const pxH = (tile.height / 100) * height;
         const size = tile.areaPct > 22 ? "lg" : tile.areaPct < 10 ? "sm" : "md";
-        const compact = pxH < (sidebar ? 61 : 56);
+        const compact = pxH < (sidebar ? 61 : 70);
         return (
           <div
             key={folder.id ?? "__default__"}

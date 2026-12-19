@@ -4,7 +4,7 @@ import { TaskItem, TaskList } from "@tiptap/extension-list";
 import { TableCell, TableHeader, TableKit } from "@tiptap/extension-table";
 import { Placeholder } from "@tiptap/extensions";
 import { Markdown } from "@tiptap/markdown";
-import { Plugin, PluginKey, TextSelection } from "@tiptap/pm/state";
+import { Plugin, PluginKey, TextSelection, type Transaction } from "@tiptap/pm/state";
 import { Decoration, DecorationSet, type EditorView } from "@tiptap/pm/view";
 import type { Node as PMNode } from "@tiptap/pm/model";
 import StarterKit from "@tiptap/starter-kit";
@@ -13,10 +13,27 @@ import { keepLinksUnescaped, LINK_RE } from "../../shared/links.ts";
 import { TAG_RE } from "../../shared/text.ts";
 import type { NoteKind } from "../../shared/types.ts";
 import { cachedFileUrl, fileId, resolveFileUrl } from "../lib/files.ts";
+import { moveCheckedEnabled } from "../lib/prefs.ts";
 
-export const TASK_TOGGLE = "taskToggle";
+function sortTasks(tr: Transaction, start: number) {
+  const list = tr.doc.resolve(start).parent;
+  const items = [...list.content.content].sort((a, b) => Number(a.attrs.checked) - Number(b.attrs.checked));
+  if (items.some((child, i) => child !== list.child(i))) {
+    tr.replaceWith(start, start + list.content.size, items);
+  }
+}
 
-function toggleTask(view: EditorView, event: Event) {
+export function moveCheckedDown(editor: Editor) {
+  const tr = editor.state.tr;
+  const starts: number[] = [];
+  tr.doc.descendants((node, pos) => {
+    if (node.type.name === "taskList") starts.push(pos + 1);
+  });
+  for (const start of starts.reverse()) sortTasks(tr, start);
+  if (tr.docChanged) editor.view.dispatch(tr);
+}
+
+function toggleTask(view: EditorView, event: Event, editor: Editor) {
   const input = event.target;
   if (!(input instanceof HTMLInputElement) || input.type !== "checkbox") return;
   const item = input.closest<HTMLElement>('ul[data-type="taskList"] > li');
@@ -30,7 +47,12 @@ function toggleTask(view: EditorView, event: Event) {
   for (let depth = $pos.depth; depth > 0; depth--) {
     const node = $pos.node(depth);
     if (node.type.name !== "taskItem") continue;
-    view.dispatch(view.state.tr.setNodeMarkup($pos.before(depth), undefined, { ...node.attrs, checked: input.checked }).setMeta(TASK_TOGGLE, true));
+    const tr = view.state.tr.setNodeMarkup($pos.before(depth), undefined, { ...node.attrs, checked: input.checked });
+    const { kind } = (editor.storage as unknown as Record<string, KindStorage>).noteKind;
+    if (kind === "list" && moveCheckedEnabled()) {
+      sortTasks(tr, $pos.start(depth - 1));
+    }
+    view.dispatch(tr);
     return;
   }
 }
@@ -38,10 +60,11 @@ function toggleTask(view: EditorView, event: Event) {
 const QuietTasks = Extension.create({
   name: "quietTasks",
   addProseMirrorPlugins() {
+    const editor = this.editor;
     return [
       new Plugin({
         view(view) {
-          const onChange = (event: Event) => toggleTask(view, event);
+          const onChange = (event: Event) => toggleTask(view, event, editor);
           const onDown = (event: Event) => {
             if ((event.target as Element).closest?.('ul[data-type="taskList"] > li > label')) event.preventDefault();
           };

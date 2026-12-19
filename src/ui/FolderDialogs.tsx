@@ -66,7 +66,7 @@ interface MoveProps {
 export function MoveDialog({ open, folders, current, onMove, onCreate, onClose }: MoveProps) {
   const targets = [{ id: null as string | null, name: "Notatki" }, ...folders];
   return (
-    <Modal open={open} onClose={onClose} label="Przenieś do" className="modal-move">
+    <Modal open={open} onClose={onClose} label="Przenieś do" className="modal-move move-picker">
       <header className="modal-header">
         <h2>Przenieś do</h2>
         <button type="button" className="icon-button glass" aria-label="Zamknij" onClick={onClose}>

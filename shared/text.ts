@@ -9,6 +9,16 @@ export function extractTags(body: string): string[] {
   return [...tags].sort((a, b) => a.localeCompare(b, "pl"));
 }
 
+const PRIVATE_SUFFIX = "\n\n#prywatne";
+
+export function pageContent(body: string): string {
+  return body.endsWith(PRIVATE_SUFFIX) ? body.slice(0, -PRIVATE_SUFFIX.length) : body;
+}
+
+export function privateBody(body: string): string {
+  return extractTags(body).includes("prywatne") ? body : body + PRIVATE_SUFFIX;
+}
+
 const BLOCK_LINE = /^\s*([-*+]\s|\d+[.)]\s|>|\||#{1,6}\s|<|(=+|-+)\s*$)/;
 const LIST_OR_QUOTE = /^\s*([-*+]\s|\d+[.)]\s|>)/;
 
@@ -123,11 +133,11 @@ export function shareText(body: string): string {
 }
 
 export function noteTitle(body: string): string {
-  return (plainLines(body, 1)[0] ?? "").slice(0, 200);
+  return (plainLines(pageContent(body), 1)[0] ?? "").slice(0, 200);
 }
 
 export function noteSnippet(body: string): string {
-  return (plainLines(body.replace(STRUCTURED_FENCE_RE, ""), 2)[1] ?? "").slice(0, 200);
+  return (plainLines(pageContent(body).replace(STRUCTURED_FENCE_RE, ""), 2)[1] ?? "").slice(0, 200);
 }
 
 export function taskProgress(body: string): { done: number; total: number } {

@@ -1,6 +1,5 @@
 import { EditorContent, useEditor, type Editor } from "@tiptap/react";
 import { EditorState } from "@tiptap/pm/state";
-import { Fragment, type Node as PMNode } from "@tiptap/pm/model";
 import { useLiveQuery } from "dexie-react-hooks";
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from "react";
 import {
@@ -9,16 +8,16 @@ import {
   createStarterPanelsBody,
   isStructuredKind,
 } from "../../shared/pages.ts";
-import { extractTags, MAX_BODY, noteTitle, shareText } from "../../shared/text.ts";
+import { extractTags, MAX_BODY, pageContent, privateBody, noteTitle, shareText } from "../../shared/text.ts";
 import { db, mergeNote, type LocalNote } from "../lib/db.ts";
 import { hasDraft, writeDraft } from "../lib/draft.ts";
 import { fullDate } from "../lib/format.ts";
-import { change, flushDraft } from "../lib/notes.ts";
+import { change, flushDraft, setPrivate } from "../lib/notes.ts";
 import { STARTER_TABLE } from "../lib/pagePreview.ts";
 import { sync } from "../lib/sync.ts";
 import { addFiles, canReadImageClipboard, clipboardFiles, FileTooLargeError, noteFiles, readClipboardImages } from "../lib/files.ts";
 import { useNoteAppearance } from "../lib/prefs.ts";
-import { editorExtensions, IMAGE_OPEN_EVENT, LINK_TAP_EVENT, markdownSignature, setEditorKind, TAG_TAP_EVENT, TASK_TOGGLE } from "./editor.ts";
+import { editorExtensions, IMAGE_OPEN_EVENT, LINK_TAP_EVENT, markdownSignature, moveCheckedDown, setEditorKind, TAG_TAP_EVENT } from "./editor.ts";
 import { FeedPage } from "./FeedPage.tsx";
 import { GalleryPage } from "./GalleryPage.tsx";
 import {
@@ -32,6 +31,7 @@ import {
   FolderIcon,
   GalleryIcon,
   HistoryIcon,
+  LockIcon,
   MaximizeIcon,
   MinimizeIcon,
   MoreIcon,
@@ -53,7 +53,6 @@ import { PanelsPage } from "./PanelsPage.tsx";
 import { TableControls } from "./TableControls.tsx";
 
 const SAVE_DELAY = 350;
-const SINK_DELAY = 650;
 
 function isStarterBody(body: string): boolean {
   const nonEmpty = body
@@ -64,23 +63,6 @@ function isStarterBody(body: string): boolean {
   if (nonEmpty.length === 0) return true;
   if (nonEmpty.length > 1) return false;
   return !/^(?:\||!\[|[-*+]\s+\[[ xX]\]|>\s|```)/.test(nonEmpty[0]!);
-}
-
-function moveCheckedDown(editor: Editor) {
-  const { state } = editor;
-  const lists: { pos: number; node: PMNode }[] = [];
-  state.doc.descendants((node, pos) => {
-    if (node.type.name === "taskList") lists.push({ pos, node });
-  });
-  let tr = state.tr;
-  for (const { pos, node } of lists.reverse()) {
-    const items: PMNode[] = [];
-    node.forEach((child) => items.push(child));
-    const sorted = [...items.filter((i) => !i.attrs.checked), ...items.filter((i) => i.attrs.checked)];
-    if (sorted.every((item, index) => item === items[index])) continue;
-    tr = tr.replaceWith(pos, pos + node.nodeSize, node.type.create(node.attrs, Fragment.from(sorted)));
-  }
-  if (tr.docChanged) editor.view.dispatch(tr);
 }
 
 const canShare = typeof navigator.share === "function";
@@ -207,12 +189,12 @@ export function NotePane({
 }: NotePaneProps) {
   const live = useLiveQuery(() => (noteId ? db.notes.get(noteId) : undefined), [noteId]);
   const note = live?.id === noteId ? live : initial?.id === noteId ? initial : undefined;
+  const isPrivate = note?.tags.includes("prywatne") ?? false;
   const structured = Boolean(note && isStructuredKind(note.kind));
   const appearance = useNoteAppearance();
   const loadedId = useRef<string | null>(null);
   const lastBody = useRef("");
   const timer = useRef<number | undefined>(undefined);
-  const sinkTimer = useRef<number | undefined>(undefined);
   const kind = useRef(note?.kind ?? "note");
   const scroller = useRef<HTMLDivElement>(null);
   const menu = useRef<HTMLDivElement>(null);
@@ -274,12 +256,6 @@ export function NotePane({
       writeDraft(id, body);
       clearTimeout(timer.current);
       timer.current = window.setTimeout(flush, SAVE_DELAY);
-      if (transaction.getMeta(TASK_TOGGLE) && kind.current === "list") {
-        clearTimeout(sinkTimer.current);
-        sinkTimer.current = window.setTimeout(() => {
-          if (loadedId.current === id && !ed.isDestroyed) moveCheckedDown(ed);
-        }, SINK_DELAY);
-      }
     },
     onFocus: () => setFocused(true),
     onBlur: () => {
@@ -386,18 +362,18 @@ export function NotePane({
       setLossy(null);
       return;
     }
+    const content = pageContent(note.body);
     if (loadedId.current !== note.id) {
       loadedId.current = note.id;
-      lastBody.current = note.body;
-      setLiveBody(note.body);
+      lastBody.current = content;
+      setLiveBody(content);
       kind.current = note.kind;
-      clearTimeout(sinkTimer.current);
       setEditorKind(editor, note.kind);
-      loadDocument(editor, note.body);
-      setLossy(markdownSignature(editor.getMarkdown()) === markdownSignature(note.body) ? null : note.id);
+      loadDocument(editor, content);
+      setLossy(markdownSignature(editor.getMarkdown()) === markdownSignature(content) ? null : note.id);
       editor.commands.setTextSelection(0);
       if (scroller.current) scroller.current.scrollTop = 0;
-      if (!note.body && !trash) editor.commands.focus("end", { scrollIntoView: false });
+      if (!content && !trash) editor.commands.focus("end", { scrollIntoView: false });
       return;
     }
     if (kind.current !== note.kind) {
@@ -407,11 +383,11 @@ export function NotePane({
     if (note.incoming) {
       const markdown = editor.markdown;
       const normalize = (text: string) => (markdown ? markdown.serialize(markdown.parse(text)) : text);
-      const local = editor.getMarkdown();
+      const local = content === note.body ? editor.getMarkdown() : privateBody(editor.getMarkdown());
       const next = mergeNote(note, note.incoming, local, normalize);
-      if (next.body !== local) replaceKeepingCaret(editor, next.body, scroller.current);
-      lastBody.current = next.body;
-      setLiveBody(next.body);
+      if (next.body !== local) replaceKeepingCaret(editor, pageContent(next.body), scroller.current);
+      lastBody.current = pageContent(next.body);
+      setLiveBody(pageContent(next.body));
       writeDraft(note.id, next.body);
       void db.notes.put(next).then(() => {
         flush();
@@ -419,11 +395,11 @@ export function NotePane({
       });
       return;
     }
-    if (note.body !== lastBody.current && !hasDraft(note.id)) {
-      lastBody.current = note.body;
-      setLiveBody(note.body);
-      if (editor.getMarkdown() === note.body) return;
-      replaceKeepingCaret(editor, note.body, scroller.current);
+    if (content !== lastBody.current && !hasDraft(note.id)) {
+      lastBody.current = content;
+      setLiveBody(content);
+      if (editor.getMarkdown() === content) return;
+      replaceKeepingCaret(editor, content, scroller.current);
     }
   }, [editor, note, noteId, trash]);
 
@@ -446,7 +422,7 @@ export function NotePane({
   const handleStructuredBody = useCallback(
     (nextBody: string) => {
       if (!noteId || trash) return;
-      if (nextBody.length > MAX_BODY) {
+      if ((isPrivate ? privateBody(nextBody) : nextBody).length > MAX_BODY) {
         onToast?.("Brak miejsca na stronie");
         return;
       }
@@ -456,7 +432,7 @@ export function NotePane({
           : { body: nextBody, tags: extractTags(nextBody), editedAt: Date.now() },
       );
     },
-    [noteId, trash, onToast],
+    [noteId, trash, onToast, isPrivate],
   );
 
   const convertPage = useCallback(
@@ -665,6 +641,20 @@ export function NotePane({
                 </button>
               )}
             </div>
+            <button type="button" role="menuitemcheckbox" aria-checked={isPrivate}
+              onClick={async () => {
+                closeMenu();
+                try {
+                  await setPrivate(noteId, !isPrivate);
+                  onToast?.(isPrivate ? "Dostęp według uprawnień" : "Prywatne · bez dostępu API");
+                } catch (error) {
+                  onToast?.(error instanceof Error && error.message === "Inline tag" ? "Usuń #prywatne z treści" : "Nie zapisano ustawienia");
+                }
+              }}>
+              <LockIcon />
+              <span>Prywatne</span>
+              {isPrivate && <CheckIcon className="privacy-check" />}
+            </button>
             {!structured && canReadImageClipboard && !locked && (
               <button
                 type="button"

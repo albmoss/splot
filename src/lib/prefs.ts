@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react";
 
+const MOVE_CHECKED_KEY = "notatki.moveChecked";
 const SLIDESHOW_KEY = "notatki.slideshow";
 const NOTE_APPEARANCE_KEY = "notatki.noteAppearance";
 const noteFonts = ["default", "system", "verdana", "georgia"] as const;
@@ -29,7 +30,7 @@ function slideshowEnabled(): boolean {
 function subscribe(listener: () => void) {
   listeners.add(listener);
   const onStorage = (event: StorageEvent) => {
-    if (event.key === SLIDESHOW_KEY || event.key === NOTE_APPEARANCE_KEY || event.key === null) listener();
+    if (event.key === MOVE_CHECKED_KEY || event.key === SLIDESHOW_KEY || event.key === NOTE_APPEARANCE_KEY || event.key === null) listener();
   };
   window.addEventListener("storage", onStorage);
   return () => {
@@ -59,5 +60,19 @@ export function useNoteAppearance(): NoteAppearance {
 
 export function setNoteAppearance({ font, size, spacing }: NoteAppearance) {
   localStorage.setItem(NOTE_APPEARANCE_KEY, `${font}:${size}:${spacing}`);
+  listeners.forEach((listener) => listener());
+}
+
+export function moveCheckedEnabled(): boolean {
+  return localStorage.getItem(MOVE_CHECKED_KEY) !== "off";
+}
+
+export function useMoveChecked() {
+  return useSyncExternalStore(subscribe, moveCheckedEnabled);
+}
+
+export function setMoveChecked(enabled: boolean) {
+  if (enabled) localStorage.removeItem(MOVE_CHECKED_KEY);
+  else localStorage.setItem(MOVE_CHECKED_KEY, "off");
   listeners.forEach((listener) => listener());
 }

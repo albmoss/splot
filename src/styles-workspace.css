@@ -280,7 +280,6 @@
 }
 
 .treemap-tile {
-  position: relative;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
@@ -289,60 +288,68 @@
   block-size: 100%;
   padding: 10px 11px;
   border-radius: 12px;
-  border: 1px solid light-dark(#0000000f, #ffffff12);
   color: var(--text);
   text-align: start;
+}
+
+[data-layout] :is(.treemap-tile, .folder-quick) {
+  position: relative;
+  isolation: isolate;
   overflow: hidden;
-  transition:
-    background-color 140ms var(--ease-out),
-    border-color 140ms var(--ease-out),
-    box-shadow 140ms var(--ease-out),
-    transform 120ms var(--ease-out);
+  border: none;
+  background: transparent;
+  --folder-face: light-dark(#e4e8ee, #282b31);
+  --folder-tab: light-dark(#bbc4d0, #454a53);
 }
 
-.treemap-tile[data-tone="0"] {
-  background: light-dark(#ffffff, #22252b);
+[data-layout] .treemap-tile:is([data-tone="1"], [data-tone="4"]) {
+  --folder-face: light-dark(#e8e7ec, #2c2b31);
 }
 
-.treemap-tile[data-tone="1"] {
-  background: light-dark(#f5f7fb, #1f2228);
+:is(.treemap-tile, .folder-quick)::before,
+:is(.treemap-tile, .folder-quick)::after {
+  content: "";
+  position: absolute;
+  pointer-events: none;
+  z-index: -1;
 }
 
-.treemap-tile[data-tone="2"] {
-  background: light-dark(#edf1f8, #262932);
+:is(.treemap-tile, .folder-quick)::before {
+  inset: 0 auto auto 0;
+  width: min(45%, 76px);
+  height: 22px;
+  transform: skewX(32deg);
+  transform-origin: left bottom;
+  border-radius: 9px 5px 0 0;
+  background: var(--folder-tab);
+  box-shadow: -16px 0 var(--folder-tab);
 }
 
-.treemap-tile[data-tone="3"] {
-  background: light-dark(#f2f4f7, #1d2025);
+:is(.treemap-tile, .folder-quick)::after {
+  inset: 7px 0 0;
+  border-radius: 5px 12px 12px 12px;
+  background: radial-gradient(circle at 100% 120%, transparent 36px, #8996ae18 37px 38px, transparent 39px 48px, #8996ae14 49px 50px, transparent 51px 60px, #8996ae10 61px 62px, transparent 63px), var(--folder-face);
+  box-shadow: inset 0 1px light-dark(#ffffff99, #ffffff16);
 }
 
-.treemap-tile[data-tone="4"] {
-  background: light-dark(#e9eef5, #292d36);
+[data-layout] :is(.treemap-tile, .folder-quick)[aria-current] {
+  --folder-face: var(--folder-selection, light-dark(#dceafb, #284260));
+  --folder-tab: light-dark(#8eb9e6, #5078a1);
 }
 
-.treemap-tile[data-tone="5"] {
-  background: light-dark(#f8f9fc, #23272f);
+[data-layout] .treemap-tile[data-drop-target] {
+  --folder-face: var(--accent-soft);
+  outline: 2px solid var(--accent);
 }
 
-.treemap-tile:active {
-  transform: scale(0.985);
+.treemap-tile:not([data-compact]) .treemap-count, .folder-quick .treemap-count {
+  margin-top: 6px;
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .treemap-tile:not([aria-current="true"]):hover {
-    border-color: light-dark(#00000024, #ffffff28);
-    background: light-dark(#ffffff, #2b2f38);
+  [data-layout] :is(.folder-quick, .treemap-tile):not([aria-current]):hover {
+    --folder-face: light-dark(#d7dde6, #373b43);
   }
-}
-
-.treemap-tile[aria-current="true"] {
-  border: 1.5px solid var(--accent);
-  background: color-mix(in srgb, var(--accent) 12%, var(--card));
-}
-
-.treemap-tile[data-drop-target="true"] {
-  border: 2px solid var(--accent);
-  background: var(--accent-soft);
 }
 
 .treemap-count {
@@ -446,11 +453,6 @@
   border-color: transparent;
 }
 
-.folder-view .treemap-tile[aria-current] {
-  background: light-dark(#cde2fa, #284260);
-  border-color: transparent;
-}
-
 .folder-view .treemap-tile[aria-current] .treemap-count {
   color: light-dark(#21528a, #b1d5ff);
 }
@@ -476,13 +478,13 @@
   font-size: 12.5px;
 }
 
-.folder-view .group.spaces-group {
+.folder-pane .group.spaces-group {
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 6px;
   margin-block-start: 24px;
 }
 
-.folder-view .spaces-group > button {
+.folder-pane .spaces-group > button {
   position: relative;
   overflow: hidden;
   align-items: flex-end;
@@ -493,8 +495,8 @@
   font: 600 13.5px/1.3 var(--font);
 }
 
-.folder-view .spaces-group > button::before,
-.folder-view .spaces-group > button::after {
+.folder-pane .spaces-group > button::before,
+.folder-pane .spaces-group > button::after {
   content: "";
   position: absolute;
   pointer-events: none;
@@ -507,34 +509,34 @@
   background: light-dark(#13243908, #ffffff06);
 }
 
-.folder-view .spaces-group > button::after {
+.folder-pane .spaces-group > button::after {
   inset: auto -31px -32px auto;
   transform: rotate(36deg);
 }
 
-.folder-view .spaces-group .ideas-shortcut::before,
-.folder-view .spaces-group .ideas-shortcut::after {
+.folder-pane .spaces-group .ideas-shortcut::before,
+.folder-pane .spaces-group .ideas-shortcut::after {
   border-radius: 50%;
   inline-size: 82px;
   block-size: 82px;
   inset: auto -30px -39px auto;
 }
 
-.folder-view .spaces-group .ideas-shortcut::after {
+.folder-pane .spaces-group .ideas-shortcut::after {
   inline-size: 60px;
   block-size: 60px;
   inset: auto -20px -29px auto;
 }
 
-.folder-view .spaces-group > button:is(:hover, :focus-visible) {
+.folder-pane .spaces-group > button:is(:hover, :focus-visible) {
   background: light-dark(#d5dce7, #323741);
 }
 
-.folder-view .spaces-group > button[aria-current] {
+.folder-pane .spaces-group > button[aria-current] {
   background: var(--folder-selection);
 }
 
-.folder-view .space-icon {
+.folder-pane .space-icon {
   position: absolute;
   inset: 10px auto auto 11px;
   inline-size: 20px;
@@ -543,12 +545,12 @@
   color: var(--tool);
 }
 
-.folder-view .space-icon svg {
+.folder-pane .space-icon svg {
   inline-size: 23px;
   block-size: 23px;
 }
 
-.folder-view .spaces-group :is(.board-shortcut-count, .ideas-shortcut-count) {
+.folder-pane .spaces-group :is(.board-shortcut-count, .ideas-shortcut-count) {
   position: absolute;
   inset: 10px 11px auto auto;
   min-inline-size: 0;
@@ -768,12 +770,10 @@
   flex: 0 0 62px;
   max-height: 214px;
   padding: 9px 8px;
-  border: 1px solid light-dark(#0000000c, #ffffff10);
   border-radius: 12px;
   font: var(--text-footnote);
   font-weight: 600;
   color: var(--tool);
-  background: light-dark(#e1e6ed, #252830);
 }
 
 .folder-quick .treemap-count {
@@ -791,12 +791,7 @@
   text-align: left;
 }
 
-.folder-quick:hover {
-  background: var(--fill);
-}
-
 .folder-quick[aria-current] {
-  background: var(--folder-selection);
   color: var(--text);
 }
 
@@ -2784,4 +2779,201 @@ a.gallery-card-title:hover {
   .page-segmented-count {
     display: none;
   }
+}
+
+[data-layout="narrow"] .folder-pane {
+  --muted: light-dark(#606774, #afb3bc);
+}
+
+[data-layout="narrow"] .folder-pane .list-toolbar {
+  flex-wrap: nowrap;
+  margin-block: 10px 0;
+}
+
+[data-layout="narrow"] .folder-pane .large-title {
+  order: 0;
+  flex: 1;
+  font: var(--text-title1);
+  font-weight: 700;
+}
+
+[data-layout="narrow"] .folder-pane .toolbar-actions {
+  gap: 0;
+}
+
+[data-layout="narrow"] .folder-pane .glass:not(.done-button) {
+  background: transparent;
+  box-shadow: none;
+  border: 0;
+  color: var(--tool);
+}
+
+[data-layout="narrow"] .folder-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+[data-layout="narrow"] .folder-groups > .group {
+  margin: 0;
+  flex: none;
+}
+
+[data-layout="narrow"] .treemap-group {
+  order: -2;
+  gap: 4px;
+}
+
+[data-layout="narrow"] .all-folders-pill {
+  background: transparent;
+  border: none;
+  min-height: 44px;
+  padding-inline: 5px;
+  font-size: 15px;
+}
+
+[data-layout="narrow"] .folder-pane .spaces-group {
+  order: -1;
+  margin-block: 15px 8px;
+  gap: 8px;
+}
+
+[data-layout="narrow"] .folder-pane .spaces-group > button {
+  font-size: 15px;
+  padding: 12px;
+  background: light-dark(#eef0f4, #1d1f24);
+}
+
+[data-layout="narrow"] .folder-card {
+  background: transparent;
+  border-radius: 12px;
+}
+
+[data-layout="narrow"] .folder-row {
+  min-height: 46px;
+  gap: 10px;
+  padding-inline: 8px;
+  font-size: 15px;
+}
+
+[data-layout="narrow"] .folder-row .folder-icon {
+  background: none;
+  color: var(--muted);
+  width: 20px;
+}
+
+[data-layout="narrow"] .folder-chevron {
+  display: none;
+}
+
+[data-layout="narrow"] .treemap-cell {
+  padding: 4px;
+}
+
+[data-layout="narrow"] .treemap-tile {
+  padding-inline: 14px;
+  padding-bottom: 12px;
+}
+
+[data-layout="narrow"] .treemap-tile .treemap-name {
+  font-size: 16px;
+  overflow-wrap: normal;
+  text-overflow: ellipsis;
+}
+
+[data-layout="narrow"] .treemap-tile[data-size="lg"] .treemap-name {
+  font-size: 19px;
+}
+
+[data-layout="narrow"] .treemap-tile[data-compact] {
+  padding-block: 10px 4px;
+}
+
+[data-layout="narrow"] .treemap-delete {
+  inset: 12px auto auto 9px;
+  width: 32px;
+  height: 32px;
+}
+
+[data-layout="narrow"] .folder-pane[data-editing] .treemap-tile[data-compact] {
+  padding-inline-start: 48px;
+}
+
+[data-layout="narrow"] .treemap-tile[data-compact] .treemap-name {
+  display: block;
+  white-space: nowrap;
+}
+
+[data-layout="narrow"] .treemap-tile:not([data-size="lg"]) .treemap-name {
+  font-size: 15px;
+}
+
+.privacy-check {
+  margin-inline-start: auto;
+}
+
+[data-layout="wide"] .move-picker.modal {
+  inline-size: min(420px, 92vw);
+  border-radius: 20px;
+  background: light-dark(#fff, #202227);
+}
+
+[data-layout="wide"] .move-picker .modal-body {
+  padding: 14px 16px 16px;
+}
+
+[data-layout="wide"] .move-picker .modal-header {
+  margin: 0 0 12px;
+  padding-inline-start: 8px;
+}
+
+[data-layout] .move-picker .folder-card {
+  background: none;
+  padding: 0;
+  margin: 0;
+  border-radius: 0;
+}
+
+[data-layout] .move-picker .folder-item::before {
+  content: none;
+}
+
+[data-layout] .move-picker .folder-item + .folder-item {
+  margin-top: 3px;
+}
+
+[data-layout] .move-picker .folder-row {
+  min-height: 48px;
+  padding-inline: 12px;
+  gap: 12px;
+  border-radius: 12px;
+}
+
+[data-layout] .move-picker .folder-icon {
+  color: var(--tool);
+  width: 22px;
+  background: transparent;
+}
+
+[data-layout] .move-picker .folder-icon svg {
+  width: 21px;
+  height: 21px;
+}
+
+[data-layout] .move-picker .folder-new {
+  background: var(--fill);
+  color: var(--text);
+  margin-bottom: 8px;
+}
+
+[data-layout] .move-picker .folder-row[aria-current] {
+  background: var(--accent-soft);
+}
+
+[data-layout] .move-picker :is(.folder-new, .folder-row[aria-current]) .folder-icon {
+  color: var(--accent);
+}
+
+[data-layout] .move-picker .folder-row:active {
+  background: var(--pressed);
 }

@@ -396,8 +396,30 @@ def check_wide_features(page, browser_name):
     assert items == [{"text": "mleko", "checked": False}, {"text": "chleb", "checked": True}], f"{browser_name}: unexpected list order {items}"
     assert page.locator('.row[aria-current="true"] .tile-progress > span').evaluate("e => e.style.width") == "50%"
 
-    if page.locator('.folder-reveal').count():
-        page.click('.folder-reveal')
+    page.click('.folder-reveal')
+    open_settings(page)
+    switch = page.get_by_label("Przenoś ukończone na dół")
+    assert switch.is_checked()
+    switch.uncheck()
+    page.click('.modal-settings .modal-header button')
+    page.wait_for_selector('.modal-settings[open]', state="hidden")
+    page.click('.note-toolbar .more-button')
+    page.click('#note-menu [role="menuitemcheckbox"]')
+    page.wait_for_selector('.row[aria-current="true"] [aria-label="Prywatne"]', timeout=5000)
+    tasks = page.locator('.note-content ul[data-type="taskList"] > li')
+    tasks.last.locator('label').click()
+    tasks.first.locator('label').click()
+    page.wait_for_timeout(800)
+    assert tasks.first.locator('input').is_checked()
+    assert tasks.first.locator(':scope > div').inner_text().strip() == "mleko"
+    page.click('.note-toolbar .more-button')
+    page.click('#note-menu [role="menuitemcheckbox"][aria-checked="true"]', timeout=5000)
+    page.wait_for_selector('.row[aria-current="true"] [aria-label="Prywatne"]', state="detached", timeout=5000)
+    open_settings(page)
+    assert not switch.is_checked()
+    switch.check()
+    page.click('.modal-settings .modal-header button')
+    page.wait_for_selector('.modal-settings[open]', state="hidden")
     page.get_by_role("button", name=re.compile("^Inspiracje, tablica:")).click()
     page.wait_for_selector('.board-pane .board-add', timeout=5000)
     board_search = page.evaluate("""() => {

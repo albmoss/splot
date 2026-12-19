@@ -563,6 +563,22 @@ test("POST /notes supports feed, panels, and gallery in folders and /feed + /pan
   assert.equal(parsePanelsPage(updatedPanelNote.body).cards.length, 1);
   assert.equal(parsePanelsPage(updatedPanelNote.body).cards[0].title, "Cursor");
 
+  store.updateNote(updatedPanelNote.id, { append: "#prywatne" }, "user:a", t0 + 300);
+  assert.equal((await req(`/notes/${createdPanel.id}`, "full")).status, 404);
+  assert.equal((await req(`/panels/${createdPanel.id}`, "full")).status, 404);
+  assert.equal((await req(`/panels/${createdPanel.id}`, "full", { method: "DELETE" })).status, 404);
+  assert.deepEqual(((await (await req("/panels", "full")).json()) as { panels: unknown[] }).panels, []);
+  assert.equal((await req(`/feed/${parsedMirroredFeed.items[0].id}/promote`, "full", {
+    method: "POST", body: JSON.stringify({ panel: "Tools" }),
+  })).status, 404);
+  store.updateNote(mirroredFeedNote.id, { append: "#prywatne" }, "user:a", t0 + 301);
+  assert.equal((await req("/feed", "full")).status, 403);
+  assert.equal((await req("/feed", "full", { method: "POST", body: JSON.stringify({ title: "Hidden" }) })).status, 403);
+  store.updateNote(mirroredFeedNote.id, { deleted: true }, "user:a", t0 + 302);
+  assert.equal((await req("/feed", "full")).status, 403);
+  assert.equal(store.purgeNote(mirroredFeedNote.id), true);
+  assert.equal((await req(`/feed/${parsedMirroredFeed.items[0].id}`, "full")).status, 404);
+  store.updateNote(updatedPanelNote.id, { body: updatedPanelNote.body }, "user:a", t0 + 302);
   const delPanelRes = await req(`/panels/${createdPanel.id}`, "full", { method: "DELETE" });
   assert.equal(delPanelRes.status, 200);
   assert.notEqual(store.getNote(mirroredPanelNote.id)?.deletedAt, null);

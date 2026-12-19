@@ -711,6 +711,7 @@ export function agentApi<E extends AgentEnv = AgentEnv>(deps: AgentDeps<E>) {
 
   const requireFeed = (c: Context<E>): Response | null => {
     const token = tok(c);
+    if (store().privateFeed()) return c.json({ error: "out_of_scope" }, 403);
     return token.scope === "full" || token.feed ? null : c.json({ error: "out_of_scope" }, 403);
   };
 
@@ -848,6 +849,7 @@ export function agentApi<E extends AgentEnv = AgentEnv>(deps: AgentDeps<E>) {
     const id = store().resolvePanelRef(c.req.param("id") ?? "");
     if (id === "not_found") return c.json({ error: "not_found" }, 404);
     if (id === "ambiguous") return c.json({ error: "ambiguous_panel" }, 409);
+    if (store().privatePanelIds().has(id)) return c.json({ error: "not_found" }, 404);
     return store().getPanelWithData(id) ?? c.json({ error: "not_found" }, 404);
   };
 
@@ -868,7 +870,8 @@ export function agentApi<E extends AgentEnv = AgentEnv>(deps: AgentDeps<E>) {
   agent.get("/panels", (c) => {
     const denied = requirePanels(c);
     if (denied) return denied;
-    const panels = store().listPanelsWithData();
+    const hidden = store().privatePanelIds();
+    const panels = store().listPanelsWithData().filter((panel) => !hidden.has(panel.id));
     if (c.req.query("format") === "lines") {
       return c.text(
         panels

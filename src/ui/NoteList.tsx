@@ -9,6 +9,7 @@ import { groupLabel, journalDate, plural, rowDate, trashDaysLeft } from "../lib/
 import { ContextMenu, placeMenu, type MenuState } from "./ContextMenu.tsx";
 import {
   AttachIcon,
+  LockIcon,
   BackIcon,
   CheckIcon,
   ChecklistIcon,
@@ -358,6 +359,9 @@ export function NoteList(props: NoteListProps) {
                   {group.notes.map((note, index) => {
                     const preview = props.previews?.get(note.id);
                     const shortcut = group.section === "pins";
+                    const badge = preview
+                      ? order.mode === "type" && note.pinned && <PinIcon className="row-pin" aria-label="Przypięte" aria-hidden={false} />
+                      : rowBadge(note, searching);
                     return (
                       <NoteRow
                         key={note.id}
@@ -377,9 +381,9 @@ export function NoteList(props: NoteListProps) {
                         preview={preview}
                         paired={paired.has(note.id)}
                         date={rowTimestamp(note, group, mode)}
-                        badge={preview
-                          ? order.mode === "type" && note.pinned && <PinIcon className="row-pin" aria-label="Przypięte" aria-hidden={false} />
-                          : rowBadge(note, searching)}
+                        badge={note.tags.includes("prywatne")
+                          ? <LockIcon className="row-pin" aria-label="Prywatne" aria-hidden={false} />
+                          : badge}
                         detail={shortcut ? "" : searching && !isStructuredKind(note.kind)
                           ? matchingLine(note.body, query)
                           : preview?.detail ?? rowDetail(note, searching, query)}

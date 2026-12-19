@@ -10,7 +10,7 @@ import {
   type FeedPageEntry,
   type PanelsPageCard,
 } from "../../shared/pages.ts";
-import { extractTags, matchesQuery } from "../../shared/text.ts";
+import { extractTags, matchesQuery, privateBody } from "../../shared/text.ts";
 import { MAX_FEED_SUMMARY, MAX_FEED_TAG_LEN, MAX_FEED_TAGS, MAX_FEED_TITLE } from "../../shared/types.ts";
 import { db, type LocalNote } from "../lib/db.ts";
 import { fullDate, rowDate } from "../lib/format.ts";
@@ -233,7 +233,7 @@ export function FeedPage({ note, readOnly, backButton, toolbarEnd, onChangeBody,
     try {
       const allNotes = await db.notes.toArray();
       const panelsNotes = allNotes
-        .filter((n) => n.deletedAt === null && n.kind === "panels")
+        .filter((n) => n.deletedAt === null && n.kind === "panels" && n.tags.includes("prywatne") === note.tags.includes("prywatne"))
         .sort((a, b) => {
           const sameFolderA = a.folderId === note.folderId ? 1 : 0;
           const sameFolderB = b.folderId === note.folderId ? 1 : 0;
@@ -248,6 +248,7 @@ export function FeedPage({ note, readOnly, backButton, toolbarEnd, onChangeBody,
       let targetBody = panelsNotes[0]?.body ?? "";
       if (!targetId) {
         targetBody = createStarterPanelsBody("Linki");
+        if (note.tags.includes("prywatne")) targetBody = privateBody(targetBody);
         targetId = await createNote(targetBody, note.folderId, "panels");
       }
 

@@ -11,7 +11,7 @@ import {
   type PanelsPageColumn,
 } from "../shared/pages.ts";
 import { redactSecrets } from "../shared/secrets.ts";
-import { appendBlock, DAY_MS, extractTags, matchesQuery, MAX_BODY, MAX_QUERY, noteTitle, TRASH_DAYS } from "../shared/text.ts";
+import { appendBlock, DAY_MS, extractTags, matchesQuery, MAX_BODY, MAX_QUERY, noteTitle, privateBody, TRASH_DAYS } from "../shared/text.ts";
 import {
   isIdeaCategory,
   isNoteKind,
@@ -1459,6 +1459,14 @@ export class Store {
   }
 
   private purge(id: string) {
+    const row = this.row(id);
+    if (row?.kind === "feed" && JSON.parse(row.tags).includes(HIDDEN_TAG)) {
+      const ids = parseFeedPage(row.body).items.map((item) => item.id);
+      this.sql.run(
+        "UPDATE feed_items SET deleted_at = ? WHERE deleted_at IS NULL AND id IN (SELECT value FROM json_each(?))",
+        row.deleted_at, JSON.stringify(ids),
+      );
+    }
     this.sql.run("DELETE FROM notes WHERE id = ?", id);
     this.sql.run("DELETE FROM note_versions WHERE note_id = ?", id);
     this.sql.run("INSERT OR REPLACE INTO tombstones (id, rev) VALUES (?, ?)", id, this.nextRev());
@@ -1718,7 +1726,7 @@ export class Store {
 
   tokenProposals(tokenId: string): AgentProposal[] {
     return this.sql
-      .all<ProposalRow>("SELECT * FROM proposals WHERE token_id = ? ORDER BY created_at DESC LIMIT 50", tokenId)
+      .all<ProposalRow>("SELECT * FROM proposals WHERE token_id = ? AND NOT EXISTS (SELECT 1 FROM notes, json_each(notes.tags) tag WHERE notes.id = proposals.note_id AND tag.value = ?) AND note_id NOT IN (SELECT id FROM tombstones) ORDER BY created_at DESC LIMIT 50", tokenId, HIDDEN_TAG)
       .map((row) => {
         const payload = JSON.parse(row.payload) as ProposalPayload;
         return {
@@ -1975,10 +1983,31 @@ export class Store {
     return out;
   }
 
-  private mirrorFeedToNote(now: number, author: string) {
-    const existing = this.sql.all<NoteRow>(
+  private feedMirror() {
+    return this.sql.all<NoteRow>(
       "SELECT * FROM notes WHERE kind = 'feed' AND deleted_at IS NULL ORDER BY created_at ASC, id ASC LIMIT 1",
     )[0];
+  }
+
+  privateFeed(): boolean {
+    const mirror = this.feedMirror();
+    if (mirror && JSON.parse(mirror.tags).includes(HIDDEN_TAG)) return true;
+    return this.sql.all(
+      `SELECT 1 FROM notes WHERE kind = 'feed' AND deleted_at IS NOT NULL
+       AND EXISTS (SELECT 1 FROM json_each(notes.tags) WHERE value = ?)
+       AND EXISTS (SELECT 1 FROM feed_items WHERE deleted_at IS NULL AND instr(notes.body, feed_items.id) > 0) LIMIT 1`,
+      HIDDEN_TAG,
+    ).length > 0;
+  }
+
+  privatePanelIds(): Set<string> {
+    return new Set(this.sql.all<{ id: string }>(
+      "SELECT id FROM notes WHERE kind = 'panels' AND EXISTS (SELECT 1 FROM json_each(notes.tags) WHERE value = ?) UNION SELECT panels.id FROM panels JOIN tombstones USING (id)", HIDDEN_TAG,
+    ).map(({ id }) => id));
+  }
+
+  private mirrorFeedToNote(now: number, author: string) {
+    const existing = this.feedMirror();
     const title = existing ? parseFeedPage(existing.body).title : "Takeawaye";
     const items: FeedPageEntry[] = this.sql
       .all<FeedRow>("SELECT * FROM feed_items WHERE deleted_at IS NULL ORDER BY created_at DESC")
@@ -2000,7 +2029,7 @@ export class Store {
     const body = serializeFeedPage({ title, items });
     this.write({
       id: existing ? existing.id : crypto.randomUUID(),
-      body,
+      body: existing && JSON.parse(existing.tags).includes(HIDDEN_TAG) ? privateBody(body) : body,
       pinned: existing?.pinned ?? 0,
       created_at: existing?.created_at ?? now,
       edited_at: now,
@@ -2065,7 +2094,7 @@ export class Store {
     });
     this.write({
       id: panelId,
-      body,
+      body: existing && JSON.parse(existing.tags).includes(HIDDEN_TAG) ? privateBody(body) : body,
       pinned: existing?.pinned ?? 0,
       created_at: existing?.created_at ?? panel.createdAt,
       edited_at: now,
@@ -2202,6 +2231,7 @@ export class Store {
           panel = base;
         }
       }
+      if (author.startsWith("agent:") && this.privatePanelIds().has(panel.id)) return "panel_not_found";
       const columns = this.sql
         .all<ColumnRow>("SELECT * FROM panel_columns WHERE panel_id = ? AND deleted_at IS NULL ORDER BY position ASC, created_at ASC", panel.id)
         .map(toColumn);

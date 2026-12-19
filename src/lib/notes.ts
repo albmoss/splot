@@ -1,5 +1,5 @@
 import { isStructuredKind } from "../../shared/pages.ts";
-import { extractTags, MAX_BODY } from "../../shared/text.ts";
+import { extractTags, MAX_BODY, pageContent, privateBody } from "../../shared/text.ts";
 import type { NoteKind } from "../../shared/types.ts";
 import { db, type LocalNote } from "./db.ts";
 import { clearDraft, readDraft } from "./draft.ts";
@@ -11,6 +11,11 @@ export async function change(id: string, patch: (note: LocalNote) => Partial<Loc
     if (!note) return false;
     const fields = patch(note);
     if (!fields) return false;
+    if (fields.body !== undefined && pageContent(note.body) !== note.body) {
+      fields.body = privateBody(fields.body);
+      if (fields.body.length > MAX_BODY) throw new Error("Page too long");
+      fields.tags = extractTags(fields.body);
+    }
     await db.notes.update(id, { ...fields, updatedAt: Math.max(Date.now(), note.updatedAt + 1), dirty: 1 });
     return true;
   });
@@ -50,6 +55,21 @@ export async function flushDraft() {
   if (!draft) return;
   await saveBody(draft.id, draft.body);
   clearDraft(draft);
+}
+
+export async function setPrivate(id: string, enabled: boolean) {
+  await flushDraft();
+  await db.transaction("rw", db.notes, async () => {
+    const note = await db.notes.get(id);
+    if (!note || note.deletedAt) return;
+    const body = enabled ? privateBody(note.body) : pageContent(note.body);
+    if (body.length > MAX_BODY) throw new Error("Page too long");
+    if (!enabled && extractTags(body).includes("prywatne")) throw new Error("Inline tag");
+    await db.notes.update(id, {
+      body, tags: extractTags(body), dirty: 1, updatedAt: Math.max(Date.now(), note.updatedAt + 1),
+    });
+  });
+  sync.schedule();
 }
 
 export function setPinned(id: string, pinned: boolean) {
