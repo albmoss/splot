@@ -851,6 +851,16 @@
   right: 72px;
 }
 
+.page-journal [data-paired] .row:has(.row-thumb) .page-tile-head {
+  position: static;
+  order: 1;
+  align-items: center;
+}
+
+.page-journal [data-paired] .row:has(.row-thumb) .row-title {
+  padding-right: 0;
+}
+
 .tile-progress {
   height: 4px;
   border-radius: 3px;

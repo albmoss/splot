@@ -52,6 +52,7 @@ interface NoteListProps {
   onBack: () => void;
   onOpen: (id: string) => void;
   onCompose: () => void;
+  onPrivacy: (id: string, enabled: boolean) => void;
   onTogglePin: (note: LocalNote) => void;
   onTrash: (id: string) => void;
   onMove: (id: string) => void;
@@ -226,6 +227,13 @@ export function NoteList(props: NoteListProps) {
                 icon: note.pinned ? <UnpinIcon /> : <PinIcon />,
                 danger: false,
                 run: () => props.onTogglePin(note),
+              },
+              {
+                label: "Prywatne",
+                icon: <LockIcon />,
+                checked: note.tags.includes("prywatne"),
+                danger: false,
+                run: () => props.onPrivacy(note.id, !note.tags.includes("prywatne")),
               },
               { label: "Przenieś", icon: <FolderIcon />, danger: false, run: () => props.onMove(note.id) },
               { label: "Usuń", icon: <TrashIcon />, danger: true, run: () => props.onTrash(note.id) },

@@ -1,8 +1,10 @@
 import { useLayoutEffect, useRef, type MouseEvent, type ReactNode } from "react";
+import { CheckIcon } from "./icons.tsx";
 
 export interface MenuItem {
   label: string;
   icon: ReactNode;
+  checked?: boolean;
   danger: boolean;
   run: () => void;
 }
@@ -14,7 +16,7 @@ export interface MenuState {
 }
 
 export function placeMenu(x: number, y: number, items: MenuItem[]): MenuState {
-  return { x: Math.min(x, innerWidth - 236), y: Math.min(y, innerHeight - 160), items };
+  return { x, y, items };
 }
 
 export function menuOnContext(onMenu: (x: number, y: number) => void) {
@@ -34,7 +36,11 @@ export function ContextMenu({ menu }: { menu: MenuState | null }) {
   const ref = useRef<HTMLDivElement>(null);
 
   useLayoutEffect(() => {
-    if (menu) ref.current?.showPopover();
+    const el = ref.current;
+    if (!menu || !el) return;
+    el.showPopover();
+    el.style.insetBlockStart = `${Math.max(8, Math.min(menu.y, innerHeight - el.offsetHeight - 8))}px`;
+    el.style.insetInlineStart = `${Math.max(8, Math.min(menu.x, innerWidth - el.offsetWidth - 8))}px`;
   }, [menu]);
 
   return (
@@ -43,13 +49,13 @@ export function ContextMenu({ menu }: { menu: MenuState | null }) {
       popover="auto"
       role="menu"
       ref={ref}
-      style={menu ? { insetBlockStart: menu.y, insetInlineStart: menu.x } : undefined}
     >
       {menu?.items.map((item) => (
         <button
           key={item.label}
           type="button"
-          role="menuitem"
+          role={item.checked === undefined ? "menuitem" : "menuitemcheckbox"}
+          aria-checked={item.checked}
           className={item.danger ? "danger" : undefined}
           onClick={() => {
             ref.current?.hidePopover();
@@ -58,6 +64,7 @@ export function ContextMenu({ menu }: { menu: MenuState | null }) {
         >
           {item.icon}
           <span>{item.label}</span>
+          {item.checked && <CheckIcon className="privacy-check" />}
         </button>
       ))}
     </div>

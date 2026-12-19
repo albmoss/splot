@@ -12,7 +12,7 @@ import { extractTags, MAX_BODY, pageContent, privateBody, noteTitle, shareText }
 import { db, mergeNote, type LocalNote } from "../lib/db.ts";
 import { hasDraft, writeDraft } from "../lib/draft.ts";
 import { fullDate } from "../lib/format.ts";
-import { change, flushDraft, setPrivate } from "../lib/notes.ts";
+import { change, flushDraft } from "../lib/notes.ts";
 import { STARTER_TABLE } from "../lib/pagePreview.ts";
 import { sync } from "../lib/sync.ts";
 import { addFiles, canReadImageClipboard, clipboardFiles, FileTooLargeError, noteFiles, readClipboardImages } from "../lib/files.ts";
@@ -147,6 +147,7 @@ interface NotePaneProps {
   onToggleExpand?: () => void;
   onToast?: (text: string) => void;
   onBack: () => void;
+  onPrivacy: (id: string, enabled: boolean) => void;
   onTogglePin: (id: string, pinned: boolean) => void;
   onMove: (id: string) => void;
   onTrash: (id: string) => void;
@@ -172,6 +173,7 @@ export function NotePane({
   onToggleExpand,
   onToast,
   onBack,
+  onPrivacy,
   onTogglePin,
   onTrash,
   onMove,
@@ -642,14 +644,9 @@ export function NotePane({
               )}
             </div>
             <button type="button" role="menuitemcheckbox" aria-checked={isPrivate}
-              onClick={async () => {
+              onClick={() => {
                 closeMenu();
-                try {
-                  await setPrivate(noteId, !isPrivate);
-                  onToast?.(isPrivate ? "Dostęp według uprawnień" : "Prywatne · bez dostępu API");
-                } catch (error) {
-                  onToast?.(error instanceof Error && error.message === "Inline tag" ? "Usuń #prywatne z treści" : "Nie zapisano ustawienia");
-                }
+                onPrivacy(noteId, !isPrivate);
               }}>
               <LockIcon />
               <span>Prywatne</span>

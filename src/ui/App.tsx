@@ -14,7 +14,7 @@ import { dropDraft } from "../lib/draft.ts";
 import { clipboardFiles, FileTooLargeError, filesToMarkdown } from "../lib/files.ts";
 import { createFolder, deleteFolder, moveToFolder, renameFolder } from "../lib/folders.ts";
 import { plural, statusText } from "../lib/format.ts";
-import { change, createNote, discardIfEmpty, flushDraft, moveToTrash, restoreFromTrash, setPinned } from "../lib/notes.ts";
+import { change, createNote, discardIfEmpty, flushDraft, moveToTrash, restoreFromTrash, setPinned, setPrivate } from "../lib/notes.ts";
 import { sync, usePendingProposals, useSyncStatus, useUnratedIdeas } from "../lib/sync.ts";
 import { trace, traceState } from "../lib/trace.ts";
 import { AddInspiration } from "./AddInspiration.tsx";
@@ -130,6 +130,14 @@ function Workspace() {
   const [dropError, setDropError] = useState<string | null>(null);
   const [toast, setToast] = useState<{ id: number; text: string } | null>(null);
   const showToast = useCallback((text: string) => setToast({ id: Date.now(), text }), []);
+  const togglePrivacy = async (id: string, enabled: boolean) => {
+    try {
+      await setPrivate(id, enabled);
+      showToast(enabled ? "Prywatne · bez dostępu API" : "Dostęp według uprawnień");
+    } catch (error) {
+      showToast(error instanceof Error && error.message === "Inline tag" ? "Usuń #prywatne z treści" : "Nie zapisano ustawienia");
+    }
+  };
 
   const stack = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
@@ -958,6 +966,7 @@ function Workspace() {
             />
           ) : (
             <NoteList
+              onPrivacy={togglePrivacy}
               previews={previews}
               journal={journal}
               emptyOpen={emptyOpen}
@@ -1001,6 +1010,7 @@ function Workspace() {
         {showNote && (
           <section className="stack-view note-view" ref={noteView}>
             <NotePane
+              onPrivacy={togglePrivacy}
               noteId={selectedId}
               initial={all.find((n) => n.id === selectedId)}
               trash={trashMode}
