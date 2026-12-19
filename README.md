@@ -18,12 +18,13 @@ The app interface is in Polish. Screenshots and the demo use made-up data.
 
 ## Everyday notes
 
-Splot borrows its layout and feel from Apple Notes: folders on the left, a searchable note list in the middle, and a plain paper editor that saves every keystroke locally before syncing.
+Splot borrows its layout and feel from Apple Notes: folders on the left, a searchable collection of pages in the middle, and a plain paper editor that saves every keystroke locally before syncing.
 
+- Create a note, checklist, table, reading feed, link panel or gallery in any folder. Sort by date, group by page type or arrange pages by hand.
 - First line becomes the title, with `#tags`, checklists whose checked items sink to the bottom, 2-column tables, and `[[wiki links]]` with backlinks at the bottom of the note.
 - Drag files or images directly onto a note, folder, list, or board, or paste from the clipboard without opening a dialog.
 - Works offline on IndexedDB and resolves conflicts line by line, keeping overwritten versions in per-note history (up to 200 snapshots).
-- Soft-deleted notes stay in Recently Deleted for 30 days.
+- Soft-deleted notes stay in the trash for 30 days.
 - Font family, text size, and line spacing adjust per device in Settings.
 
 ## Inspiration board
@@ -34,9 +35,10 @@ Inspirations stay separate from regular notes in a masonry grid for photos, link
 
 ## AI agents without messing up your notes
 
-An agent never gets blind access to the database. Every integration starts with a scoped token in Settings (`Odczyt i zapis` or `Tylko odczyt`), and the full HTTP guide lives in [docs/api.md](docs/api.md).
+An agent never gets blind access to the database. Choose a token in Settings under `Agenci AI`. The [HTTP guide](docs/api.md) covers each endpoint.
 
-- Limit tokens to selected folders or disable access to Inspirations and Ideas independently.
+- Choose `Odczyt` for reading or `Zapis` for writing. Limit access by folder and feature.
+- `Pełny dostęp` lets an agent manage folders and pages, including deletions, without approval.
 - Notes tagged `#prywatne` stay hidden from every token, and detected passwords, keys, card numbers, IBANs, and PESELs are replaced with `⟦sekret-...⟧` placeholders when an agent reads them.
 - Require approval on edits or all writes so agent changes wait in `Do akceptacji` until you accept them.
 
@@ -51,14 +53,6 @@ When an agent proposes changes or new inspirations, they land in `Do akceptacji`
 <img src="docs/ideas.png" alt="Ideas view with category chips, material moodboard collage, and rating controls" width="840">
 
 Proactive suggestions from agents (outfits, material moodboards, desk setups, project ideas) go into `Pomysły` through `/api/v1/ideas`, leaving Inspirations and `Do akceptacji` uncluttered. Rate each card with a thumbs up or down and an optional reason, promote favorites into Inspirations in one click, and let agents query `/api/v1/ideas?rating=rated` to learn what you actually like.
-
-## Windows desktop stickies
-
-`desktop/` builds a small `.NET Framework` + `WebView2` host (`notatki-desk.exe`) that opens individual notes as desktop sticky windows anchored behind regular apps. Set your deployment URL in `%LOCALAPPDATA%\notatki-desk\config.txt`:
-
-```ini
-base=https://your-splot.workers.dev
-```
 
 ## Stack
 

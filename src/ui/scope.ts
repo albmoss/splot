@@ -34,7 +34,7 @@ export function inScope(note: LocalNote, scope: Scope, live: ReadonlySet<string>
 }
 
 export function scopeTitle(scope: Scope, folders: LocalFolder[]): string {
-  if (scope.kind === "trash") return "Ostatnio usunięte";
+  if (scope.kind === "trash") return "Kosz";
   if (scope.kind === "board") return "Inspiracje";
   if (scope.kind === "proposals") return "Do akceptacji";
   if (scope.kind === "ideas") return "Pomysły";

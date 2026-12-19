@@ -3,6 +3,7 @@ import type { SyncStatus } from "./sync.ts";
 
 const time = new Intl.DateTimeFormat("pl", { hour: "2-digit", minute: "2-digit" });
 const dayMonth = new Intl.DateTimeFormat("pl", { day: "numeric", month: "short" });
+const dayHeading = new Intl.DateTimeFormat("pl", { day: "numeric", month: "long" });
 const dayMonthYear = new Intl.DateTimeFormat("pl", { day: "numeric", month: "short", year: "numeric" });
 const longDate = new Intl.DateTimeFormat("pl", { dateStyle: "long", timeStyle: "short" });
 const monthName = new Intl.DateTimeFormat("pl", { month: "long" });
@@ -22,6 +23,13 @@ export function rowDate(ms: number, now = Date.now()): string {
   if (days <= 0) return time.format(ms);
   if (days === 1) return "Wczoraj";
   return (new Date(ms).getFullYear() === new Date(now).getFullYear() ? dayMonth : dayMonthYear).format(ms);
+}
+
+export function journalDate(ms: number, now = Date.now()): string {
+  const days = daysAgo(ms, now);
+  if (days <= 0) return "Dzisiaj";
+  if (days === 1) return "Wczoraj";
+  return (new Date(ms).getFullYear() === new Date(now).getFullYear() ? dayHeading : dayMonthYear).format(ms);
 }
 
 export function fullDate(ms: number): string {

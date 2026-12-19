@@ -3,32 +3,45 @@ import { EditorState } from "@tiptap/pm/state";
 import { Fragment, type Node as PMNode } from "@tiptap/pm/model";
 import { useLiveQuery } from "dexie-react-hooks";
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from "react";
-import { noteTitle, shareText } from "../../shared/text.ts";
+import {
+  createEmptyFeedBody,
+  createEmptyGalleryBody,
+  createStarterPanelsBody,
+  isStructuredKind,
+} from "../../shared/pages.ts";
+import { extractTags, MAX_BODY, noteTitle, shareText } from "../../shared/text.ts";
 import { db, mergeNote, type LocalNote } from "../lib/db.ts";
 import { hasDraft, writeDraft } from "../lib/draft.ts";
 import { fullDate } from "../lib/format.ts";
-import { flushDraft } from "../lib/notes.ts";
+import { change, flushDraft } from "../lib/notes.ts";
+import { STARTER_TABLE } from "../lib/pagePreview.ts";
 import { sync } from "../lib/sync.ts";
 import { addFiles, canReadImageClipboard, clipboardFiles, FileTooLargeError, noteFiles, readClipboardImages } from "../lib/files.ts";
 import { useNoteAppearance } from "../lib/prefs.ts";
 import { editorExtensions, IMAGE_OPEN_EVENT, LINK_TAP_EVENT, markdownSignature, setEditorKind, TAG_TAP_EVENT, TASK_TOGGLE } from "./editor.ts";
+import { FeedPage } from "./FeedPage.tsx";
+import { GalleryPage } from "./GalleryPage.tsx";
 import {
   AttachIcon,
   BackIcon,
   CheckIcon,
   ChecklistIcon,
   CloseIcon,
-  ComposeIcon,
   CopyIcon,
+  FeedIcon,
   FolderIcon,
+  GalleryIcon,
   HistoryIcon,
+  MaximizeIcon,
+  MinimizeIcon,
   MoreIcon,
+  PanelsIcon,
   PasteIcon,
   PinIcon,
   PlusIcon,
   RestoreIcon,
   ShareIcon,
-  StickyIcon,
+  TableIcon,
   TrashIcon,
   UnpinIcon,
 } from "./icons.tsx";
@@ -36,10 +49,22 @@ import { EmptyCreate } from "./EmptyCreate.tsx";
 import { FormatBar } from "./FormatBar.tsx";
 import { ImageViewer } from "./ImageViewer.tsx";
 import { ConfirmDialog } from "./Modal.tsx";
+import { PanelsPage } from "./PanelsPage.tsx";
 import { TableControls } from "./TableControls.tsx";
 
 const SAVE_DELAY = 350;
 const SINK_DELAY = 650;
+
+function isStarterBody(body: string): boolean {
+  const nonEmpty = body
+    .replace(/\r\n?/g, "\n")
+    .split("\n")
+    .map((line) => line.replace(/&nbsp;|&#160;/g, "").trim())
+    .filter(Boolean);
+  if (nonEmpty.length === 0) return true;
+  if (nonEmpty.length > 1) return false;
+  return !/^(?:\||!\[|[-*+]\s+\[[ xX]\]|>\s|```)/.test(nonEmpty[0]!);
+}
 
 function moveCheckedDown(editor: Editor) {
   const { state } = editor;
@@ -59,7 +84,6 @@ function moveCheckedDown(editor: Editor) {
 }
 
 const canShare = typeof navigator.share === "function";
-const canPinToDesktop = /Windows/.test(navigator.userAgent) && !window.chrome?.webview;
 
 function shareNote(markdown: string, files: File[]) {
   const data: ShareData = { title: noteTitle(markdown), text: shareText(markdown) };
@@ -137,6 +161,9 @@ interface NotePaneProps {
   initial?: LocalNote;
   trash: boolean;
   backLabel: string;
+  expanded?: boolean;
+  onToggleExpand?: () => void;
+  onToast?: (text: string) => void;
   onBack: () => void;
   onTogglePin: (id: string, pinned: boolean) => void;
   onMove: (id: string) => void;
@@ -152,7 +179,6 @@ interface NotePaneProps {
   onCompose?: () => void;
   onDropNew?: (files: File[]) => void;
   createLabel?: string | null;
-  sticky?: { drag: () => void; close: () => void; sharing: (active: boolean) => void };
 }
 
 export function NotePane({
@@ -160,6 +186,9 @@ export function NotePane({
   initial,
   trash,
   backLabel,
+  expanded,
+  onToggleExpand,
+  onToast,
   onBack,
   onTogglePin,
   onTrash,
@@ -175,10 +204,10 @@ export function NotePane({
   onCompose,
   onDropNew,
   createLabel,
-  sticky,
 }: NotePaneProps) {
   const live = useLiveQuery(() => (noteId ? db.notes.get(noteId) : undefined), [noteId]);
   const note = live?.id === noteId ? live : initial?.id === noteId ? initial : undefined;
+  const structured = Boolean(note && isStructuredKind(note.kind));
   const appearance = useNoteAppearance();
   const loadedId = useRef<string | null>(null);
   const lastBody = useRef("");
@@ -189,6 +218,7 @@ export function NotePane({
   const menu = useRef<HTMLDivElement>(null);
   const shareFiles = useRef<File[]>([]);
   const [focused, setFocused] = useState(false);
+  const [liveBody, setLiveBody] = useState("");
   const [lossy, setLossy] = useState<string | null>(null);
   const [unlocked, setUnlocked] = useState<string | null>(null);
   const [viewer, setViewer] = useState<{ src: string; alt: string } | null>(null);
@@ -209,7 +239,7 @@ export function NotePane({
     void flushDraft();
   };
 
-  const extensions = useMemo(() => editorExtensions("Nowa notatka"), []);
+  const extensions = useMemo(() => editorExtensions("Nowa strona"), []);
   const editor = useEditor({
     extensions,
     shouldRerenderOnTransaction: false,
@@ -240,6 +270,7 @@ export function NotePane({
       if (!id || !transaction.docChanged) return;
       const body = ed.getMarkdown();
       lastBody.current = body;
+      setLiveBody(body);
       writeDraft(id, body);
       clearTimeout(timer.current);
       timer.current = window.setTimeout(flush, SAVE_DELAY);
@@ -341,12 +372,24 @@ export function NotePane({
       loadedId.current = null;
     }
     if (!note) {
-      if (noteId === null) editor.commands.clearContent(false);
+      if (noteId === null) {
+        editor.commands.clearContent(false);
+        setLiveBody("");
+      }
+      return;
+    }
+    if (isStructuredKind(note.kind)) {
+      if (loadedId.current) {
+        flush();
+        loadedId.current = null;
+      }
+      setLossy(null);
       return;
     }
     if (loadedId.current !== note.id) {
       loadedId.current = note.id;
       lastBody.current = note.body;
+      setLiveBody(note.body);
       kind.current = note.kind;
       clearTimeout(sinkTimer.current);
       setEditorKind(editor, note.kind);
@@ -357,6 +400,10 @@ export function NotePane({
       if (!note.body && !trash) editor.commands.focus("end", { scrollIntoView: false });
       return;
     }
+    if (kind.current !== note.kind) {
+      kind.current = note.kind;
+      setEditorKind(editor, note.kind);
+    }
     if (note.incoming) {
       const markdown = editor.markdown;
       const normalize = (text: string) => (markdown ? markdown.serialize(markdown.parse(text)) : text);
@@ -364,6 +411,7 @@ export function NotePane({
       const next = mergeNote(note, note.incoming, local, normalize);
       if (next.body !== local) replaceKeepingCaret(editor, next.body, scroller.current);
       lastBody.current = next.body;
+      setLiveBody(next.body);
       writeDraft(note.id, next.body);
       void db.notes.put(next).then(() => {
         flush();
@@ -373,13 +421,14 @@ export function NotePane({
     }
     if (note.body !== lastBody.current && !hasDraft(note.id)) {
       lastBody.current = note.body;
+      setLiveBody(note.body);
       if (editor.getMarkdown() === note.body) return;
       replaceKeepingCaret(editor, note.body, scroller.current);
     }
   }, [editor, note, noteId, trash]);
 
   useEffect(() => {
-    document.title = note ? noteTitle(note.body) || "Nowa notatka" : "Splot";
+    document.title = note ? noteTitle(note.body) || "Nowa strona" : "Splot";
     return () => {
       document.title = "Splot";
     };
@@ -393,6 +442,85 @@ export function NotePane({
   }, [noteId, trash]);
 
   const hasFiles = (event: DragEvent<HTMLElement>) => event.dataTransfer.types.includes("Files");
+
+  const handleStructuredBody = useCallback(
+    (nextBody: string) => {
+      if (!noteId || trash) return;
+      if (nextBody.length > MAX_BODY) {
+        onToast?.("Brak miejsca na stronie");
+        return;
+      }
+      void change(noteId, (current) =>
+        current.body === nextBody
+          ? null
+          : { body: nextBody, tags: extractTags(nextBody), editedAt: Date.now() },
+      );
+    },
+    [noteId, trash, onToast],
+  );
+
+  const convertPage = useCallback(
+    async (target: "list" | "table" | "panels" | "feed" | "gallery") => {
+      if (!noteId || trash) return;
+      const currentText = editor && !editor.isDestroyed ? editor.getMarkdown() : liveBody;
+      const currentTitle = noteTitle(currentText).trim();
+      clearTimeout(timer.current);
+      timer.current = undefined;
+      await flushDraft();
+
+      if (target === "list") {
+        const nextBody = currentTitle ? `${currentTitle}\n\n- [ ] ` : "";
+        await change(noteId, () => ({
+          kind: "list",
+          body: nextBody,
+          tags: extractTags(nextBody),
+          editedAt: Date.now(),
+        }));
+        kind.current = "list";
+        lastBody.current = nextBody;
+        setLiveBody(nextBody);
+        if (editor && !editor.isDestroyed) {
+          setEditorKind(editor, "list");
+          loadDocument(editor, nextBody);
+          editor.commands.focus("end");
+        }
+        return;
+      }
+
+      if (target === "table") {
+        const nextBody = currentTitle ? `${currentTitle}\n\n${STARTER_TABLE}` : STARTER_TABLE;
+        await change(noteId, () => ({
+          body: nextBody,
+          tags: extractTags(nextBody),
+          editedAt: Date.now(),
+        }));
+        lastBody.current = nextBody;
+        setLiveBody(nextBody);
+        if (editor && !editor.isDestroyed) {
+          loadDocument(editor, nextBody);
+          editor.commands.focus("end");
+        }
+        return;
+      }
+
+      loadedId.current = null;
+      const nextBody =
+        target === "panels"
+          ? createStarterPanelsBody(currentTitle || "Linki")
+          : target === "feed"
+            ? createEmptyFeedBody(currentTitle || "Feed")
+            : createEmptyGalleryBody(currentTitle || "Galeria");
+      await change(noteId, () => ({
+        kind: target,
+        body: nextBody,
+        tags: extractTags(nextBody),
+        editedAt: Date.now(),
+      }));
+    },
+    [noteId, trash, editor, liveBody],
+  );
+
+  const isStarterState = Boolean(!trash && note && note.kind === "note" && isStarterBody(liveBody));
 
   if (!noteId) {
     return (
@@ -425,12 +553,227 @@ export function NotePane({
           if (files.length) onDropNew(files);
         }}
       >
-        {onCreate ? <EmptyCreate onCreate={onCreate} label={createLabel ?? "Nowa notatka"} /> : <div className="note-empty">Wybierz notatkę</div>}
+        {onCreate ? <EmptyCreate onCreate={onCreate} label={createLabel ?? "Nowa strona"} /> : <div className="note-empty">Wybierz stronę</div>}
         {dragging && onDropNew && (
           <div className="drop-overlay" aria-hidden="true">
             <AttachIcon />
-            <span>Nowa notatka</span>
+            <span>Nowa strona</span>
           </div>
+        )}
+      </div>
+    );
+  }
+
+  const backButton = (
+    <button type="button" className="nav-back glass narrow-only" aria-label={backLabel} onClick={onBack}>
+      <BackIcon />
+      <span>{backLabel}</span>
+    </button>
+  );
+
+  const toolbarEnd = (
+    <div className="toolbar-actions">
+      {trash ? (
+        <>
+          <button type="button" className="text-button glass restore-note" aria-label="Przywróć notatkę" onClick={() => onRestore(noteId)}>
+            <RestoreIcon />
+            Przywróć
+          </button>
+          <button type="button" className="icon-button glass danger" aria-label="Usuń na zawsze" onClick={() => onPurge(noteId)}>
+            <TrashIcon />
+          </button>
+        </>
+      ) : (
+        <>
+          {!structured && focused && (
+            <button
+              type="button"
+              className="icon-button glass done-button narrow-only"
+              aria-label="Gotowe"
+              title="Gotowe"
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => editor?.commands.blur()}
+            >
+              <CheckIcon />
+            </button>
+          )}
+          {onToggleExpand && (
+            <button
+              type="button"
+              className="icon-button wide-only expand-button"
+              aria-label={expanded ? "Zwiń widok" : "Rozwiń widok"}
+              title={expanded ? "Zwiń widok" : "Rozwiń widok"}
+              aria-pressed={expanded || undefined}
+              onClick={onToggleExpand}
+            >
+              {expanded ? <MinimizeIcon /> : <MaximizeIcon />}
+            </button>
+          )}
+          <button type="button" className="icon-button glass more-button" aria-label="Więcej" title="Więcej" popoverTarget="note-menu">
+            <MoreIcon />
+          </button>
+          <div
+            className="menu"
+            id="note-menu"
+            popover="auto"
+            ref={menu}
+            role="menu"
+            onToggle={(event) => {
+              if (structured || event.newState !== "open" || !editor || !canShare) return;
+              shareFiles.current = [];
+              void noteFiles(editor.getMarkdown()).then((files) => {
+                shareFiles.current = files;
+              });
+            }}
+          >
+            <div className="menu-tiles">
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  closeMenu();
+                  if (note) onTogglePin(note.id, !note.pinned);
+                }}
+              >
+                {note?.pinned ? <UnpinIcon /> : <PinIcon />}
+                <span>{note?.pinned ? "Odepnij" : "Przypnij"}</span>
+              </button>
+              {!structured && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    closeMenu();
+                    if (editor) void copyNote(editor).then(() => setToast((n) => n + 1));
+                  }}
+                >
+                  <CopyIcon />
+                  <span>Kopiuj</span>
+                </button>
+              )}
+              {!structured && canShare && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    closeMenu();
+                    if (editor) shareNote(editor.getMarkdown(), shareFiles.current);
+                  }}
+                >
+                  <ShareIcon />
+                  <span>Udostępnij</span>
+                </button>
+              )}
+            </div>
+            {!structured && canReadImageClipboard && !locked && (
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  closeMenu();
+                  void pastePhoto();
+                }}
+              >
+                <PasteIcon />
+                <span>Wklej zdjęcie</span>
+              </button>
+            )}
+            {note?.kind !== "inspiration" && (
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  closeMenu();
+                  flush();
+                  onMove(noteId);
+                }}
+              >
+                <FolderIcon />
+                <span>Przenieś</span>
+              </button>
+            )}
+            {!structured && note?.kind !== "list" && /^[ \t]*[-*+][ \t]+\[[xX]\]/m.test(note?.body ?? "") && (
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  closeMenu();
+                  if (editor) moveCheckedDown(editor);
+                }}
+              >
+                <ChecklistIcon />
+                <span>Odhaczone na dół</span>
+              </button>
+            )}
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                closeMenu();
+                flush();
+                onHistory(noteId);
+              }}
+            >
+              <HistoryIcon />
+              <span>Historia zmian</span>
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              className="danger"
+              onClick={() => {
+                closeMenu();
+                flush();
+                onTrash(noteId);
+              }}
+            >
+              <TrashIcon />
+              <span>Usuń</span>
+            </button>
+          </div>
+        </>
+      )}
+      <button type="button" className="icon-button wide-only" aria-label="Zamknij stronę" title="Zamknij (Esc)" onClick={onBack}>
+        <CloseIcon />
+      </button>
+    </div>
+  );
+
+  if (structured && note) {
+    return (
+      <div className="note-pane" data-structured={note.kind}>
+        {note.kind === "feed" && (
+          <FeedPage
+            note={note}
+            readOnly={trash}
+            backButton={backButton}
+            toolbarEnd={toolbarEnd}
+            onChangeBody={handleStructuredBody}
+            onOpenNote={onOpenNote}
+            onToast={onToast}
+          />
+        )}
+        {note.kind === "panels" && (
+          <PanelsPage
+            key={note.id}
+            note={note}
+            readOnly={trash}
+            backButton={backButton}
+            toolbarEnd={toolbarEnd}
+            onChangeBody={handleStructuredBody}
+            onToast={onToast}
+          />
+        )}
+        {note.kind === "gallery" && (
+          <GalleryPage
+            key={note.id}
+            note={note}
+            readOnly={trash}
+            backButton={backButton}
+            toolbarEnd={toolbarEnd}
+            onChangeBody={handleStructuredBody}
+            onToast={onToast}
+          />
         )}
       </div>
     );
@@ -440,7 +783,6 @@ export function NotePane({
     <div
       className="note-pane"
       data-focused={focused || undefined}
-      data-sticky={sticky ? "" : undefined}
       data-dragging={dragging && !locked ? "" : undefined}
       data-note-font={appearance.font}
       data-note-size={appearance.size}
@@ -470,222 +812,13 @@ export function NotePane({
         if (files.length) attach(files);
       }}
     >
-      {sticky ? (
-        <header
-          className="sticky-bar"
-          onPointerDown={(event) => event.target === event.currentTarget && sticky.drag()}
-          onPointerEnter={() => {
-            if (!editor || !canShare) return;
-            void noteFiles(editor.getMarkdown()).then((files) => {
-              shareFiles.current = files;
-            });
-          }}
-        >
-          <button
-            type="button"
-            className="sticky-button"
-            aria-label="Kopiuj"
-            title="Kopiuj"
-            onClick={() => editor && void copyNote(editor).then(() => setToast((n) => n + 1))}
-          >
-            <CopyIcon />
-          </button>
-          {canShare && (
-            <button
-              type="button"
-              className="sticky-button"
-              aria-label="Udostępnij"
-              title="Udostępnij"
-              onClick={() => {
-                if (!editor) return;
-                sticky.sharing(true);
-                void shareNote(editor.getMarkdown(), shareFiles.current).finally(() => sticky.sharing(false));
-              }}
-            >
-              <ShareIcon />
-            </button>
-          )}
-          <button type="button" className="sticky-button" aria-label="Zamknij karteczkę" title="Zamknij" onClick={sticky.close}>
-            <CloseIcon />
-          </button>
-        </header>
-      ) : (
       <header className="note-toolbar">
-        <button type="button" className="nav-back glass narrow-only" aria-label={backLabel} onClick={onBack}>
-          <BackIcon />
-          <span>{backLabel}</span>
-        </button>
+        {backButton}
         {!trash && <FormatBar editor={editor} disabled={locked} variant="toolbar" onAttach={attach} />}
-        <div className="toolbar-actions">
-          {trash ? (
-            <>
-              <button type="button" className="text-button glass restore-note" aria-label="Przywróć notatkę" onClick={() => onRestore(noteId)}>
-                <RestoreIcon />
-                Przywróć
-              </button>
-              <button type="button" className="icon-button glass danger" aria-label="Usuń na zawsze" onClick={() => onPurge(noteId)}>
-                <TrashIcon />
-              </button>
-            </>
-          ) : (
-            <>
-              {focused && (
-                <button
-                  type="button"
-                  className="icon-button glass done-button narrow-only"
-                  aria-label="Gotowe"
-                  title="Gotowe"
-                  onMouseDown={(event) => event.preventDefault()}
-                  onClick={() => editor?.commands.blur()}
-                >
-                  <CheckIcon />
-                </button>
-              )}
-              <button type="button" className="icon-button glass more-button" aria-label="Więcej" popoverTarget="note-menu">
-                <MoreIcon />
-              </button>
-              <div
-                className="menu"
-                id="note-menu"
-                popover="auto"
-                ref={menu}
-                role="menu"
-                onToggle={(event) => {
-                  if (event.newState !== "open" || !editor || !canShare) return;
-                  shareFiles.current = [];
-                  void noteFiles(editor.getMarkdown()).then((files) => {
-                    shareFiles.current = files;
-                  });
-                }}
-              >
-                <div className="menu-tiles">
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      closeMenu();
-                      if (note) onTogglePin(note.id, !note.pinned);
-                    }}
-                  >
-                    {note?.pinned ? <UnpinIcon /> : <PinIcon />}
-                    <span>{note?.pinned ? "Odepnij" : "Przypnij"}</span>
-                  </button>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      closeMenu();
-                      if (editor) void copyNote(editor).then(() => setToast((n) => n + 1));
-                    }}
-                  >
-                    <CopyIcon />
-                    <span>Kopiuj</span>
-                  </button>
-                  {canShare && (
-                    <button
-                      type="button"
-                      role="menuitem"
-                      onClick={() => {
-                        closeMenu();
-                        if (editor) shareNote(editor.getMarkdown(), shareFiles.current);
-                      }}
-                    >
-                      <ShareIcon />
-                      <span>Udostępnij</span>
-                    </button>
-                  )}
-                </div>
-                {canReadImageClipboard && !locked && (
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      closeMenu();
-                      void pastePhoto();
-                    }}
-                  >
-                    <PasteIcon />
-                    <span>Wklej zdjęcie</span>
-                  </button>
-                )}
-                {note?.kind !== "inspiration" && (
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      closeMenu();
-                      flush();
-                      onMove(noteId);
-                    }}
-                  >
-                    <FolderIcon />
-                    <span>Przenieś</span>
-                  </button>
-                )}
-                {note?.kind !== "list" && /^[ \t]*[-*+][ \t]+\[[xX]\]/m.test(note?.body ?? "") && (
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      closeMenu();
-                      if (editor) moveCheckedDown(editor);
-                    }}
-                  >
-                    <ChecklistIcon />
-                    <span>Odhaczone na dół</span>
-                  </button>
-                )}
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    closeMenu();
-                    flush();
-                    onHistory(noteId);
-                  }}
-                >
-                  <HistoryIcon />
-                  <span>Historia zmian</span>
-                </button>
-                {canPinToDesktop && (
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      closeMenu();
-                      flush();
-                      location.href = `notatki-desk://open?note=${noteId}`;
-                    }}
-                  >
-                    <StickyIcon />
-                    <span>Karteczka na pulpicie</span>
-                  </button>
-                )}
-                <button
-                  type="button"
-                  role="menuitem"
-                  className="danger"
-                  onClick={() => {
-                    closeMenu();
-                    flush();
-                    onTrash(noteId);
-                  }}
-                >
-                  <TrashIcon />
-                  <span>Usuń</span>
-                </button>
-              </div>
-            </>
-          )}
-          <button type="button" className="icon-button wide-only" aria-label="Zamknij notatkę" title="Zamknij (Esc)" onClick={onBack}>
-            <CloseIcon />
-          </button>
-        </div>
+        {toolbarEnd}
       </header>
-      )}
       <div className="note-scroll" ref={setScroller}>
-        {note && !sticky && <p className="note-date">{fullDate(note.editedAt)}</p>}
-        {sticky && note?.deletedAt && <p className="note-empty">Ta notatka jest w koszu.</p>}
+        {note && <p className="note-date">{fullDate(note.editedAt)}</p>}
         {!trash && locked && (
           <div className="note-notice" role="status">
             <span>Część tej notatki może zniknąć przy edycji.</span>
@@ -695,7 +828,31 @@ export function NotePane({
           </div>
         )}
         <EditorContent editor={editor} className="note-content" />
-        {!trash && !sticky && backlinks && backlinks.length > 0 && (
+        {isStarterState && (
+          <div className="page-starter" role="group" aria-label="Typ strony">
+            <button type="button" className="page-starter-pill" onClick={() => void convertPage("list")}>
+              <ChecklistIcon />
+              <span>Lista</span>
+            </button>
+            <button type="button" className="page-starter-pill" onClick={() => void convertPage("table")}>
+              <TableIcon />
+              <span>Tabela</span>
+            </button>
+            <button type="button" className="page-starter-pill" onClick={() => void convertPage("panels")}>
+              <PanelsIcon />
+              <span>Panele</span>
+            </button>
+            <button type="button" className="page-starter-pill" onClick={() => void convertPage("feed")}>
+              <FeedIcon />
+              <span>Feed</span>
+            </button>
+            <button type="button" className="page-starter-pill" onClick={() => void convertPage("gallery")}>
+              <GalleryIcon />
+              <span>Galeria</span>
+            </button>
+          </div>
+        )}
+        {!trash && backlinks && backlinks.length > 0 && (
           <nav className="backlinks" aria-label="Wspomniane w">
             <h2 className="backlinks-label">Wspomniane w</h2>
             <ul>
@@ -711,15 +868,15 @@ export function NotePane({
         )}
         {!trash && <TableControls editor={editor} scroller={scrollEl} />}
       </div>
-      {!trash && !sticky && <FormatBar editor={editor} disabled={locked} variant="dock" onAttach={attach} />}
-      {!trash && !sticky && onCompose && (
+      {!trash && <FormatBar editor={editor} disabled={locked} variant="dock" onAttach={attach} />}
+      {!trash && onCompose && (
         <button
           type="button"
           className="icon-button glass dock-compose narrow-only"
-          aria-label={createLabel ?? "Nowa notatka"}
+          aria-label={createLabel ?? "Nowa strona"}
           onClick={onCompose}
         >
-          {createLabel ? <PlusIcon /> : <ComposeIcon />}
+          <PlusIcon />
         </button>
       )}
       {toast > 0 && (

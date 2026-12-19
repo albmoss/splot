@@ -306,7 +306,7 @@ function listGhost(view: EditorView): HTMLElement {
   return row;
 }
 
-export function editorExtensions(placeholder: string): AnyExtension[] {
+export function editorExtensions(placeholder = "Nowa strona"): AnyExtension[] {
   return [
     StarterKit.configure({
       heading: { levels: [1, 2, 3] },

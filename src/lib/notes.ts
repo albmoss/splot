@@ -1,3 +1,4 @@
+import { isStructuredKind } from "../../shared/pages.ts";
 import { extractTags, MAX_BODY } from "../../shared/text.ts";
 import type { NoteKind } from "../../shared/types.ts";
 import { db, type LocalNote } from "./db.ts";
@@ -67,7 +68,7 @@ export function restoreFromTrash(id: string) {
 export async function discardIfEmpty(id: string) {
   await flushDraft();
   const note = await db.notes.get(id);
-  if (!note || note.deletedAt || note.body.trim()) return;
+  if (!note || note.deletedAt || isStructuredKind(note.kind) || note.body.trim()) return;
   if (note.rev === 0) await db.notes.delete(id);
   else await moveToTrash(id);
 }

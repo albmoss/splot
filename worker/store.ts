@@ -1,15 +1,40 @@
 import { inspirationBody } from "../shared/board.ts";
 import { linkKey, linkTargets } from "../shared/links.ts";
 import { mergeText } from "../shared/merge.ts";
+import {
+  parseFeedPage,
+  parsePanelsPage,
+  serializeFeedPage,
+  serializePanelsPage,
+  type FeedPageEntry,
+  type PanelsPageCard,
+  type PanelsPageColumn,
+} from "../shared/pages.ts";
 import { redactSecrets } from "../shared/secrets.ts";
 import { appendBlock, DAY_MS, extractTags, matchesQuery, MAX_BODY, MAX_QUERY, noteTitle, TRASH_DAYS } from "../shared/text.ts";
 import {
   isIdeaCategory,
   isNoteKind,
+  isPanelCardStyle,
+  isPanelColor,
+  isPanelLayout,
+  MAX_CARD_DESC,
+  MAX_CARD_TITLE,
+  MAX_COLUMN_NAME,
+  MAX_FEED_SUMMARY,
+  MAX_FEED_TAG_LEN,
+  MAX_FEED_TAGS,
+  MAX_FEED_TITLE,
   MAX_FOLDER_NAME,
   MAX_IDEA_REASON,
+  MAX_PANEL_NAME,
+  MAX_SUBCATEGORY,
+  PANEL_CARD_STYLES,
+  PANEL_COLORS,
+  PANEL_LAYOUTS,
   type ApiTokenInfo,
   type ApprovalMode,
+  type FeedItem,
   type FolderChange,
   type FolderRecord,
   type Idea,
@@ -19,6 +44,13 @@ import {
   type NoteKind,
   type NoteRecord,
   type NoteVersion,
+  type Panel,
+  type PanelCard,
+  type PanelCardStyle,
+  type PanelColor,
+  type PanelColumn,
+  type PanelLayout,
+  type PanelWithData,
   type Proposal,
   type ProposalAction,
   type ProposalStatus,
@@ -138,6 +170,61 @@ const SCHEMA = [
   )`,
   `CREATE INDEX IF NOT EXISTS ideas_created ON ideas (deleted_at, created_at DESC)`,
   `CREATE INDEX IF NOT EXISTS ideas_rating ON ideas (deleted_at, rating, rated_at DESC)`,
+  `CREATE TABLE IF NOT EXISTS feed_items (
+    id TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    url TEXT,
+    summary TEXT NOT NULL DEFAULT '',
+    tags TEXT NOT NULL DEFAULT '[]',
+    read INTEGER NOT NULL DEFAULT 0,
+    read_at INTEGER,
+    source TEXT NOT NULL DEFAULT 'owner',
+    promoted_card_id TEXT,
+    promoted_panel_id TEXT,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    deleted_at INTEGER
+  )`,
+  `CREATE INDEX IF NOT EXISTS feed_items_status ON feed_items (deleted_at, read, created_at DESC)`,
+  `CREATE TABLE IF NOT EXISTS panels (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    layout TEXT NOT NULL DEFAULT 'board',
+    card_style TEXT NOT NULL DEFAULT 'rect',
+    position INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    deleted_at INTEGER
+  )`,
+  `CREATE INDEX IF NOT EXISTS panels_live ON panels (deleted_at, position)`,
+  `CREATE TABLE IF NOT EXISTS panel_columns (
+    id TEXT PRIMARY KEY,
+    panel_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    color TEXT NOT NULL DEFAULT 'slate',
+    position INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    deleted_at INTEGER
+  )`,
+  `CREATE INDEX IF NOT EXISTS panel_columns_panel ON panel_columns (panel_id, deleted_at, position)`,
+  `CREATE TABLE IF NOT EXISTS panel_cards (
+    id TEXT PRIMARY KEY,
+    panel_id TEXT NOT NULL,
+    column_id TEXT NOT NULL,
+    title TEXT NOT NULL,
+    url TEXT,
+    description TEXT NOT NULL DEFAULT '',
+    subcategory TEXT NOT NULL DEFAULT '',
+    tags TEXT NOT NULL DEFAULT '[]',
+    position INTEGER NOT NULL DEFAULT 0,
+    source_feed_id TEXT,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    deleted_at INTEGER
+  )`,
+  `CREATE INDEX IF NOT EXISTS panel_cards_panel ON panel_cards (panel_id, deleted_at)`,
+  `CREATE INDEX IF NOT EXISTS panel_cards_column ON panel_cards (column_id, deleted_at, position)`,
 ];
 
 export const HIDDEN_TAG = "prywatne";
@@ -211,22 +298,39 @@ interface TokenRow {
   board: number;
   approval: ApprovalMode;
   ideas: number;
+  feed: number;
+  panels: number;
 }
 
-const TOKEN_COLUMNS = "id, name, scope, created_at, last_used_at, folders, board, approval, ideas";
+const TOKEN_COLUMNS = "id, name, scope, created_at, last_used_at, folders, board, approval, ideas, feed, panels";
+
+export function effectiveToken(token: ApiTokenInfo): ApiTokenInfo {
+  if (token.scope !== "full") return token;
+  return { ...token, folders: null, board: true, ideas: true, feed: true, panels: true, approval: "none" };
+}
+
+function normalizeAccess(access: TokenAccess | undefined): TokenAccess | undefined {
+  if (!access) return undefined;
+  if ((access as Partial<ApiTokenInfo>).scope === "full") {
+    return { folders: null, board: true, ideas: true, feed: true, panels: true };
+  }
+  return access;
+}
 
 function toToken(row: TokenRow, lastUsedAt = row.last_used_at): ApiTokenInfo {
-  return {
+  return effectiveToken({
     id: row.id,
     name: row.name,
     scope: row.scope,
     folders: row.folders === null ? null : (JSON.parse(row.folders) as (string | null)[]),
     board: row.board === 1,
     ideas: row.ideas !== 0,
+    feed: row.feed !== 0,
+    panels: row.panels !== 0,
     approval: row.approval,
     createdAt: row.created_at,
     lastUsedAt,
-  };
+  });
 }
 
 interface IdeaRow {
@@ -335,6 +439,417 @@ export function folderName(value: unknown): string | null {
   return name.length >= 1 && name.length <= MAX_FOLDER_NAME ? name : null;
 }
 
+export type InputError = { error: string; maxLength?: number; allowed?: readonly string[] };
+
+export function isInputError(value: unknown): value is InputError {
+  return typeof value === "object" && value !== null && typeof (value as { error?: unknown }).error === "string";
+}
+
+export function asRecord(value: unknown): Record<string, unknown> | null {
+  return typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
+}
+
+export function normalizeLinkUrl(value: unknown): string | null | "invalid" {
+  if (value === undefined || value === null || value === "") return null;
+  if (typeof value !== "string") return "invalid";
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  if (trimmed.length > 2048) return "invalid";
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === "http:" || parsed.protocol === "https:" ? parsed.href : "invalid";
+  } catch {
+    return "invalid";
+  }
+}
+
+export function normalizeTags(value: unknown): string[] | null {
+  if (value === undefined || value === null) return [];
+  const list: unknown[] | null = typeof value === "string" ? value.split(",") : Array.isArray(value) ? value : null;
+  if (!list) return null;
+  const out: string[] = [];
+  for (const item of list) {
+    if (typeof item !== "string") return null;
+    const tag = item.trim().replace(/^#+/, "").trim().toLowerCase().slice(0, MAX_FEED_TAG_LEN).trim();
+    if (tag && !out.includes(tag)) out.push(tag);
+    if (out.length >= MAX_FEED_TAGS) break;
+  }
+  return out;
+}
+
+export function plainSummary(markdown: string, max = 200): string {
+  const withoutHeadings = markdown.replace(/^[ \t]*#{1,6}[ \t]+.*$/gm, "").trim();
+  const source = withoutHeadings || markdown;
+  const text = source
+    .replace(/```[\s\S]*?```/g, " ")
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, " ")
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/<[^>\n]+>/g, " ")
+    .replace(/^[ \t]*(?:>[ \t]?)+/gm, "")
+    .replace(/^[ \t]*(?:#{1,6}[ \t]+|[-*+][ \t]+(?:\[[ xX]\][ \t]+)?|\d+[.)][ \t]+)/gm, "")
+    .replace(/[*_~`]+/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (text.length <= max) return text;
+  const cut = text.slice(0, max - 1);
+  const space = cut.lastIndexOf(" ");
+  return `${(space > max * 0.6 ? cut.slice(0, space) : cut).trimEnd()}…`;
+}
+
+function readText(value: unknown, field: string, max: number, required: boolean): string | undefined | InputError {
+  if (value === undefined) return required ? { error: `${field}_required` } : undefined;
+  if (value === null && !required) return "";
+  if (typeof value !== "string") return { error: `invalid_${field}` };
+  const trimmed = value.trim();
+  if (required && !trimmed) return { error: `${field}_required` };
+  if (trimmed.length > max) return { error: `${field}_too_long`, maxLength: max };
+  return trimmed;
+}
+
+function readPosition(value: unknown): number | undefined | InputError {
+  if (value === undefined) return undefined;
+  return Number.isInteger(value) && (value as number) >= 0 ? (value as number) : { error: "invalid_position" };
+}
+
+export interface FeedPatch {
+  title?: string;
+  url?: string | null;
+  summary?: string;
+  tags?: string[];
+  read?: boolean;
+}
+
+export interface FeedCreate extends FeedPatch {
+  title: string;
+}
+
+export function parseFeedInput(body: Record<string, unknown>, create: true): FeedCreate | InputError;
+export function parseFeedInput(body: Record<string, unknown>, create: false): FeedPatch | InputError;
+export function parseFeedInput(body: Record<string, unknown>, create: boolean): FeedPatch | InputError {
+  const out: FeedPatch = {};
+  const title = readText(body.title, "title", MAX_FEED_TITLE, create || body.title !== undefined);
+  if (isInputError(title)) return title;
+  if (title !== undefined) out.title = title;
+  if (body.url !== undefined) {
+    const url = normalizeLinkUrl(body.url);
+    if (url === "invalid") return { error: "invalid_url" };
+    out.url = url;
+  }
+  if (body.summary !== undefined && body.summary !== null) {
+    if (typeof body.summary !== "string") return { error: "invalid_summary" };
+    const summary = body.summary.trim();
+    if (summary.length > MAX_FEED_SUMMARY) return { error: "summary_too_long", maxLength: MAX_FEED_SUMMARY };
+    out.summary = summary;
+  } else if (body.summary === null) out.summary = "";
+  if (body.tags !== undefined) {
+    const tags = normalizeTags(body.tags);
+    if (!tags) return { error: "invalid_tags" };
+    out.tags = tags;
+  }
+  if (body.read !== undefined) {
+    if (typeof body.read !== "boolean") return { error: "invalid_read" };
+    out.read = body.read;
+  }
+  return out;
+}
+
+export interface ColumnPatch {
+  name?: string;
+  color?: PanelColor;
+  position?: number;
+}
+
+export interface ColumnCreate extends ColumnPatch {
+  id?: string;
+  name: string;
+}
+
+export function parseColumnInput(body: Record<string, unknown>, create: true): ColumnCreate | InputError;
+export function parseColumnInput(body: Record<string, unknown>, create: false): ColumnPatch | InputError;
+export function parseColumnInput(body: Record<string, unknown>, create: boolean): ColumnPatch | InputError {
+  const out: ColumnPatch = {};
+  const name = readText(body.name, "name", MAX_COLUMN_NAME, create || body.name !== undefined);
+  if (isInputError(name)) return name;
+  if (name !== undefined) out.name = name;
+  if (body.color !== undefined) {
+    if (!isPanelColor(body.color)) return { error: "invalid_color", allowed: PANEL_COLORS };
+    out.color = body.color;
+  }
+  const position = readPosition(body.position);
+  if (isInputError(position)) return position;
+  if (position !== undefined) out.position = position;
+  return out;
+}
+
+export interface PanelPatch {
+  name?: string;
+  layout?: PanelLayout;
+  cardStyle?: PanelCardStyle;
+  position?: number;
+}
+
+export interface PanelCreate extends PanelPatch {
+  id?: string;
+  name: string;
+  columns?: ColumnCreate[];
+}
+
+const MAX_INITIAL_COLUMNS = 50;
+
+export function parsePanelInput(body: Record<string, unknown>, create: true): PanelCreate | InputError;
+export function parsePanelInput(body: Record<string, unknown>, create: false): PanelPatch | InputError;
+export function parsePanelInput(body: Record<string, unknown>, create: boolean): PanelPatch | PanelCreate | InputError {
+  const out: PanelPatch & { columns?: ColumnCreate[] } = {};
+  const name = readText(body.name, "name", MAX_PANEL_NAME, create || body.name !== undefined);
+  if (isInputError(name)) return name;
+  if (name !== undefined) out.name = name;
+  if (body.layout !== undefined) {
+    if (!isPanelLayout(body.layout)) return { error: "invalid_layout", allowed: PANEL_LAYOUTS };
+    out.layout = body.layout;
+  }
+  if (body.cardStyle !== undefined) {
+    if (!isPanelCardStyle(body.cardStyle)) return { error: "invalid_card_style", allowed: PANEL_CARD_STYLES };
+    out.cardStyle = body.cardStyle;
+  }
+  const position = readPosition(body.position);
+  if (isInputError(position)) return position;
+  if (position !== undefined) out.position = position;
+  if (create && body.columns !== undefined) {
+    if (!Array.isArray(body.columns) || body.columns.length > MAX_INITIAL_COLUMNS) return { error: "invalid_columns" };
+    const columns: ColumnCreate[] = [];
+    for (const raw of body.columns) {
+      const record = typeof raw === "string" ? { name: raw } : asRecord(raw);
+      if (!record) return { error: "invalid_columns" };
+      const column = parseColumnInput(record, true);
+      if (isInputError(column)) return column;
+      columns.push({ name: column.name, ...(column.color ? { color: column.color } : {}) });
+    }
+    out.columns = columns;
+  }
+  return out;
+}
+
+export interface CardPatch {
+  columnId?: string;
+  title?: string;
+  url?: string | null;
+  description?: string;
+  subcategory?: string;
+  tags?: string[];
+  position?: number;
+}
+
+export interface CardCreate extends CardPatch {
+  id?: string;
+  columnId: string;
+  title: string;
+  sourceFeedId?: string | null;
+}
+
+export function parseCardInput(body: Record<string, unknown>, create: boolean): CardPatch | InputError {
+  const out: CardPatch = {};
+  if (body.columnId !== undefined) {
+    if (typeof body.columnId !== "string" || !body.columnId.trim()) return { error: "invalid_column" };
+    out.columnId = body.columnId.trim();
+  }
+  const title = readText(body.title, "title", MAX_CARD_TITLE, create || body.title !== undefined);
+  if (isInputError(title)) return title;
+  if (title !== undefined) out.title = title;
+  if (body.url !== undefined) {
+    const url = normalizeLinkUrl(body.url);
+    if (url === "invalid") return { error: "invalid_url" };
+    out.url = url;
+  }
+  const description = readText(body.description, "description", MAX_CARD_DESC, false);
+  if (isInputError(description)) return description;
+  if (description !== undefined) out.description = description;
+  const subcategory = readText(body.subcategory, "subcategory", MAX_SUBCATEGORY, false);
+  if (isInputError(subcategory)) return subcategory;
+  if (subcategory !== undefined) out.subcategory = subcategory;
+  if (body.tags !== undefined) {
+    const tags = normalizeTags(body.tags);
+    if (!tags) return { error: "invalid_tags" };
+    out.tags = tags;
+  }
+  const position = readPosition(body.position);
+  if (isInputError(position)) return position;
+  if (position !== undefined) out.position = position;
+  return out;
+}
+
+export interface FeedQuery {
+  status?: "unread" | "read" | "all";
+  tag?: string;
+  since?: number;
+  q?: string;
+  limit?: number;
+}
+
+export interface PromoteFeedOptions {
+  panelId?: string;
+  columnId?: string;
+  panel?: string;
+  column?: string;
+  subcategory?: string;
+  description?: string;
+}
+
+export function parsePromoteInput(body: Record<string, unknown>): PromoteFeedOptions | InputError {
+  const out: PromoteFeedOptions = {};
+  for (const key of ["panelId", "columnId", "panel", "column"] as const) {
+    if (body[key] !== undefined && body[key] !== null) {
+      if (typeof body[key] !== "string") return { error: `invalid_${key}` };
+      const trimmed = body[key].trim();
+      if (trimmed) out[key] = trimmed;
+    }
+  }
+  const description = readText(body.description, "description", MAX_CARD_DESC, false);
+  if (isInputError(description)) return description;
+  if (description !== undefined) out.description = description;
+  const subcategory = readText(body.subcategory, "subcategory", MAX_SUBCATEGORY, false);
+  if (isInputError(subcategory)) return subcategory;
+  if (subcategory !== undefined) out.subcategory = subcategory;
+  return out;
+}
+
+export type PromoteFeedResult = { item: FeedItem; card: PanelCard; panel: Panel; column: PanelColumn };
+
+export const DEFAULT_PANEL_NAME = "Linki";
+export const DEFAULT_PANEL_COLUMNS: readonly { name: string; color: PanelColor }[] = [
+  { name: "design", color: "purple" },
+  { name: "ai", color: "blue" },
+  { name: "nauka", color: "teal" },
+  { name: "seo", color: "green" },
+  { name: "cv i praca", color: "indigo" },
+  { name: "studia", color: "coral" },
+];
+
+interface FeedRow {
+  id: string;
+  title: string;
+  url: string | null;
+  summary: string;
+  tags: string;
+  read: number;
+  read_at: number | null;
+  source: string;
+  promoted_card_id: string | null;
+  promoted_panel_id: string | null;
+  created_at: number;
+  updated_at: number;
+  deleted_at: number | null;
+}
+
+interface PanelRow {
+  id: string;
+  name: string;
+  layout: string;
+  card_style: string;
+  position: number;
+  created_at: number;
+  updated_at: number;
+  deleted_at: number | null;
+}
+
+interface ColumnRow {
+  id: string;
+  panel_id: string;
+  name: string;
+  color: string;
+  position: number;
+  created_at: number;
+  updated_at: number;
+  deleted_at: number | null;
+}
+
+interface CardRow {
+  id: string;
+  panel_id: string;
+  column_id: string;
+  title: string;
+  url: string | null;
+  description: string;
+  subcategory: string;
+  tags: string;
+  position: number;
+  source_feed_id: string | null;
+  created_at: number;
+  updated_at: number;
+  deleted_at: number | null;
+}
+
+function toFeed(row: FeedRow): FeedItem {
+  return {
+    id: row.id,
+    title: row.title,
+    url: row.url,
+    summary: row.summary,
+    tags: JSON.parse(row.tags) as string[],
+    read: row.read === 1,
+    readAt: row.read_at,
+    source: row.source,
+    promotedCardId: row.promoted_card_id,
+    promotedPanelId: row.promoted_panel_id,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+function toPanel(row: PanelRow): Panel {
+  return {
+    id: row.id,
+    name: row.name,
+    layout: isPanelLayout(row.layout) ? row.layout : "board",
+    cardStyle: isPanelCardStyle(row.card_style) ? row.card_style : "rect",
+    position: row.position,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+function toColumn(row: ColumnRow): PanelColumn {
+  return {
+    id: row.id,
+    panelId: row.panel_id,
+    name: row.name,
+    color: isPanelColor(row.color) ? row.color : "slate",
+    position: row.position,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+function toCard(row: CardRow): PanelCard {
+  return {
+    id: row.id,
+    panelId: row.panel_id,
+    columnId: row.column_id,
+    title: row.title,
+    url: row.url,
+    description: row.description,
+    subcategory: row.subcategory,
+    tags: JSON.parse(row.tags) as string[],
+    position: row.position,
+    sourceFeedId: row.source_feed_id,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+function pickRef<T extends { id: string; name: string }>(rows: T[], ref: string): string | "not_found" | "ambiguous" {
+  const value = ref.trim();
+  if (!value) return "not_found";
+  const exact = rows.find((r) => r.id === value);
+  if (exact) return exact.id;
+  const lower = value.toLowerCase();
+  const named = rows.filter((r) => r.name.trim().toLowerCase() === lower);
+  if (named.length) return named.length > 1 ? "ambiguous" : named[0].id;
+  if (lower.length < 6 || !/^[0-9a-f-]+$/.test(lower)) return "not_found";
+  const prefixed = rows.filter((r) => r.id.startsWith(lower));
+  if (prefixed.length === 0) return "not_found";
+  return prefixed.length > 1 ? "ambiguous" : prefixed[0].id;
+}
+
 function toRecord(row: NoteRow): NoteRecord {
   return {
     id: row.id,
@@ -417,6 +932,8 @@ export class Store {
     if (!tokenColumns.has("board")) sql.run("ALTER TABLE api_tokens ADD COLUMN board INTEGER NOT NULL DEFAULT 1");
     if (!tokenColumns.has("approval")) sql.run("ALTER TABLE api_tokens ADD COLUMN approval TEXT NOT NULL DEFAULT 'none'");
     if (!tokenColumns.has("ideas")) sql.run("ALTER TABLE api_tokens ADD COLUMN ideas INTEGER NOT NULL DEFAULT 1");
+    if (!tokenColumns.has("feed")) sql.run("ALTER TABLE api_tokens ADD COLUMN feed INTEGER NOT NULL DEFAULT 1");
+    if (!tokenColumns.has("panels")) sql.run("ALTER TABLE api_tokens ADD COLUMN panels INTEGER NOT NULL DEFAULT 1");
   }
 
   currentRev(): number {
@@ -615,7 +1132,8 @@ export class Store {
     });
   }
 
-  private scopeWhere(access: TokenAccess | undefined, params: unknown[]): string {
+  private scopeWhere(rawAccess: TokenAccess | undefined, params: unknown[]): string {
+    const access = normalizeAccess(rawAccess);
     if (!access) return "1";
     const parts = [`NOT EXISTS (SELECT 1 FROM json_each(notes.tags) WHERE value = '${HIDDEN_TAG}')`];
     if (access.folders === null) {
@@ -712,7 +1230,8 @@ export class Store {
     );
   }
 
-  listFolders(access?: TokenAccess): FolderSummary[] {
+  listFolders(rawAccess?: TokenAccess): FolderSummary[] {
+    const access = normalizeAccess(rawAccess);
     const params: unknown[] = [];
     const scope = this.scopeWhere(access, params);
     const folders = this.sql.all<FolderSummary>(
@@ -743,14 +1262,16 @@ export class Store {
     return matches.length > 1 ? "ambiguous" : matches[0][0];
   }
 
-  inScope(kind: NoteKind, folderId: string | null, access: TokenAccess): boolean {
+  inScope(kind: NoteKind, folderId: string | null, rawAccess: TokenAccess): boolean {
+    const access = normalizeAccess(rawAccess)!;
     if (kind === "inspiration") return access.board;
     if (access.folders === null) return true;
     if (folderId !== null && this.isLiveFolder(folderId)) return access.folders.includes(folderId);
     return access.folders.includes(null);
   }
 
-  fileVisible(fileId: string, access: TokenAccess): boolean {
+  fileVisible(fileId: string, rawAccess: TokenAccess): boolean {
+    const access = normalizeAccess(rawAccess)!;
     const params: unknown[] = [fileId];
     const scope = this.scopeWhere(access, params);
     if (this.sql.all(`SELECT 1 FROM notes WHERE deleted_at IS NULL AND instr(body, ?) > 0 AND ${scope} LIMIT 1`, ...params).length > 0) {
@@ -776,6 +1297,53 @@ export class Store {
     return this.sql.tx(() =>
       toFolder(this.writeFolder({ id, name, created_at: now, updated_at: now, deleted_at: null })),
     );
+  }
+
+  renameFolder(id: string, name: string, now: number): FolderRecord | null {
+    return this.sql.tx(() => {
+      const existing = this.folderRow(id);
+      if (!existing || existing.deleted_at !== null) return null;
+      if (existing.name === name) return toFolder(existing);
+      return toFolder(
+        this.writeFolder({
+          id: existing.id,
+          name,
+          created_at: existing.created_at,
+          updated_at: Math.max(now, existing.updated_at + 1),
+          deleted_at: null,
+        }),
+      );
+    });
+  }
+
+  deleteFolder(id: string, now: number, author = "agent"): boolean {
+    return this.sql.tx(() => {
+      const existing = this.folderRow(id);
+      if (!existing || existing.deleted_at !== null) return false;
+      this.writeFolder({
+        id: existing.id,
+        name: existing.name,
+        created_at: existing.created_at,
+        updated_at: Math.max(now, existing.updated_at + 1),
+        deleted_at: now,
+      });
+      const notes = this.sql.all<NoteRow>("SELECT * FROM notes WHERE folder_id = ? AND deleted_at IS NULL", id);
+      for (const note of notes) {
+        this.write({
+          id: note.id,
+          body: note.body,
+          pinned: 0,
+          created_at: note.created_at,
+          edited_at: note.edited_at,
+          updated_at: Math.max(now, note.updated_at + 1),
+          deleted_at: now,
+          updated_by: author,
+          folder_id: note.folder_id,
+          kind: note.kind,
+        });
+      }
+      return true;
+    });
   }
 
   createNote(
@@ -997,43 +1565,68 @@ export class Store {
     scope: TokenScope,
     tokenHash: string,
     now: number,
-    access: TokenAccess = { folders: null, board: true, ideas: true },
+    access: TokenAccess = { folders: null, board: true, ideas: true, feed: true, panels: true },
     approval: ApprovalMode = "none",
   ): ApiTokenInfo {
-    const ideas = access.ideas ?? true;
+    const full = scope === "full";
+    const folders = full ? null : access.folders;
+    const board = full ? true : access.board;
+    const ideas = full ? true : (access.ideas ?? true);
+    const feed = full ? true : (access.feed ?? true);
+    const panels = full ? true : (access.panels ?? true);
+    const effApproval: ApprovalMode = full ? "none" : approval;
     this.sql.run(
-      "INSERT INTO api_tokens (id, name, token_hash, scope, created_at, folders, board, approval, ideas) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      "INSERT INTO api_tokens (id, name, token_hash, scope, created_at, folders, board, approval, ideas, feed, panels) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
       id,
       name,
       tokenHash,
       scope,
       now,
-      access.folders === null ? null : JSON.stringify(access.folders),
-      access.board ? 1 : 0,
-      approval,
+      folders === null ? null : JSON.stringify(folders),
+      board ? 1 : 0,
+      effApproval,
       ideas ? 1 : 0,
+      feed ? 1 : 0,
+      panels ? 1 : 0,
     );
-    return { id, name, scope, folders: access.folders, board: access.board, ideas, approval, createdAt: now, lastUsedAt: null };
+    return effectiveToken({
+      id,
+      name,
+      scope,
+      folders,
+      board,
+      ideas,
+      feed,
+      panels,
+      approval: effApproval,
+      createdAt: now,
+      lastUsedAt: null,
+    });
   }
 
   updateToken(id: string, change: Partial<TokenAccess> & { scope?: TokenScope; approval?: ApprovalMode }): ApiTokenInfo | null {
     const row = this.sql.all<TokenRow>(`SELECT ${TOKEN_COLUMNS} FROM api_tokens WHERE id = ? AND revoked_at IS NULL`, id)[0];
     if (!row) return null;
-    const folders = change.folders === undefined ? row.folders : change.folders === null ? null : JSON.stringify(change.folders);
-    const board = change.board === undefined ? row.board : change.board ? 1 : 0;
-    const ideas = change.ideas === undefined ? row.ideas : change.ideas ? 1 : 0;
     const scope = change.scope ?? row.scope;
-    const approval = change.approval ?? row.approval;
+    const full = scope === "full";
+    const folders = full ? null : change.folders === undefined ? row.folders : change.folders === null ? null : JSON.stringify(change.folders);
+    const board = full ? 1 : change.board === undefined ? row.board : change.board ? 1 : 0;
+    const ideas = full ? 1 : change.ideas === undefined ? row.ideas : change.ideas ? 1 : 0;
+    const feed = full ? 1 : change.feed === undefined ? row.feed : change.feed ? 1 : 0;
+    const panels = full ? 1 : change.panels === undefined ? row.panels : change.panels ? 1 : 0;
+    const approval: ApprovalMode = full ? "none" : (change.approval ?? row.approval);
     this.sql.run(
-      "UPDATE api_tokens SET folders = ?, board = ?, ideas = ?, scope = ?, approval = ? WHERE id = ?",
+      "UPDATE api_tokens SET folders = ?, board = ?, ideas = ?, feed = ?, panels = ?, scope = ?, approval = ? WHERE id = ?",
       folders,
       board,
       ideas,
+      feed,
+      panels,
       scope,
       approval,
       id,
     );
-    return toToken({ ...row, folders, board, ideas, scope, approval });
+    return toToken({ ...row, folders, board, ideas, feed, panels, scope, approval });
   }
 
   listTokens(): ApiTokenInfo[] {
@@ -1329,6 +1922,680 @@ export class Store {
     if (!existing) return false;
     this.sql.run("UPDATE ideas SET deleted_at = ? WHERE id = ? AND deleted_at IS NULL", now, id);
     return true;
+  }
+
+  unreadFeedCount(): number {
+    return this.sql.all<{ n: number }>("SELECT COUNT(*) AS n FROM feed_items WHERE deleted_at IS NULL AND read = 0")[0]?.n ?? 0;
+  }
+
+  getFeedItem(id: string): FeedItem | null {
+    const row = this.sql.all<FeedRow>("SELECT * FROM feed_items WHERE id = ? AND deleted_at IS NULL", id)[0];
+    return row ? toFeed(row) : null;
+  }
+
+  resolveFeedId(ref: string): string | "not_found" | "ambiguous" {
+    const trimmed = ref.trim();
+    if (!trimmed) return "not_found";
+    const exact = this.sql.all<{ id: string }>("SELECT id FROM feed_items WHERE deleted_at IS NULL AND id = ?", trimmed);
+    if (exact.length) return exact[0].id;
+    const id = trimmed.toLowerCase();
+    if (!/^[0-9a-f-]{6,36}$/.test(id)) return "not_found";
+    const rows = this.sql.all<{ id: string }>("SELECT id FROM feed_items WHERE deleted_at IS NULL AND id LIKE ? LIMIT 2", `${id}%`);
+    if (rows.length === 0) return "not_found";
+    return rows.length > 1 ? "ambiguous" : rows[0].id;
+  }
+
+  listFeedItems(query: FeedQuery = {}): FeedItem[] {
+    const limit = Math.min(Math.max(Math.trunc(query.limit ?? 100) || 100, 1), 500);
+    const where = ["deleted_at IS NULL"];
+    const params: unknown[] = [];
+    if (query.status === "unread") where.push("read = 0");
+    else if (query.status === "read") where.push("read = 1");
+    const tag = query.tag?.trim().replace(/^#+/, "").toLowerCase().slice(0, MAX_FEED_TAG_LEN);
+    if (tag) {
+      where.push("EXISTS (SELECT 1 FROM json_each(feed_items.tags) WHERE value = ?)");
+      params.push(tag);
+    }
+    if (query.since !== undefined) {
+      where.push("created_at >= ?");
+      params.push(query.since);
+    }
+    const order = "ORDER BY created_at DESC";
+    const q = query.q?.trim().slice(0, MAX_QUERY);
+    if (!q) {
+      return this.sql.all<FeedRow>(`SELECT * FROM feed_items WHERE ${where.join(" AND ")} ${order} LIMIT ?`, ...params, limit).map(toFeed);
+    }
+    const rows = this.sql.all<FeedRow>(`SELECT * FROM feed_items WHERE ${where.join(" AND ")} ${order}`, ...params);
+    const out: FeedItem[] = [];
+    for (const row of rows) {
+      const tags = JSON.parse(row.tags) as string[];
+      if (matchesQuery([row.title, row.summary, row.url ?? "", ...tags].join("\n"), q)) out.push(toFeed(row));
+      if (out.length >= limit) break;
+    }
+    return out;
+  }
+
+  private mirrorFeedToNote(now: number, author: string) {
+    const existing = this.sql.all<NoteRow>(
+      "SELECT * FROM notes WHERE kind = 'feed' AND deleted_at IS NULL ORDER BY created_at ASC, id ASC LIMIT 1",
+    )[0];
+    const title = existing ? parseFeedPage(existing.body).title : "Takeawaye";
+    const items: FeedPageEntry[] = this.sql
+      .all<FeedRow>("SELECT * FROM feed_items WHERE deleted_at IS NULL ORDER BY created_at DESC")
+      .map(toFeed)
+      .map((item) => ({
+        id: item.id,
+        title: item.title,
+        url: item.url,
+        summary: item.summary,
+        tags: item.tags,
+        read: item.read,
+        readAt: item.readAt,
+        source: item.source,
+        promotedNoteId: item.promotedPanelId,
+        promotedCardId: item.promotedCardId,
+        createdAt: item.createdAt,
+        updatedAt: item.updatedAt,
+      }));
+    const body = serializeFeedPage({ title, items });
+    this.write({
+      id: existing ? existing.id : crypto.randomUUID(),
+      body,
+      pinned: existing?.pinned ?? 0,
+      created_at: existing?.created_at ?? now,
+      edited_at: now,
+      updated_at: existing ? Math.max(now, existing.updated_at + 1) : now,
+      deleted_at: null,
+      updated_by: author,
+      folder_id: existing?.folder_id ?? null,
+      kind: "feed",
+    });
+  }
+
+  private mirrorPanelToNote(panelId: string, now: number, author: string, requestedLayout?: PanelLayout) {
+    const panel = this.getPanelWithData(panelId);
+    const existing = this.row(panelId);
+    if (!panel) {
+      if (!existing || existing.deleted_at !== null) return;
+      this.write({
+        id: existing.id,
+        body: existing.body,
+        pinned: 0,
+        created_at: existing.created_at,
+        edited_at: existing.edited_at,
+        updated_at: Math.max(now, existing.updated_at + 1),
+        deleted_at: now,
+        updated_by: author,
+        folder_id: existing.folder_id,
+        kind: existing.kind,
+      });
+      return;
+    }
+    const feedNoteId = panel.cards.some((c) => c.sourceFeedId !== null)
+      ? (this.sql.all<{ id: string }>(
+          "SELECT id FROM notes WHERE kind = 'feed' AND deleted_at IS NULL ORDER BY created_at ASC, id ASC LIMIT 1",
+        )[0]?.id ?? null)
+      : null;
+    const columns: PanelsPageColumn[] = panel.columns.map((c) => ({
+      id: c.id,
+      name: c.name,
+      color: c.color,
+    }));
+    const previous = existing && parsePanelsPage(existing.body);
+    const positions = new Map(previous?.cards.map((card) => [card.id, card.position]));
+    const cards: PanelsPageCard[] = panel.cards.map((c) => ({
+      position: positions.get(c.id),
+      id: c.id,
+      columnId: c.columnId,
+      title: c.title,
+      url: c.url,
+      description: c.description,
+      subcategory: c.subcategory,
+      tags: c.tags,
+      sourceFeedNoteId: c.sourceFeedId ? feedNoteId : null,
+      sourceFeedItemId: c.sourceFeedId,
+      createdAt: c.createdAt,
+    }));
+    const body = serializePanelsPage({
+      title: panel.name,
+      layout: requestedLayout ?? (previous?.layout === "canvas" ? "canvas" : panel.layout),
+      cardStyle: panel.cardStyle,
+      columns,
+      cards,
+    });
+    this.write({
+      id: panelId,
+      body,
+      pinned: existing?.pinned ?? 0,
+      created_at: existing?.created_at ?? panel.createdAt,
+      edited_at: now,
+      updated_at: existing ? Math.max(now, existing.updated_at + 1) : now,
+      deleted_at: null,
+      updated_by: author,
+      folder_id: existing?.folder_id ?? null,
+      kind: "panels",
+    });
+  }
+
+  createFeedItem(
+    input: {
+      id: string;
+      title: string;
+      url?: string | null;
+      summary?: string;
+      tags?: string[];
+      read?: boolean;
+      source?: string;
+      now: number;
+    },
+    author = "owner",
+  ): FeedItem {
+    return this.sql.tx(() => {
+      const url = input.url ?? null;
+      const summary = input.summary ?? "";
+      const tags = input.tags ?? [];
+      const read = input.read === true;
+      const readAt = read ? input.now : null;
+      const source = input.source ?? "owner";
+      this.sql.run(
+        `INSERT INTO feed_items (id, title, url, summary, tags, read, read_at, source, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        input.id,
+        input.title,
+        url,
+        summary,
+        JSON.stringify(tags),
+        read ? 1 : 0,
+        readAt,
+        source,
+        input.now,
+        input.now,
+      );
+      this.mirrorFeedToNote(input.now, author);
+      return {
+        id: input.id,
+        title: input.title,
+        url,
+        summary,
+        tags,
+        read,
+        readAt,
+        source,
+        promotedCardId: null,
+        promotedPanelId: null,
+        createdAt: input.now,
+        updatedAt: input.now,
+      };
+    });
+  }
+
+  updateFeedItem(id: string, patch: FeedPatch, now: number, author = "owner"): FeedItem | "not_found" {
+    return this.sql.tx(() => {
+      const existing = this.getFeedItem(id);
+      if (!existing) return "not_found";
+      const title = patch.title ?? existing.title;
+      const url = patch.url === undefined ? existing.url : patch.url;
+      const summary = patch.summary ?? existing.summary;
+      const tags = patch.tags ?? existing.tags;
+      const read = patch.read === undefined ? existing.read : patch.read;
+      const readAt = patch.read === undefined ? existing.readAt : patch.read ? (existing.read ? (existing.readAt ?? now) : now) : null;
+      const updatedAt = Math.max(now, existing.updatedAt + 1);
+      this.sql.run(
+        "UPDATE feed_items SET title = ?, url = ?, summary = ?, tags = ?, read = ?, read_at = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL",
+        title,
+        url,
+        summary,
+        JSON.stringify(tags),
+        read ? 1 : 0,
+        readAt,
+        updatedAt,
+        id,
+      );
+      this.mirrorFeedToNote(now, author);
+      return { ...existing, title, url, summary, tags, read, readAt, updatedAt };
+    });
+  }
+
+  deleteFeedItem(id: string, now: number, author = "owner"): boolean {
+    return this.sql.tx(() => {
+      const existing = this.getFeedItem(id);
+      if (!existing) return false;
+      this.sql.run("UPDATE feed_items SET deleted_at = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL", now, Math.max(now, existing.updatedAt + 1), id);
+      this.mirrorFeedToNote(now, author);
+      return true;
+    });
+  }
+
+  promoteFeedItem(
+    id: string,
+    opts: PromoteFeedOptions,
+    now: number,
+    author = "owner",
+  ): PromoteFeedResult | "not_found" | "panel_not_found" | "panel_ambiguous" | "column_not_found" | "column_ambiguous" {
+    return this.sql.tx(() => {
+      const item = this.getFeedItem(id);
+      if (!item) return "not_found";
+      const panelRef = opts.panelId ?? opts.panel;
+      let panel: Panel;
+      if (panelRef !== undefined && panelRef.trim()) {
+        const resolved = this.resolvePanelRef(panelRef);
+        if (resolved === "not_found") return "panel_not_found";
+        if (resolved === "ambiguous") return "panel_ambiguous";
+        const row = this.sql.all<PanelRow>("SELECT * FROM panels WHERE id = ? AND deleted_at IS NULL", resolved)[0];
+        if (!row) return "panel_not_found";
+        panel = toPanel(row);
+      } else {
+        const first = this.sql.all<PanelRow>("SELECT * FROM panels WHERE deleted_at IS NULL ORDER BY position ASC, created_at ASC LIMIT 1")[0];
+        if (first) {
+          panel = toPanel(first);
+        } else {
+          const created = this.insertPanel(
+            {
+              name: DEFAULT_PANEL_NAME,
+              layout: "board",
+              cardStyle: "rect",
+              columns: DEFAULT_PANEL_COLUMNS.map((c) => ({ name: c.name, color: c.color })),
+            },
+            now,
+          );
+          const { columns: _c, cards: _k, ...base } = created;
+          panel = base;
+        }
+      }
+      const columns = this.sql
+        .all<ColumnRow>("SELECT * FROM panel_columns WHERE panel_id = ? AND deleted_at IS NULL ORDER BY position ASC, created_at ASC", panel.id)
+        .map(toColumn);
+      const colRef = opts.columnId ?? opts.column;
+      let column: PanelColumn;
+      if (colRef !== undefined && colRef.trim()) {
+        const resolved = pickRef(columns, colRef);
+        if (resolved === "not_found") return "column_not_found";
+        if (resolved === "ambiguous") return "column_ambiguous";
+        column = columns.find((c) => c.id === resolved)!;
+      } else {
+        const tagSet = new Set(item.tags.map((t) => t.trim().toLowerCase()));
+        const matched = columns.find((c) => tagSet.has(c.name.trim().toLowerCase()));
+        if (matched) {
+          column = matched;
+        } else if (columns.length > 0) {
+          column = columns[0];
+        } else {
+          column = this.insertPanelColumn(panel.id, { name: "inne", color: "slate" }, now);
+        }
+      }
+      const colKey = column.name.trim().toLowerCase();
+      const description = opts.description !== undefined ? opts.description.trim().slice(0, MAX_CARD_DESC) : plainSummary(item.summary, 200);
+      const subcategory =
+        opts.subcategory !== undefined
+          ? opts.subcategory.trim().slice(0, MAX_SUBCATEGORY)
+          : (item.tags.find((t) => t.trim().toLowerCase() !== colKey) ?? "").slice(0, MAX_SUBCATEGORY);
+      const subKey = subcategory.trim().toLowerCase();
+      const extraTags = item.tags.filter((t) => {
+        const key = t.trim().toLowerCase();
+        return key !== colKey && key !== subKey;
+      });
+      const card = this.insertPanelCard(
+        panel.id,
+        {
+          columnId: column.id,
+          title: item.title.slice(0, MAX_CARD_TITLE),
+          url: item.url,
+          description,
+          subcategory,
+          tags: extraTags,
+          sourceFeedId: item.id,
+        },
+        now,
+      );
+      const updatedAt = Math.max(now, item.updatedAt + 1);
+      this.sql.run(
+        "UPDATE feed_items SET promoted_card_id = ?, promoted_panel_id = ?, updated_at = ? WHERE id = ?",
+        card.id,
+        panel.id,
+        updatedAt,
+        item.id,
+      );
+      this.mirrorFeedToNote(now, author);
+      this.mirrorPanelToNote(panel.id, now, author);
+      return {
+        item: { ...item, promotedCardId: card.id, promotedPanelId: panel.id, updatedAt },
+        card,
+        panel,
+        column,
+      };
+    });
+  }
+
+  private insertPanel(input: PanelCreate, now: number): PanelWithData {
+    const id = input.id ?? crypto.randomUUID();
+    const layout = input.layout ?? "board";
+    const cardStyle = input.cardStyle ?? "rect";
+    const position =
+      input.position ?? (this.sql.all<{ pos: number }>("SELECT COALESCE(MAX(position), -1) + 1 AS pos FROM panels WHERE deleted_at IS NULL")[0]?.pos ?? 0);
+    this.sql.run(
+      `INSERT INTO panels (id, name, layout, card_style, position, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      id,
+      input.name,
+      layout,
+      cardStyle,
+      position,
+      now,
+      now,
+    );
+    const columns: PanelColumn[] = [];
+    for (let i = 0; i < (input.columns?.length ?? 0); i++) {
+      const col = input.columns![i];
+      columns.push(this.insertPanelColumn(id, { ...col, position: col.position ?? i }, now));
+    }
+    return { id, name: input.name, layout, cardStyle, position, createdAt: now, updatedAt: now, columns, cards: [] };
+  }
+
+  private insertPanelColumn(panelId: string, input: ColumnCreate, now: number): PanelColumn {
+    const id = input.id ?? crypto.randomUUID();
+    const color = input.color ?? "slate";
+    const position =
+      input.position ??
+      (this.sql.all<{ pos: number }>("SELECT COALESCE(MAX(position), -1) + 1 AS pos FROM panel_columns WHERE panel_id = ? AND deleted_at IS NULL", panelId)[0]
+        ?.pos ?? 0);
+    this.sql.run(
+      `INSERT INTO panel_columns (id, panel_id, name, color, position, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      id,
+      panelId,
+      input.name,
+      color,
+      position,
+      now,
+      now,
+    );
+    return { id, panelId, name: input.name, color, position, createdAt: now, updatedAt: now };
+  }
+
+  private insertPanelCard(panelId: string, input: CardCreate, now: number): PanelCard {
+    const id = input.id ?? crypto.randomUUID();
+    const url = input.url ?? null;
+    const description = input.description ?? "";
+    const subcategory = input.subcategory ?? "";
+    const tags = input.tags ?? [];
+    const sourceFeedId = input.sourceFeedId ?? null;
+    const position =
+      input.position ??
+      (this.sql.all<{ pos: number }>("SELECT COALESCE(MAX(position), -1) + 1 AS pos FROM panel_cards WHERE column_id = ? AND deleted_at IS NULL", input.columnId)[0]
+        ?.pos ?? 0);
+    this.sql.run(
+      `INSERT INTO panel_cards (id, panel_id, column_id, title, url, description, subcategory, tags, position, source_feed_id, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      id,
+      panelId,
+      input.columnId,
+      input.title,
+      url,
+      description,
+      subcategory,
+      JSON.stringify(tags),
+      position,
+      sourceFeedId,
+      now,
+      now,
+    );
+    return {
+      id,
+      panelId,
+      columnId: input.columnId,
+      title: input.title,
+      url,
+      description,
+      subcategory,
+      tags,
+      position,
+      sourceFeedId,
+      createdAt: now,
+      updatedAt: now,
+    };
+  }
+
+  totalPanelCardsCount(): number {
+    return (
+      this.sql.all<{ n: number }>(
+        `SELECT COUNT(*) AS n FROM panel_cards c
+         JOIN panel_columns col ON col.id = c.column_id AND col.deleted_at IS NULL
+         JOIN panels p ON p.id = c.panel_id AND p.deleted_at IS NULL
+         WHERE c.deleted_at IS NULL`,
+      )[0]?.n ?? 0
+    );
+  }
+
+  listPanelsWithData(): PanelWithData[] {
+    const panels = this.sql.all<PanelRow>("SELECT * FROM panels WHERE deleted_at IS NULL ORDER BY position ASC, created_at ASC").map(toPanel);
+    if (!panels.length) return [];
+    const colRows = this.sql.all<ColumnRow>("SELECT * FROM panel_columns WHERE deleted_at IS NULL ORDER BY position ASC, created_at ASC");
+    const cardRows = this.sql.all<CardRow>("SELECT * FROM panel_cards WHERE deleted_at IS NULL ORDER BY position ASC, created_at ASC");
+    const colsByPanel = new Map<string, PanelColumn[]>();
+    const liveCols = new Set<string>();
+    for (const row of colRows) {
+      const col = toColumn(row);
+      liveCols.add(col.id);
+      const list = colsByPanel.get(col.panelId);
+      if (list) list.push(col);
+      else colsByPanel.set(col.panelId, [col]);
+    }
+    const cardsByPanel = new Map<string, PanelCard[]>();
+    for (const row of cardRows) {
+      if (!liveCols.has(row.column_id)) continue;
+      const card = toCard(row);
+      const list = cardsByPanel.get(card.panelId);
+      if (list) list.push(card);
+      else cardsByPanel.set(card.panelId, [card]);
+    }
+    return panels.map((p) => ({ ...p, columns: colsByPanel.get(p.id) ?? [], cards: cardsByPanel.get(p.id) ?? [] }));
+  }
+
+  getPanelWithData(id: string): PanelWithData | null {
+    const row = this.sql.all<PanelRow>("SELECT * FROM panels WHERE id = ? AND deleted_at IS NULL", id)[0];
+    if (!row) return null;
+    const columns = this.sql
+      .all<ColumnRow>("SELECT * FROM panel_columns WHERE panel_id = ? AND deleted_at IS NULL ORDER BY position ASC, created_at ASC", id)
+      .map(toColumn);
+    const liveCols = new Set(columns.map((c) => c.id));
+    const cards = this.sql
+      .all<CardRow>("SELECT * FROM panel_cards WHERE panel_id = ? AND deleted_at IS NULL ORDER BY position ASC, created_at ASC", id)
+      .filter((r) => liveCols.has(r.column_id))
+      .map(toCard);
+    return { ...toPanel(row), columns, cards };
+  }
+
+  resolvePanelRef(ref: string): string | "not_found" | "ambiguous" {
+    const rows = this.sql.all<{ id: string; name: string }>("SELECT id, name FROM panels WHERE deleted_at IS NULL");
+    return pickRef(rows, ref);
+  }
+
+  resolveColumnRef(panelId: string, ref: string): string | "not_found" | "ambiguous" {
+    const rows = this.sql.all<{ id: string; name: string }>("SELECT id, name FROM panel_columns WHERE panel_id = ? AND deleted_at IS NULL", panelId);
+    return pickRef(rows, ref);
+  }
+
+  resolveCardId(panelId: string, ref: string): string | "not_found" | "ambiguous" {
+    const trimmed = ref.trim();
+    if (!trimmed) return "not_found";
+    const exact = this.sql.all<{ id: string }>("SELECT id FROM panel_cards WHERE panel_id = ? AND deleted_at IS NULL AND id = ?", panelId, trimmed);
+    if (exact.length) return exact[0].id;
+    const id = trimmed.toLowerCase();
+    if (!/^[0-9a-f-]{6,36}$/.test(id)) return "not_found";
+    const rows = this.sql.all<{ id: string }>(
+      "SELECT id FROM panel_cards WHERE panel_id = ? AND deleted_at IS NULL AND id LIKE ? LIMIT 2",
+      panelId,
+      `${id}%`,
+    );
+    if (rows.length === 0) return "not_found";
+    return rows.length > 1 ? "ambiguous" : rows[0].id;
+  }
+
+  createPanel(input: PanelCreate, now: number, author = "owner"): PanelWithData {
+    return this.sql.tx(() => {
+      const panel = this.insertPanel(input, now);
+      this.mirrorPanelToNote(panel.id, now, author);
+      return panel;
+    });
+  }
+
+  updatePanel(id: string, patch: PanelPatch, now: number, author = "owner"): Panel | "not_found" {
+    return this.sql.tx(() => {
+      const row = this.sql.all<PanelRow>("SELECT * FROM panels WHERE id = ? AND deleted_at IS NULL", id)[0];
+      if (!row) return "not_found";
+      const existing = toPanel(row);
+      const name = patch.name ?? existing.name;
+      const layout = patch.layout ?? existing.layout;
+      const cardStyle = patch.cardStyle ?? existing.cardStyle;
+      const position = patch.position ?? existing.position;
+      const updatedAt = Math.max(now, existing.updatedAt + 1);
+      this.sql.run(
+        "UPDATE panels SET name = ?, layout = ?, card_style = ?, position = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL",
+        name,
+        layout,
+        cardStyle,
+        position,
+        updatedAt,
+        id,
+      );
+      this.mirrorPanelToNote(id, now, author, patch.layout);
+      return { ...existing, name, layout, cardStyle, position, updatedAt };
+    });
+  }
+
+  deletePanel(id: string, now: number, author = "owner"): boolean {
+    return this.sql.tx(() => {
+      const row = this.sql.all<PanelRow>("SELECT * FROM panels WHERE id = ? AND deleted_at IS NULL", id)[0];
+      if (!row) return false;
+      const updatedAt = Math.max(now, row.updated_at + 1);
+      this.sql.run("UPDATE panels SET deleted_at = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL", now, updatedAt, id);
+      this.sql.run("UPDATE panel_columns SET deleted_at = ?, updated_at = ? WHERE panel_id = ? AND deleted_at IS NULL", now, now, id);
+      this.sql.run("UPDATE panel_cards SET deleted_at = ?, updated_at = ? WHERE panel_id = ? AND deleted_at IS NULL", now, now, id);
+      this.mirrorPanelToNote(id, now, author);
+      return true;
+    });
+  }
+
+  createPanelColumn(panelId: string, input: ColumnCreate, now: number, author = "owner"): PanelColumn | "panel_not_found" {
+    return this.sql.tx(() => {
+      if (this.sql.all("SELECT 1 FROM panels WHERE id = ? AND deleted_at IS NULL", panelId).length === 0) return "panel_not_found";
+      const col = this.insertPanelColumn(panelId, input, now);
+      this.mirrorPanelToNote(panelId, now, author);
+      return col;
+    });
+  }
+
+  updatePanelColumn(panelId: string, colId: string, patch: ColumnPatch, now: number, author = "owner"): PanelColumn | "not_found" {
+    return this.sql.tx(() => {
+      const row = this.sql.all<ColumnRow>("SELECT * FROM panel_columns WHERE id = ? AND panel_id = ? AND deleted_at IS NULL", colId, panelId)[0];
+      if (!row) return "not_found";
+      const existing = toColumn(row);
+      const name = patch.name ?? existing.name;
+      const color = patch.color ?? existing.color;
+      const position = patch.position ?? existing.position;
+      const updatedAt = Math.max(now, existing.updatedAt + 1);
+      this.sql.run(
+        "UPDATE panel_columns SET name = ?, color = ?, position = ?, updated_at = ? WHERE id = ? AND panel_id = ? AND deleted_at IS NULL",
+        name,
+        color,
+        position,
+        updatedAt,
+        colId,
+        panelId,
+      );
+      this.mirrorPanelToNote(panelId, now, author);
+      return { ...existing, name, color, position, updatedAt };
+    });
+  }
+
+  deletePanelColumn(panelId: string, colId: string, now: number, author = "owner"): boolean {
+    return this.sql.tx(() => {
+      const row = this.sql.all<ColumnRow>("SELECT * FROM panel_columns WHERE id = ? AND panel_id = ? AND deleted_at IS NULL", colId, panelId)[0];
+      if (!row) return false;
+      const updatedAt = Math.max(now, row.updated_at + 1);
+      this.sql.run(
+        "UPDATE panel_columns SET deleted_at = ?, updated_at = ? WHERE id = ? AND panel_id = ? AND deleted_at IS NULL",
+        now,
+        updatedAt,
+        colId,
+        panelId,
+      );
+      this.sql.run("UPDATE panel_cards SET deleted_at = ?, updated_at = ? WHERE panel_id = ? AND column_id = ? AND deleted_at IS NULL", now, now, panelId, colId);
+      this.mirrorPanelToNote(panelId, now, author);
+      return true;
+    });
+  }
+
+  createPanelCard(panelId: string, input: CardCreate, now: number, author = "owner"): PanelCard | "panel_not_found" | "column_not_found" {
+    return this.sql.tx(() => {
+      if (this.sql.all("SELECT 1 FROM panels WHERE id = ? AND deleted_at IS NULL", panelId).length === 0) return "panel_not_found";
+      if (this.sql.all("SELECT 1 FROM panel_columns WHERE id = ? AND panel_id = ? AND deleted_at IS NULL", input.columnId, panelId).length === 0) {
+        return "column_not_found";
+      }
+      const card = this.insertPanelCard(panelId, input, now);
+      this.mirrorPanelToNote(panelId, now, author);
+      return card;
+    });
+  }
+
+  updatePanelCard(panelId: string, cardId: string, patch: CardPatch, now: number, author = "owner"): PanelCard | "not_found" | "column_not_found" {
+    return this.sql.tx(() => {
+      const row = this.sql.all<CardRow>("SELECT * FROM panel_cards WHERE id = ? AND panel_id = ? AND deleted_at IS NULL", cardId, panelId)[0];
+      if (!row) return "not_found";
+      const existing = toCard(row);
+      const columnId = patch.columnId ?? existing.columnId;
+      const movingColumn = columnId !== existing.columnId;
+      if (movingColumn) {
+        if (this.sql.all("SELECT 1 FROM panel_columns WHERE id = ? AND panel_id = ? AND deleted_at IS NULL", columnId, panelId).length === 0) {
+          return "column_not_found";
+        }
+      }
+      const title = patch.title ?? existing.title;
+      const url = patch.url === undefined ? existing.url : patch.url;
+      const description = patch.description ?? existing.description;
+      const subcategory = patch.subcategory ?? existing.subcategory;
+      const tags = patch.tags ?? existing.tags;
+      const position =
+        patch.position !== undefined
+          ? patch.position
+          : movingColumn
+            ? (this.sql.all<{ pos: number }>("SELECT COALESCE(MAX(position), -1) + 1 AS pos FROM panel_cards WHERE column_id = ? AND deleted_at IS NULL", columnId)[0]
+                ?.pos ?? 0)
+            : existing.position;
+      const updatedAt = Math.max(now, existing.updatedAt + 1);
+      this.sql.run(
+        `UPDATE panel_cards SET column_id = ?, title = ?, url = ?, description = ?, subcategory = ?, tags = ?, position = ?, updated_at = ?
+         WHERE id = ? AND panel_id = ? AND deleted_at IS NULL`,
+        columnId,
+        title,
+        url,
+        description,
+        subcategory,
+        JSON.stringify(tags),
+        position,
+        updatedAt,
+        cardId,
+        panelId,
+      );
+      this.mirrorPanelToNote(panelId, now, author);
+      return { ...existing, columnId, title, url, description, subcategory, tags, position, updatedAt };
+    });
+  }
+
+  deletePanelCard(panelId: string, cardId: string, now: number, author = "owner"): boolean {
+    return this.sql.tx(() => {
+      const row = this.sql.all<CardRow>("SELECT * FROM panel_cards WHERE id = ? AND panel_id = ? AND deleted_at IS NULL", cardId, panelId)[0];
+      if (!row) return false;
+      this.sql.run(
+        "UPDATE panel_cards SET deleted_at = ?, updated_at = ? WHERE id = ? AND panel_id = ? AND deleted_at IS NULL",
+        now,
+        Math.max(now, row.updated_at + 1),
+        cardId,
+        panelId,
+      );
+      this.mirrorPanelToNote(panelId, now, author);
+      return true;
+    });
   }
 
   createSession(idHash: string, device: string, now: number) {

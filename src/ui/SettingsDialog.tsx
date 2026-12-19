@@ -21,8 +21,9 @@ const STATUS_TEXT = {
 };
 
 const SCOPES: { value: TokenScope; label: string }[] = [
-  { value: "read_write", label: "Odczyt i zapis" },
-  { value: "read", label: "Tylko odczyt" },
+  { value: "read", label: "Odczyt" },
+  { value: "read_write", label: "Zapis" },
+  { value: "full", label: "Pełny dostęp" },
 ];
 
 const APPROVALS: { value: ApprovalMode; label: string }[] = [
@@ -31,7 +32,15 @@ const APPROVALS: { value: ApprovalMode; label: string }[] = [
   { value: "all", label: "Wszystko" },
 ];
 
-const NEW_TOKEN: TokenSettings = { scope: "read_write", folders: null, board: true, ideas: true, approval: "none" };
+const NEW_TOKEN: TokenSettings = {
+  scope: "read_write",
+  folders: null,
+  board: true,
+  ideas: true,
+  feed: true,
+  panels: true,
+  approval: "none",
+};
 
 type FolderOption = { id: string | null; name: string };
 
@@ -77,54 +86,82 @@ function AccessFields({
     const current = selected ?? folders.map((f) => f.id);
     onChange({ ...value, folders: on ? [...current, id] : current.filter((f) => f !== id) });
   };
+  const changeScope = (scope: TokenScope) => {
+    if (scope === "full") {
+      onChange({ scope: "full", folders: null, board: true, ideas: true, feed: true, panels: true, approval: "none" });
+      return;
+    }
+    onChange({ ...value, scope });
+  };
   return (
     <>
       <div className="settings-row access-approval">
         <span>Uprawnienia</span>
-        <Segmented label="Uprawnienia" options={SCOPES} value={value.scope} onChange={(scope) => onChange({ ...value, scope })} />
+        <Segmented label="Uprawnienia" options={SCOPES} value={value.scope} onChange={changeScope} />
       </div>
-      <label className="settings-row settings-switch">
-        <span>Wszystkie foldery</span>
-        <input
-          type="checkbox"
-          {...{ switch: "" }}
-          checked={selected === null}
-          onChange={(e) => onChange({ ...value, folders: e.target.checked ? null : folders.map((f) => f.id) })}
-        />
-      </label>
-      {selected !== null &&
-        folders.map((folder) => (
-          <label key={folder.id ?? "default"} className="settings-row settings-switch access-folder">
-            <span>{folder.name}</span>
-            <input type="checkbox" checked={selected.includes(folder.id)} onChange={(e) => toggle(folder.id, e.target.checked)} />
-          </label>
-        ))}
-      <label className="settings-row settings-switch">
-        <span>Inspiracje</span>
-        <input type="checkbox" {...{ switch: "" }} checked={value.board} onChange={(e) => onChange({ ...value, board: e.target.checked })} />
-      </label>
-      <label className="settings-row settings-switch">
-        <span>Pomysły</span>
-        <input type="checkbox" {...{ switch: "" }} checked={value.ideas} onChange={(e) => onChange({ ...value, ideas: e.target.checked })} />
-      </label>
-      {value.scope === "read_write" && (
-        <div className="settings-row access-approval">
-          <span>Akceptacja</span>
-          <Segmented label="Akceptacja" options={APPROVALS} value={value.approval} onChange={(approval) => onChange({ ...value, approval })} />
+      {value.scope === "full" ? (
+        <div className="settings-row settings-full-summary">
+          <span>Wszystkie foldery, notatki, Inspiracje, Pomysły, Feed, Panele · bez akceptacji</span>
         </div>
+      ) : (
+        <>
+          <label className="settings-row settings-switch">
+            <span>Wszystkie foldery</span>
+            <input
+              type="checkbox"
+              {...{ switch: "" }}
+              checked={selected === null}
+              onChange={(e) => onChange({ ...value, folders: e.target.checked ? null : folders.map((f) => f.id) })}
+            />
+          </label>
+          {selected !== null &&
+            folders.map((folder) => (
+              <label key={folder.id ?? "default"} className="settings-row settings-switch access-folder">
+                <span>{folder.name}</span>
+                <input type="checkbox" checked={selected.includes(folder.id)} onChange={(e) => toggle(folder.id, e.target.checked)} />
+              </label>
+            ))}
+          <label className="settings-row settings-switch">
+            <span>Inspiracje</span>
+            <input type="checkbox" {...{ switch: "" }} checked={value.board} onChange={(e) => onChange({ ...value, board: e.target.checked })} />
+          </label>
+          <label className="settings-row settings-switch">
+            <span>Pomysły</span>
+            <input type="checkbox" {...{ switch: "" }} checked={value.ideas} onChange={(e) => onChange({ ...value, ideas: e.target.checked })} />
+          </label>
+          <label className="settings-row settings-switch">
+            <span>Feed</span>
+            <input type="checkbox" {...{ switch: "" }} checked={value.feed} onChange={(e) => onChange({ ...value, feed: e.target.checked })} />
+          </label>
+          <label className="settings-row settings-switch">
+            <span>Panele</span>
+            <input type="checkbox" {...{ switch: "" }} checked={value.panels} onChange={(e) => onChange({ ...value, panels: e.target.checked })} />
+          </label>
+          {value.scope === "read_write" && (
+            <div className="settings-row access-approval">
+              <span>Akceptacja</span>
+              <Segmented label="Akceptacja" options={APPROVALS} value={value.approval} onChange={(approval) => onChange({ ...value, approval })} />
+            </div>
+          )}
+        </>
       )}
     </>
   );
 }
 
 function tokenSummary(t: ApiTokenInfo, folders: FolderOption[]): string {
-  const parts = [t.scope === "read" ? "Tylko odczyt" : "Odczyt i zapis"];
+  if (t.scope === "full") {
+    return ["Pełny dostęp", t.lastUsedAt ? `użyty ${fullDate(t.lastUsedAt)}` : "nieużyty"].join(" · ");
+  }
+  const parts = [t.scope === "read" ? "Odczyt" : "Zapis"];
   if (t.folders !== null) {
     const names = folders.filter((f) => t.folders?.includes(f.id)).map((f) => f.name);
     parts.push(names.length === 0 ? "bez folderów" : names.length === 1 ? names[0] : plural(names.length, "folder", "foldery", "folderów"));
   }
   if (!t.board) parts.push("bez inspiracji");
   if (!t.ideas) parts.push("bez pomysłów");
+  if (!t.feed) parts.push("bez feedu");
+  if (!t.panels) parts.push("bez paneli");
   if (t.scope === "read_write" && t.approval !== "none") parts.push(t.approval === "all" ? "wszystko do akceptacji" : "edycje do akceptacji");
   parts.push(t.lastUsedAt ? `użyty ${fullDate(t.lastUsedAt)}` : "nieużyty");
   return parts.join(" · ");

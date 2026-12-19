@@ -1,8 +1,11 @@
 export const TAG_RE = /(?<![\p{L}\p{N}_&/#])#([\p{L}\p{N}_-]*\p{L}[\p{L}\p{N}_-]*)/gu;
 
+const STRUCTURED_FENCE_RE = /```splot-(?:feed|panels|gallery)\s*\n[\s\S]*?\n```/g;
+
 export function extractTags(body: string): string[] {
   const tags = new Set<string>();
-  for (const match of body.replace(/\\([_-])/g, "$1").matchAll(TAG_RE)) tags.add(match[1].toLowerCase());
+  const clean = body.replace(STRUCTURED_FENCE_RE, "");
+  for (const match of clean.replace(/\\([_-])/g, "$1").matchAll(TAG_RE)) tags.add(match[1].toLowerCase());
   return [...tags].sort((a, b) => a.localeCompare(b, "pl"));
 }
 
@@ -124,7 +127,7 @@ export function noteTitle(body: string): string {
 }
 
 export function noteSnippet(body: string): string {
-  return (plainLines(body, 2)[1] ?? "").slice(0, 200);
+  return (plainLines(body.replace(STRUCTURED_FENCE_RE, ""), 2)[1] ?? "").slice(0, 200);
 }
 
 export function taskProgress(body: string): { done: number; total: number } {

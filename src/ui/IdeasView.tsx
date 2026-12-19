@@ -262,39 +262,56 @@ export function IdeasView({ searchRef, backLabel, query, onQuery, onBack, onOpen
               ))}
             </div>
 
-            <div className="ideas-categories" role="tablist" aria-label="Kategorie pomysłów">
-              <button
-                type="button"
-                role="tab"
-                className="chip"
-                aria-pressed={category === "all"}
-                onClick={() => {
-                  setCategory("all");
+            {backLabel === null ? (
+              <select
+                className="ideas-category-select"
+                aria-label="Kategoria pomysłów"
+                value={category}
+                onChange={(event) => {
+                  setCategory(event.target.value as CategoryFilter);
                   scroller.current?.scrollTo({ top: 0, behavior: "instant" });
                 }}
               >
-                Wszystkie
-              </button>
-              {categoryList.map((cat) => {
-                const count = categoryCounts.get(cat) ?? 0;
-                return (
-                  <button
-                    key={cat}
-                    type="button"
-                    role="tab"
-                    className="chip"
-                    aria-pressed={category === cat}
-                    onClick={() => {
-                      setCategory(cat);
-                      scroller.current?.scrollTo({ top: 0, behavior: "instant" });
-                    }}
-                  >
-                    {CATEGORY_LABELS[cat]}
-                    {count > 0 && <span className="chip-count">{count}</span>}
-                  </button>
-                );
-              })}
-            </div>
+                <option value="all">Wszystkie kategorie</option>
+                {categoryList.map((cat) => (
+                  <option key={cat} value={cat}>{CATEGORY_LABELS[cat]} ({categoryCounts.get(cat) ?? 0})</option>
+                ))}
+              </select>
+            ) : (
+              <div className="ideas-categories" role="tablist" aria-label="Kategorie pomysłów">
+                <button
+                  type="button"
+                  role="tab"
+                  className="chip"
+                  aria-pressed={category === "all"}
+                  onClick={() => {
+                    setCategory("all");
+                    scroller.current?.scrollTo({ top: 0, behavior: "instant" });
+                  }}
+                >
+                  Wszystkie
+                </button>
+                {categoryList.map((cat) => {
+                  const count = categoryCounts.get(cat) ?? 0;
+                  return (
+                    <button
+                      key={cat}
+                      type="button"
+                      role="tab"
+                      className="chip"
+                      aria-pressed={category === cat}
+                      onClick={() => {
+                        setCategory(cat);
+                        scroller.current?.scrollTo({ top: 0, behavior: "instant" });
+                      }}
+                    >
+                      {CATEGORY_LABELS[cat]}
+                      {count > 0 && <span className="chip-count">{count}</span>}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
           </div>
         </header>
 
@@ -406,6 +423,8 @@ export function IdeasView({ searchRef, backLabel, query, onQuery, onBack, onOpen
                         type="button"
                         className="idea-rate-btn"
                         data-choice="like"
+                        aria-label="Podoba się"
+                        title="Podoba się"
                         aria-pressed={idea.rating === "like"}
                         onClick={() => void rate(idea, "like")}
                       >
@@ -416,6 +435,8 @@ export function IdeasView({ searchRef, backLabel, query, onQuery, onBack, onOpen
                         type="button"
                         className="idea-rate-btn"
                         data-choice="dislike"
+                        aria-label="Nie podoba się"
+                        title="Nie podoba się"
                         aria-pressed={idea.rating === "dislike"}
                         onClick={() => void rate(idea, "dislike")}
                       >

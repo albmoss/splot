@@ -1,6 +1,6 @@
-export type NoteKind = "note" | "list" | "inspiration";
+export type NoteKind = "note" | "list" | "inspiration" | "feed" | "panels" | "gallery";
 
-export const NOTE_KINDS: readonly NoteKind[] = ["note", "list", "inspiration"];
+export const NOTE_KINDS: readonly NoteKind[] = ["note", "list", "inspiration", "feed", "panels", "gallery"];
 
 export function isNoteKind(value: unknown): value is NoteKind {
   return typeof value === "string" && (NOTE_KINDS as readonly string[]).includes(value);
@@ -87,14 +87,21 @@ export interface NoteVersion {
   author: string;
 }
 
-export type TokenScope = "read" | "read_write";
+export type TokenScope = "read" | "read_write" | "full";
+export const TOKEN_SCOPES: readonly TokenScope[] = ["read", "read_write", "full"];
 export type ApprovalMode = "none" | "edits" | "all";
 export const APPROVAL_MODES: readonly ApprovalMode[] = ["none", "edits", "all"];
+
+export function isTokenScope(value: unknown): value is TokenScope {
+  return typeof value === "string" && (TOKEN_SCOPES as readonly string[]).includes(value);
+}
 
 export interface TokenAccess {
   folders: (string | null)[] | null;
   board: boolean;
   ideas?: boolean;
+  feed?: boolean;
+  panels?: boolean;
 }
 
 export interface ApiTokenInfo extends TokenAccess {
@@ -103,6 +110,8 @@ export interface ApiTokenInfo extends TokenAccess {
   scope: TokenScope;
   approval: ApprovalMode;
   ideas: boolean;
+  feed: boolean;
+  panels: boolean;
   createdAt: number;
   lastUsedAt: number | null;
 }
@@ -165,4 +174,89 @@ export interface FileUsage {
   limitBytes: number;
   maxFileBytes: number;
   month: { writes: number; reads: number; writeLimit: number; readLimit: number };
+}
+
+export const MAX_FEED_TITLE = 200;
+export const MAX_FEED_SUMMARY = 40_000;
+export const MAX_FEED_TAGS = 20;
+export const MAX_FEED_TAG_LEN = 40;
+
+export interface FeedItem {
+  id: string;
+  title: string;
+  url: string | null;
+  summary: string;
+  tags: string[];
+  read: boolean;
+  readAt: number | null;
+  source: string;
+  promotedCardId: string | null;
+  promotedPanelId: string | null;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export type PanelLayout = "board" | "grid";
+export const PANEL_LAYOUTS: readonly PanelLayout[] = ["board", "grid"];
+export type PanelCardStyle = "rect" | "square";
+export const PANEL_CARD_STYLES: readonly PanelCardStyle[] = ["rect", "square"];
+export type PanelColor = "blue" | "indigo" | "purple" | "teal" | "green" | "coral" | "slate";
+export const PANEL_COLORS: readonly PanelColor[] = ["blue", "indigo", "purple", "teal", "green", "coral", "slate"];
+
+export const MAX_PANEL_NAME = 80;
+export const MAX_COLUMN_NAME = 60;
+export const MAX_CARD_TITLE = 160;
+export const MAX_CARD_DESC = 2_000;
+export const MAX_SUBCATEGORY = 60;
+
+export function isPanelLayout(value: unknown): value is PanelLayout {
+  return typeof value === "string" && (PANEL_LAYOUTS as readonly string[]).includes(value);
+}
+
+export function isPanelCardStyle(value: unknown): value is PanelCardStyle {
+  return typeof value === "string" && (PANEL_CARD_STYLES as readonly string[]).includes(value);
+}
+
+export function isPanelColor(value: unknown): value is PanelColor {
+  return typeof value === "string" && (PANEL_COLORS as readonly string[]).includes(value);
+}
+
+export interface Panel {
+  id: string;
+  name: string;
+  layout: PanelLayout;
+  cardStyle: PanelCardStyle;
+  position: number;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface PanelColumn {
+  id: string;
+  panelId: string;
+  name: string;
+  color: PanelColor;
+  position: number;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface PanelCard {
+  id: string;
+  panelId: string;
+  columnId: string;
+  title: string;
+  url: string | null;
+  description: string;
+  subcategory: string;
+  tags: string[];
+  position: number;
+  sourceFeedId: string | null;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface PanelWithData extends Panel {
+  columns: PanelColumn[];
+  cards: PanelCard[];
 }

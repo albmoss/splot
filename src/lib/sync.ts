@@ -15,6 +15,8 @@ class SyncEngine {
   status: SyncStatus = "idle";
   proposals = 0;
   ideas = 0;
+  feedUnread = 0;
+  panelCards = 0;
   private listeners = new Set<() => void>();
   private timer: number | undefined;
   private running = false;
@@ -49,6 +51,18 @@ class SyncEngine {
     for (const listener of this.listeners) listener();
   }
 
+  setFeedUnread(count: number) {
+    if (this.feedUnread === count) return;
+    this.feedUnread = count;
+    for (const listener of this.listeners) listener();
+  }
+
+  setPanelCards(count: number) {
+    if (this.panelCards === count) return;
+    this.panelCards = count;
+    for (const listener of this.listeners) listener();
+  }
+
   start() {
     if (this.started) return;
     this.started = true;
@@ -72,9 +86,11 @@ class SyncEngine {
       }, POLL_MS);
     }
     if (IS_DEMO) {
-      void ensureDemoSeeded().then(({ proposals, ideas }) => {
+      void ensureDemoSeeded().then(({ proposals, ideas, feedUnread, panelCards }) => {
         this.setProposals(proposals);
         this.setIdeas(ideas);
+        this.setFeedUnread(feedUnread);
+        this.setPanelCards(panelCards);
         this.schedule(0);
       });
       return;
@@ -243,10 +259,19 @@ class SyncEngine {
     socket.addEventListener("message", async (event) => {
       alive = true;
       if (event.data === "pong") return;
-      const message = JSON.parse(String(event.data)) as { type: string; rev: number; proposals?: number; ideas?: number };
+      const message = JSON.parse(String(event.data)) as {
+        type: string;
+        rev: number;
+        proposals?: number;
+        ideas?: number;
+        feedUnread?: number;
+        panelCards?: number;
+      };
       if (message.type !== "rev") return;
       this.setProposals(message.proposals ?? 0);
       if (typeof message.ideas === "number") this.setIdeas(message.ideas);
+      if (typeof message.feedUnread === "number") this.setFeedUnread(message.feedUnread);
+      if (typeof message.panelCards === "number") this.setPanelCards(message.panelCards);
       if (message.rev > (await getMeta("lastRev", 0))) this.schedule(0);
     });
     socket.addEventListener("close", () => this.dropSocket(socket));
@@ -265,4 +290,12 @@ export function usePendingProposals(): number {
 
 export function useUnratedIdeas(): number {
   return useSyncExternalStore(sync.subscribe, () => sync.ideas);
+}
+
+export function useFeedUnread(): number {
+  return useSyncExternalStore(sync.subscribe, () => sync.feedUnread);
+}
+
+export function usePanelCards(): number {
+  return useSyncExternalStore(sync.subscribe, () => sync.panelCards);
 }

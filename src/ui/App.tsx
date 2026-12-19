@@ -6,7 +6,9 @@ import { appendBlock, extractTags, matchesQuery, MAX_BODY, noteTitle } from "../
 import type { NoteKind } from "../../shared/types.ts";
 import { api } from "../lib/api.ts";
 import { normalizeLink } from "../lib/board.ts";
-import { db, type LocalFolder, type LocalNote } from "../lib/db.ts";
+import { db, getMeta, setMeta, type LocalFolder, type LocalNote } from "../lib/db.ts";
+import { defaultOrder, orderPages, type PageOrder } from "../lib/pageOrder.ts";
+import { pageJournal, pagePreview } from "../lib/pagePreview.ts";
 import { ensureDemoSeeded, IS_DEMO, resetDemo } from "../lib/demo.ts";
 import { dropDraft } from "../lib/draft.ts";
 import { clipboardFiles, FileTooLargeError, filesToMarkdown } from "../lib/files.ts";
@@ -21,6 +23,7 @@ import { FolderNameDialog, MoveDialog } from "./FolderDialogs.tsx";
 import { FolderList, type DropTarget, type FolderItem } from "./FolderList.tsx";
 import { HistoryDialog } from "./HistoryDialog.tsx";
 import { IdeasView } from "./IdeasView.tsx";
+import { ChevronIcon, FolderIcon, SettingsIcon } from "./icons.tsx";
 import { Login } from "./Login.tsx";
 import { ConfirmDialog } from "./Modal.tsx";
 import { nextListCommit, transitionActive, viewTransition } from "./motion.ts";
@@ -30,7 +33,6 @@ import { currentNav, parseNav, pushNav, replaceNav, type Nav } from "./nav.ts";
 import { ProposalsView } from "./ProposalsView.tsx";
 import { ALL, folderOf, inScope, sameScope, scopeTitle, type Scope } from "./scope.ts";
 import { SettingsDialog } from "./SettingsDialog.tsx";
-import { Sticky } from "./Sticky.tsx";
 
 const SIGNED_IN_KEY = "notatki.signedIn";
 const WIDE_QUERY = "(min-width: 760px)";
@@ -84,15 +86,7 @@ export function App() {
 
   if (auth === "checking") return null;
   if (auth === "out") return <Login onSignedIn={() => setAuth("in")} />;
-  const sticky = new URLSearchParams(location.search).get("sticky");
-  if (sticky) return <Sticky param={sticky} />;
   return <Workspace />;
-}
-
-function sortNotes(notes: LocalNote[], trash: boolean): LocalNote[] {
-  return [...notes].sort((a, b) =>
-    trash ? (b.deletedAt ?? 0) - (a.deletedAt ?? 0) : Number(b.pinned) - Number(a.pinned) || b.editedAt - a.editedAt,
-  );
 }
 
 interface Confirm {
@@ -120,6 +114,11 @@ function Workspace() {
   });
   const [screen, setScreen] = useState<"folders" | "list">(() => currentNav()?.screen ?? "folders");
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [expanded, setExpanded] = useState(false);
+  const [foldersOpen, setFoldersOpen] = useState(false);
+  useEffect(() => {
+    if (!selectedId) setFoldersOpen(false);
+  }, [selectedId]);
   const [query, setQuery] = useState("");
   const [historyFor, setHistoryFor] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -156,6 +155,17 @@ function Workspace() {
   const showFolders = !sidebar && screen === "folders";
   const searching = query.trim().length > 0;
   const listScope = showFolders && searching ? ALL : scope;
+  const orderKey = showFolders || searching
+    ? null
+    : listScope.kind === "folder"
+      ? `pageOrder:folder:${listScope.id ?? "default"}`
+      : listScope.kind === "all" ? "pageOrder:all" : null;
+  const savedOrder = useLiveQuery(async () => {
+    if (!orderKey) return null;
+    const raw = await getMeta(orderKey, "");
+    return { key: orderKey, order: raw ? JSON.parse(raw) as PageOrder : defaultOrder };
+  }, [orderKey]);
+  const order = savedOrder?.key === orderKey ? savedOrder.order : defaultOrder;
   const trashMode = scope.kind === "trash";
   const boardMode = scope.kind === "board" && !showFolders;
   const proposalsMode = scope.kind === "proposals" && !showFolders;
@@ -194,8 +204,24 @@ function Workspace() {
   const visible = useMemo(() => {
     let list = all.filter((n) => inScope(n, listScope, liveIds));
     if (searching) list = list.filter((n) => matchesQuery(n.body, query));
-    return sortNotes(list, listScope.kind === "trash");
-  }, [all, listScope, liveIds, searching, query]);
+    if (listScope.kind === "trash") return list.sort((a, b) => (b.deletedAt ?? 0) - (a.deletedAt ?? 0));
+    return orderPages(list, order);
+  }, [all, listScope, liveIds, searching, query, order]);
+  const shortcuts = useMemo(() => {
+    const folders = [{ id: null, name: "Notatki", count: counts.byFolder.get(null) ?? 0 }, ...folderItems];
+    folders.sort((a, b) => b.count - a.count);
+    const top = folders.slice(0, 7);
+    const current = scope.kind === "folder" && folders.find((folder) => folder.id === scope.id);
+    if (current && !top.includes(current)) top[top.length - 1] = current;
+    return top;
+  }, [folderItems, counts, scope]);
+  const [emptyOpen, setEmptyOpen] = useState(false);
+  const tiles = !showFolders && !fullPaneMode && !trashMode;
+  const previews = useMemo(() => tiles
+    ? new Map(visible.map((note) => [note.id, pagePreview(note)]))
+    : null, [visible, tiles]);
+  const journal = useMemo(() => previews && !searching && order.mode === "date" ? pageJournal(visible, previews, emptyOpen, selectedId) : null,
+    [visible, previews, searching, order.mode, emptyOpen, selectedId]);
   const pendingCount = useMemo(() => all.filter((n) => n.dirty).length, [all]);
   const title = showFolders ? "Foldery" : scopeTitle(scope, folders);
 
@@ -209,6 +235,7 @@ function Workspace() {
     trace("closeNote", { note: id?.slice(0, 8) ?? null });
     settledOnNote.current = false;
     setSelectedId(null);
+    setExpanded(false);
     if (id) void discardIfEmpty(id);
   }, []);
 
@@ -458,6 +485,8 @@ function Workspace() {
     const apply = () => {
       flushSync(() => {
         setSelectedId(null);
+        setEmptyOpen(false);
+        setExpanded(false);
         setQuery("");
         setScope(next);
         setScreen("list");
@@ -501,7 +530,7 @@ function Workspace() {
       return;
     }
     const folderId = scope.kind === "folder" && !showFolders ? scope.id : null;
-    if (trashMode || showFolders || boardMode) {
+    if (trashMode || showFolders || boardMode || proposalsMode || ideasMode) {
       const next: Scope = folderId === null && folders.length ? { kind: "folder", id: null } : ALL;
       if (!sidebar) {
         if (showFolders) pushNav({ screen: "list", scope: next });
@@ -515,11 +544,12 @@ function Workspace() {
     const id = await createNote("", folderId, kind);
     justCreated.current = id;
     open(id);
+    if (journal) resetListScroll();
   };
   const composeRef = useRef(compose);
   composeRef.current = compose;
   const visibleRef = useRef(visible);
-  visibleRef.current = visible;
+  visibleRef.current = journal?.listed ?? visible;
   const selectRefFn = useRef(select);
   selectRefFn.current = select;
 
@@ -594,6 +624,7 @@ function Workspace() {
 
   const pasteHandlerRef = useRef<(event: ClipboardEvent) => void>(() => {});
   pasteHandlerRef.current = (event) => {
+    if (event.defaultPrevented) return;
     if (document.querySelector("dialog[open]")) return;
     if (event.target instanceof HTMLElement && event.target.closest("input, textarea, [contenteditable='true']")) return;
     const inFolders = !sidebar && screenRef.current === "folders";
@@ -601,11 +632,16 @@ function Workspace() {
     const activeScope = scopeRef.current;
     const files = clipboardFiles(event.clipboardData);
     if (files.length > 0) {
+      if (allRef.current.some((n) => n.id === selectedRef.current && n.kind === "gallery")) return;
       if (activeScope.kind === "board") {
         event.preventDefault();
         if (selectedRef.current) void appendFilesToOpenNote(selectedRef.current, files);
         else void dropToBoard(files);
-      } else if (activeScope.kind !== "trash" && activeScope.kind !== "proposals" && activeScope.kind !== "ideas") {
+      } else if (
+        activeScope.kind !== "trash" &&
+        activeScope.kind !== "proposals" &&
+        activeScope.kind !== "ideas"
+      ) {
         event.preventDefault();
         if (selectedRef.current) {
           void appendFilesToOpenNote(selectedRef.current, files);
@@ -674,6 +710,7 @@ function Workspace() {
         else goBackRef.current();
       } else if (
         (event.key === "ArrowDown" || event.key === "ArrowUp") &&
+        !event.altKey && !document.querySelector("dialog[open], :popover-open") &&
         !mod &&
         (!typing || event.target === searchRef.current) &&
         matchMedia(WIDE_QUERY).matches &&
@@ -808,10 +845,14 @@ function Workspace() {
   };
 
   const showNote = selectedId !== null || (wide && !fullPaneMode);
+  const isExpanded = wide && expanded && selectedId !== null && !fullPaneMode;
+  const canFold = sidebar && selectedId !== null && !fullPaneMode && !trashMode;
+  const folded = canFold && !foldersOpen;
   const moving = moveFor ? all.find((n) => n.id === moveFor) : undefined;
   const renaming = nameDialog?.kind === "rename" ? folders.find((f) => f.id === nameDialog.id) : undefined;
   const folderList = (inSidebar: boolean) => (
     <FolderList
+      onFold={canFold && inSidebar ? () => setFoldersOpen(false) : undefined}
       wide={wide}
       sidebar={inSidebar}
       scope={inSidebar ? scope : null}
@@ -840,10 +881,39 @@ function Workspace() {
       data-sidebar={sidebar ? "" : undefined}
       data-board={wide && boardMode ? (selectedId === null ? "grid" : "split") : undefined}
       data-view={wide && (proposalsMode || ideasMode) ? "full" : undefined}
+      data-expanded={isExpanded ? "" : undefined}
+      data-folded={folded ? "" : undefined}
     >
       <div className="status-strip" aria-hidden="true" />
       <div className="stack" ref={stack}>
-        {sidebar && <aside className="stack-view folder-view">{folderList(true)}</aside>}
+        {sidebar && (
+          <aside className="stack-view folder-view">
+            {folded && (
+              <div className="folder-rail">
+                <button type="button" className="folder-reveal" aria-expanded="false" title="Rozwiń foldery" onClick={() => setFoldersOpen(true)}>
+                  <FolderIcon />
+                  Foldery
+                  <ChevronIcon />
+                </button>
+                <nav className="folder-shortcuts" aria-label="Skróty folderów">
+                  {shortcuts.map(({ id, name, count }) => (
+                    <button type="button" className="folder-quick" key={id ?? "default"} aria-label={name} title={name}
+                      style={{ flexGrow: Math.sqrt(count + 1) }}
+                      aria-current={scope.kind === "folder" && scope.id === id ? "true" : undefined}
+                      onClick={() => openScope({ kind: "folder", id })}>
+                      <span className="treemap-count">{count}</span>
+                      <span className="treemap-name">{name}</span>
+                    </button>
+                  ))}
+                </nav>
+                <button type="button" className="icon-button" aria-label="Ustawienia" title="Ustawienia" onClick={() => setSettingsOpen(true)}>
+                  <SettingsIcon />
+                </button>
+              </div>
+            )}
+            {folderList(true)}
+          </aside>
+        )}
         <section className="stack-view list-view" ref={listView} inert={!wide && selectedId !== null ? true : undefined}>
           {showFolders && !searching ? (
             folderList(false)
@@ -888,6 +958,14 @@ function Workspace() {
             />
           ) : (
             <NoteList
+              previews={previews}
+              journal={journal}
+              emptyOpen={emptyOpen}
+              onToggleEmpty={() => setEmptyOpen((open) => !open)}
+              order={order}
+              onOrder={orderKey && savedOrder?.key === orderKey ? (next) => {
+                void setMeta(orderKey, JSON.stringify(next)).catch(() => showToast("Nie udało się zapisać kolejności"));
+              } : undefined}
               searchRef={searchRef}
               scope={listScope}
               title={title}
@@ -899,7 +977,6 @@ function Workspace() {
               onBack={backToFolders}
               onOpen={open}
               onCompose={() => void compose()}
-              onComposeList={() => void compose("list")}
               onTogglePin={(note) => togglePin(note.id, !note.pinned)}
               onTrash={trashNote}
               onMove={setMoveFor}
@@ -910,12 +987,13 @@ function Workspace() {
             />
           )}
           <ListFooter
-            count={showFolders || fullPaneMode ? null : plural(visible.length, "notatka", "notatki", "notatek")}
+            count={showFolders || fullPaneMode ? null : !trashMode
+              ? plural(visible.length, "strona", "strony", "stron")
+              : plural(visible.length, "notatka", "notatki", "notatek")}
             sync={statusText(status, pendingCount)}
             query={query}
             onQuery={setQuery}
             onCompose={(trashMode || proposalsMode || ideasMode) && !showFolders ? null : () => void compose()}
-            onComposeList={(trashMode || fullPaneMode) && !showFolders ? null : () => void compose("list")}
             addLabel={boardMode ? "Dodaj inspirację" : null}
           />
           <div className="stack-dim" aria-hidden="true" />
@@ -927,6 +1005,9 @@ function Workspace() {
               initial={all.find((n) => n.id === selectedId)}
               trash={trashMode}
               backLabel={title}
+              expanded={isExpanded}
+              onToggleExpand={() => setExpanded((value) => !value)}
+              onToast={showToast}
               onBack={() => goBack()}
               onTogglePin={togglePin}
               onTrash={trashNote}

@@ -250,7 +250,7 @@ def check_history_nav(page, browser_name):
     js_back = "() => history.back()"
     js_forward = "() => history.forward()"
     expect_nav(page, browser_name, "start", "folders", False)
-    page.click('.list-footer button[aria-label="Nowa notatka"]')
+    page.click('.list-footer button[aria-label="Nowa strona"]')
     expect_nav(page, browser_name, "compose", "list", True)
     page.click('.note-content .ProseMirror')
     page.keyboard.type("Historia")
@@ -274,7 +274,7 @@ def check_history_nav(page, browser_name):
     expect_nav(page, browser_name, "system back to folders", "folders", False)
     lengths = []
     for cycle in range(3):
-        page.click('.folder-row >> nth=0')
+        page.click('.treemap-tile >> nth=0')
         expect_nav(page, browser_name, f"cycle {cycle} open folder", "list", False)
         page.click('button.row >> nth=0')
         expect_nav(page, browser_name, f"cycle {cycle} open note", "list", True)
@@ -291,37 +291,84 @@ def check_history_nav(page, browser_name):
         lengths.append(state["len"])
     assert len(set(lengths)) == 1, f"{browser_name}: history grows per cycle {lengths}"
 
+def check_mobile_pages(page, browser_name):
+    page.set_viewport_size({"width": 320, "height": 720})
+    for kind in ("Feed", "Panele"):
+        page.click('.list-footer button[aria-label="Nowa strona"]', timeout=5000)
+        expect_nav(page, browser_name, "new page", "list", True)
+        page.click(f'.page-starter button:has-text("{kind}")', timeout=5000)
+        bar = page.locator('.page-toolbar')
+        bar.wait_for(timeout=5000)
+        assert bar.evaluate("el => el.scrollWidth <= el.clientWidth")
+        page.click('.page-toolbar [aria-label="Szukaj"]')
+        assert bar.evaluate("el => el.scrollWidth <= el.clientWidth")
+        page.click('.page-search-clear')
+        if kind == "Panele":
+            assert page.locator('.panel-column').count() == 0
+            page.click('.page-empty-state button', timeout=5000)
+            page.fill('.card-name', 'Dokumentacja')
+            page.fill('.card-address', 'example.org')
+            page.click('.card-editor button[type="submit"]')
+            page.wait_for_selector('.card-editor[open]', state="hidden", timeout=5000)
+            page.wait_for_selector('.panel-card-title:has-text("Dokumentacja")', timeout=5000)
+        page.click('.note-view .nav-back', timeout=5000)
+        expect_nav(page, browser_name, "leave page", "list", False)
+    page.click('.order-button')
+    page.click('.order-menu button:has-text("Ręcznie")')
+    rows = page.locator('.row-item:has(.page-steps)')
+    rows.nth(1).wait_for(timeout=5000)
+    before = rows.locator('.row-title').all_text_contents()
+    assert len(before) > 1
+    rows.first.locator('.page-steps button:last-child').click()
+    page.wait_for_function("title => document.querySelector('.row-item:has(.page-steps) .row-title')?.textContent === title", arg=before[1], timeout=5000)
+    page.click('.list-view .nav-back')
+    expect_nav(page, browser_name, "leave ordered list", "folders", False)
+    page.click('.treemap-tile >> nth=0')
+    page.wait_for_selector('.page-steps', timeout=5000)
+    assert rows.locator('.row-title').all_text_contents()[:2] == before[:2][::-1]
+    expect_nav(page, browser_name, "reopen folder", "list", False)
+    page.click('.row:has(.tile-squares)', timeout=5000)
+    expect_nav(page, browser_name, "reopen panel", "list", True)
+    page.wait_for_selector('.panel-card-title:has-text("Dokumentacja")', timeout=5000)
+
+    page.click('.note-view .nav-back', timeout=5000)
+    expect_nav(page, browser_name, "leave panel", "list", False)
+    page.click('.list-view .nav-back')
+    expect_nav(page, browser_name, "return to folders", "folders", False)
+    page.set_viewport_size({"width": 393, "height": 852})
+
 def check_wide_features(page, browser_name):
     assert page.locator('.folder-pane button', has_text="Edytuj").locator('visible=true').count() == 0, f"{browser_name}: wide should hide Edytuj"
     footer = page.locator('.folder-view .folder-tools')
-    assert footer.get_by_role("button", name=re.compile("^Ostatnio usunięte")).count() == 1
+    assert footer.get_by_role("button", name=re.compile("^Kosz")).count() == 1
     assert footer.get_by_role("button", name="Ustawienia", exact=True).count() == 1
     open_settings(page)
     page.wait_for_selector('.modal-settings[data-open="true"]', timeout=5000)
     page.click('.modal-settings .modal-header button')
     page.wait_for_selector('.modal-settings[open]', state="hidden", timeout=5000)
-    footer.get_by_role("button", name=re.compile("^Ostatnio usunięte")).click()
-    page.wait_for_selector('.list-view h1:has-text("Ostatnio usunięte")', timeout=5000)
+    footer.get_by_role("button", name=re.compile("^Kosz")).click()
+    page.wait_for_selector('.list-view h1:has-text("Kosz")', timeout=5000)
 
     page.click('.folder-pane button[aria-label="Nowy folder"]')
     page.wait_for_selector('.modal-prompt[data-open="true"]', timeout=5000)
     page.fill('.modal-prompt .prompt-input', "Zakupy")
     page.click('.modal-prompt button[type="submit"]')
-    page.wait_for_selector('.folder-row:has-text("Zakupy")', timeout=5000)
+    page.wait_for_selector('.treemap-tile:has-text("Zakupy")', timeout=5000)
     page.wait_for_timeout(280)
 
-    page.locator('.folder-row:has-text("Zakupy")').click(button="right")
+    page.locator('.treemap-tile:has-text("Zakupy")').click(button="right")
     page.wait_for_selector('.context-menu:popover-open', timeout=5000)
     page.locator('.context-menu:popover-open button', has_text="Zmień nazwę").click()
     page.wait_for_selector('.modal-prompt[data-open="true"]', timeout=5000)
     assert page.input_value('.modal-prompt .prompt-input') == "Zakupy"
     page.fill('.modal-prompt .prompt-input', "Dom")
     page.click('.modal-prompt button[type="submit"]')
-    page.wait_for_selector('.folder-row:has-text("Dom")', timeout=5000)
+    page.wait_for_selector('.treemap-tile:has-text("Dom")', timeout=5000)
     page.wait_for_timeout(280)
 
-    page.locator('.folder-row:has-text("Wszystkie")').click()
-    page.click('.list-pane button[aria-label="Nowa lista"]')
+    page.locator('.all-folders-pill').click()
+    page.click('.list-pane button[aria-label="Nowa strona"]')
+    page.click('.page-starter button:has-text("Lista")')
     page.wait_for_selector('.note-content .ProseMirror', timeout=5000)
     page.focus('.note-content .ProseMirror')
     page.keyboard.type("Lista zakupów")
@@ -335,7 +382,7 @@ def check_wide_features(page, browser_name):
     page.keyboard.press("Enter")
     page.keyboard.type("mleko")
     page.wait_for_timeout(550)
-    assert page.locator('.row[aria-current="true"] .row-progress').inner_text().strip() == "0/2"
+    assert page.locator('.row[aria-current="true"] .tile-progress > span').evaluate("e => e.style.width") == "0%"
     assert progress.get_attribute("aria-valuetext") == "0 z 2"
     assert page.locator('.note-editor > :is(h1,p):first-child + .list-progress + ul[data-type="taskList"]').count() == 1
 
@@ -347,8 +394,10 @@ def check_wide_features(page, browser_name):
         checked: Boolean(li.querySelector('input[type="checkbox"]')?.checked),
     }))""")
     assert items == [{"text": "mleko", "checked": False}, {"text": "chleb", "checked": True}], f"{browser_name}: unexpected list order {items}"
-    assert page.locator('.row[aria-current="true"] .row-progress').inner_text().strip() == "1/2"
+    assert page.locator('.row[aria-current="true"] .tile-progress > span').evaluate("e => e.style.width") == "50%"
 
+    if page.locator('.folder-reveal').count():
+        page.click('.folder-reveal')
     page.get_by_role("button", name=re.compile("^Inspiracje, tablica:")).click()
     page.wait_for_selector('.board-pane .board-add', timeout=5000)
     board_search = page.evaluate("""() => {
@@ -374,7 +423,7 @@ def check_wide_features(page, browser_name):
     page.locator('.context-menu:popover-open button', has_text="Przypnij").click()
     page.wait_for_selector('.board-pinned .tile:has-text("example.com") .tile-pin', timeout=5000)
     assert page.locator('.board-label').inner_text().strip() == "Przypięte"
-    page.locator('.folder-row:has-text("Wszystkie")').click()
+    page.locator('.all-folders-pill').click()
     page.wait_for_function("() => !document.documentElement.hasAttribute('data-vt')")
     page.wait_for_timeout(100)
 
@@ -383,14 +432,15 @@ def check_wide_features(page, browser_name):
     if page.locator('.list-view .nav-back:visible').count():
         page.click('.list-view .nav-back')
     page.wait_for_selector('.folder-pane button:has-text("Edytuj")', timeout=5000)
-    assert page.locator('.folder-card .swipe-trail-only').count() > 0, f"{browser_name}: expected swipeable user folder on narrow"
+    assert page.locator('.treemap-tile[data-editable]').count() > 0, f"{browser_name}: expected editable user folder on narrow"
     page.click('.folder-pane button:has-text("Edytuj")')
-    assert page.locator('.folder-rename').count() > 0, f"{browser_name}: expected rename button in folder edit mode"
-    assert page.locator('.folder-delete').count() > 0
+    page.click('.treemap-tile[data-editable]')
+    page.wait_for_selector('.modal-prompt[data-open="true"]', timeout=5000)
+    page.keyboard.press('Escape')
+    assert page.locator('.treemap-delete').count() > 0
     page.set_viewport_size({"width": 1280, "height": 800})
     page.wait_for_function("() => document.querySelector('.app')?.dataset.layout === 'wide'")
-    assert page.locator('.folder-delete').count() == 0, f"{browser_name}: editing leaked into wide"
-    assert page.locator('.folder-rename').count() == 0, f"{browser_name}: rename button leaked into wide"
+    assert page.locator('.treemap-delete').count() == 0, f"{browser_name}: editing leaked into wide"
     check_desktop_new_features(page, browser_name)
 
 
@@ -399,6 +449,8 @@ def check_desktop_new_features(page, browser_name):
     idea_title = f"Lniana marynarka {browser_name}"
     page.wait_for_selector('.folder-view', timeout=5000)
 
+    if page.locator('.folder-reveal').count():
+        page.click('.folder-reveal')
     page.get_by_role("button", name=re.compile("^Inspiracje, tablica:")).click()
     page.wait_for_selector('.board-pane .board-add', timeout=5000)
     before_tiles = page.locator('.board-grid .tile').count()
@@ -425,7 +477,7 @@ def check_desktop_new_features(page, browser_name):
     page.wait_for_selector('.board-grid .tile img', timeout=5000)
     assert page.locator('.modal-add[open]').count() == 0, f"{browser_name}: drop on board should not open modal"
 
-    page.locator('.folder-row:has-text("Wszystkie")').click()
+    page.locator('.all-folders-pill').click()
     page.wait_for_selector('.note-pane .empty-create', timeout=5000)
     page.evaluate("""async () => {
         const blob = await new Promise((resolve) => {
@@ -501,6 +553,7 @@ def check_desktop_new_features(page, browser_name):
         return { id: data.token.id, secret: data.secret };
     }""", {"propTitle": prop_title, "ideaTitle": idea_title})
 
+    page.click('.folder-reveal')
     page.wait_for_selector('.folder-row:has-text("Do akceptacji")', timeout=5000)
     assert page.locator('.ideas-shortcut-count').inner_text().strip() == "1", f"{browser_name}: expected 1 unrated idea"
 
@@ -510,6 +563,8 @@ def check_desktop_new_features(page, browser_name):
     page.click('.proposal-card .proposal-accept')
     page.wait_for_selector('.proposals-pane .list-empty:has-text("Brak propozycji")', timeout=5000)
 
+    if page.locator('.folder-reveal').count():
+        page.click('.folder-reveal')
     page.get_by_role("button", name=re.compile("^Inspiracje, tablica:")).click()
     page.wait_for_selector(f'.board-grid .tile:has-text("{prop_title}")', timeout=5000)
     assert page.locator(f'.board-grid .tile:has-text("{idea_title}")').count() == 0, f"{browser_name}: idea leaked into Inspiracje"
@@ -537,8 +592,8 @@ def check_desktop_new_features(page, browser_name):
         return text;
     }""", token_info)
     assert f"styl | like | {idea_title} | Świetny krój" in rated_lines, f"{browser_name}: unexpected rated lines {rated_lines}"
-    page.click('.note-pane button[aria-label="Zamknij notatkę"]')
-    page.locator('.folder-row:has-text("Wszystkie")').click()
+    page.click('.note-pane button[aria-label="Zamknij stronę"]')
+    page.locator('.all-folders-pill').click()
     page.wait_for_function("() => !document.documentElement.hasAttribute('data-vt')")
     page.wait_for_timeout(100)
 
@@ -560,6 +615,8 @@ def seed_board_dock(request):
 
 
 def check_board_dock(page):
+    if page.locator('.folder-reveal').count():
+        page.click('.folder-reveal')
     page.get_by_role("button", name=re.compile("^Inspiracje, tablica:")).click()
     expect_nav(page, "webkit", "open board", "list", False)
     cards = page.locator('.board-grid .tile', has_text="Karta przewijania")
@@ -645,6 +702,7 @@ def run_engine(browser_name):
         }""")
         assert footer_box["maxBtnRight"] <= footer_box["footerRight"] + 0.5 and footer_box["maxBtnRight"] <= footer_box["vw"] - 15, f"{browser_name}: narrow footer overflow {footer_box}"
         check_history_nav(page, browser_name)
+        check_mobile_pages(page, browser_name)
         open_settings(page)
         page.wait_for_selector('.modal-settings[open]', timeout=5000)
         page.wait_for_timeout(70)
@@ -734,7 +792,7 @@ def run_engine(browser_name):
             const d = document.querySelector('.modal-settings');
             return { width: d.getBoundingClientRect().width, radius: getComputedStyle(d).borderRadius };
         }""")
-        assert abs(wide["width"] - 720) < 1.0 and wide["radius"] == "16px", f"{browser_name}: wide modal invalid {wide}"
+        assert abs(wide["width"] - 744) < 1.0 and wide["radius"] == "16px", f"{browser_name}: wide modal invalid {wide}"
         page.click('.settings-tab:has-text("Agenci AI")')
         page.wait_for_selector('.settings-new-token', timeout=5000)
         page.click('.settings-new-token')

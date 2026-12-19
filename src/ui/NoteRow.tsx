@@ -1,7 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { useFileUrl } from "../lib/files.ts";
+import type { PagePreview } from "../lib/pagePreview.ts";
 import { menuOnContext } from "./ContextMenu.tsx";
-import { ChevronIcon } from "./icons.tsx";
+import { ChevronIcon, GripIcon } from "./icons.tsx";
 
 export interface SwipeAction {
   label: string;
@@ -11,11 +12,21 @@ export interface SwipeAction {
 }
 
 interface NoteRowProps {
+  reorder?: {
+    pinned: boolean;
+    first: boolean;
+    last: boolean;
+    move: (from: string, after: boolean) => void;
+    step: (delta: number) => void;
+  };
   id: string;
   title: string;
   date: string;
   detail: string;
   badge: ReactNode;
+  pageLabel?: string;
+  preview?: PagePreview;
+  paired?: boolean;
   selected: boolean;
   thumb: string | null;
   disclosure: boolean;
@@ -45,7 +56,26 @@ function Thumb({ src }: { src: string }) {
   return url ? <img className="row-thumb" src={url} alt="" loading="lazy" decoding="async" draggable={false} /> : <span className="row-thumb" />;
 }
 
-export function NoteRow({ id, title, date, detail, badge, selected, thumb, disclosure, onOpen, onMenu, leading, trailing }: NoteRowProps) {
+function TilePreview({ preview }: { preview: PagePreview }) {
+  if (preview.type === "list") return (
+    <span className="tile-progress" aria-hidden="true"><span style={{ width: `${(preview.progress ?? 0) * 100}%` }} /></span>
+  );
+  if (preview.type === "panels") return preview.groups?.length ? (
+    <span className="tile-columns" aria-hidden="true">
+      {preview.groups.map((n, i) => <span key={i} style={{ height: 6 + Math.min(n, 3) * 7 }} />)}
+    </span>
+  ) : <span className="tile-squares" aria-hidden="true" />;
+  if (preview.type === "table") return (
+    <span className="tile-cells">{preview.cells?.map((cell, i) => <span key={i}>{cell}</span>)}</span>
+  );
+  if (preview.type === "feed") return (
+    <span className="tile-headlines">{preview.headlines?.map((line, i) => <span key={i}>{line}</span>)}</span>
+  );
+  return null;
+}
+
+export function NoteRow({ id, title, date, detail, badge, pageLabel, preview, paired, selected, thumb, disclosure, onOpen, onMenu, leading, trailing, reorder }: NoteRowProps) {
+  const dragType = reorder?.pinned ? "application/x-splot-pinned" : "application/x-splot-page";
   const scroller = useRef<HTMLDivElement>(null);
   const lead = useRef<HTMLDivElement>(null);
   const touchedAt = useRef(0);
@@ -136,8 +166,26 @@ export function NoteRow({ id, title, date, detail, badge, selected, thumb, discl
   return (
     <li
       className="row-item vt"
+      data-paired={paired || undefined}
       style={{ "--vt": `n-${id}` } as CSSProperties}
       onContextMenu={menuOnContext(onMenu)}
+      onDragOver={(event) => {
+        if (!reorder || !event.dataTransfer.types.includes(dragType)) return;
+        event.preventDefault();
+        event.dataTransfer.dropEffect = "move";
+        const rect = event.currentTarget.getBoundingClientRect();
+        event.currentTarget.dataset.insert = event.clientY < rect.top + rect.height / 2 ? "before" : "after";
+      }}
+      onDragLeave={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) delete event.currentTarget.dataset.insert;
+      }}
+      onDrop={(event) => {
+        if (!reorder || !event.dataTransfer.types.includes(dragType)) return;
+        event.preventDefault();
+        const row = event.currentTarget;
+        reorder.move(event.dataTransfer.getData(dragType), row.dataset.insert === "after");
+        delete row.dataset.insert;
+      }}
     >
       <div
         className="swipe"
@@ -162,20 +210,60 @@ export function NoteRow({ id, title, date, detail, badge, selected, thumb, discl
           <ActionButton action={leading} onRun={() => run(leading)} />
         </div>
         <div className="swipe-content">
+          {reorder && (
+            <>
+              <div className="page-steps narrow-only">
+                <button type="button" disabled={reorder.first} aria-label={`Wyżej: ${title}`} onClick={() => reorder.step(-1)}><ChevronIcon /></button>
+                <button type="button" disabled={reorder.last} aria-label={`Niżej: ${title}`} onClick={() => reorder.step(1)}><ChevronIcon /></button>
+              </div>
+              <button
+                type="button"
+                className="page-grip wide-only"
+                draggable
+                aria-label={`Przesuń: ${title}`}
+                aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"
+                title="Przeciągnij lub użyj Alt + ↑ / ↓"
+                onPointerDown={(event) => event.stopPropagation()}
+                onDragStart={(event) => {
+                  event.dataTransfer.effectAllowed = "move";
+                  event.dataTransfer.setData(dragType, id);
+                  event.dataTransfer.setDragImage(event.currentTarget.parentElement!, 18, 24);
+                }}
+                onKeyDown={(event) => {
+                  if (!event.altKey || !["ArrowUp", "ArrowDown"].includes(event.key)) return;
+                  event.preventDefault();
+                  const button = event.currentTarget;
+                  reorder.step(event.key === "ArrowUp" ? -1 : 1);
+                  requestAnimationFrame(() => button.focus());
+                }}
+              >
+                <GripIcon />
+              </button>
+            </>
+          )}
           <button
             type="button"
             className="row"
+            title={pageLabel ? `${title} (${pageLabel})` : undefined}
+            aria-description={pageLabel}
             aria-current={selected ? "true" : undefined}
             onClick={() => (isOpen() ? rest("smooth") : onOpen())}
           >
+            {pageLabel && (date || badge) && (
+              <span className="page-tile-head">
+                {badge}
+                {date && <span className="row-date">{date}</span>}
+              </span>
+            )}
             <span className="row-text">
               <span className="row-title">{title}</span>
-              <span className="row-meta">
-                <span className="row-date">{date}</span>
-                {badge}
+              {((!pageLabel && (date || badge)) || (detail && preview?.type !== "feed")) && <span className="row-meta">
+                {!pageLabel && date && <span className="row-date">{date}</span>}
+                {!pageLabel && badge}
                 {detail && <span className="row-detail">{detail}</span>}
-              </span>
+              </span>}
             </span>
+            {preview && <TilePreview preview={preview} />}
             {thumb && <Thumb src={thumb} />}
             {disclosure && <ChevronIcon className="row-disclosure narrow-only" />}
           </button>

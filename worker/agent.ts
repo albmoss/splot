@@ -1,11 +1,13 @@
 import { Hono, type Context } from "hono";
 import { inspirationBody } from "../shared/board.ts";
+import { pageSummaryText } from "../shared/pages.ts";
 import { redactSecrets, restoreSecrets } from "../shared/secrets.ts";
 import {
   appendBlock,
   applyReplacements,
   contentWarnings,
   matchingLines,
+  matchesQuery,
   MAX_BODY,
   normalizeAgentMarkdown,
   noteSnippet,
@@ -22,14 +24,34 @@ import {
   MAX_IDEA_IMAGES,
   MAX_IDEA_TITLE,
   type ApiTokenInfo,
+  type FeedItem,
   type Idea,
   type IdeaCategory,
   type IdeaRating,
   type LinkPreview,
   type NoteKind,
   type NoteRecord,
+  type PanelCard,
+  type PanelColumn,
+  type PanelWithData,
 } from "../shared/types.ts";
-import { folderName, type IdeaPatch, type NotePatch, type ProposalPayload, type Store } from "./store.ts";
+import {
+  asRecord,
+  effectiveToken,
+  folderName,
+  isInputError,
+  parseCardInput,
+  parseColumnInput,
+  parseFeedInput,
+  parsePanelInput,
+  parsePromoteInput,
+  plainSummary,
+  type CardCreate,
+  type IdeaPatch,
+  type NotePatch,
+  type ProposalPayload,
+  type Store,
+} from "./store.ts";
 
 export type AgentEnv = {
   Variables: { token: ApiTokenInfo };
@@ -126,10 +148,77 @@ function ideaSummary(idea: Idea, full: boolean) {
   return out;
 }
 
+function canManageFolders(token: ApiTokenInfo): boolean {
+  return token.scope === "full" || token.folders === null;
+}
+
+function feedSummary(item: FeedItem, full: boolean) {
+  const out: Record<string, unknown> = { id: short(item.id), title: item.title };
+  if (item.url) out.url = item.url;
+  if (item.tags.length) out.tags = item.tags;
+  if (item.read) out.read = true;
+  if (full) {
+    if (item.summary) out.summary = item.summary;
+  } else if (item.summary) {
+    const snippet = plainSummary(item.summary, 160);
+    if (snippet) out.snippet = snippet;
+  }
+  out.source = item.source;
+  out.created = minute(item.createdAt);
+  if (item.readAt !== null) out.readAt = minute(item.readAt);
+  if (item.promotedCardId) out.promotedCard = short(item.promotedCardId);
+  if (item.promotedPanelId) out.promotedPanel = short(item.promotedPanelId);
+  return out;
+}
+
+function columnSummary(col: PanelColumn) {
+  return { id: short(col.id), name: col.name, color: col.color, position: col.position };
+}
+
+function cardSummary(card: PanelCard, full: boolean, columns?: Map<string, string>) {
+  const out: Record<string, unknown> = {
+    id: short(card.id),
+    columnId: short(card.columnId),
+    title: card.title,
+  };
+  const colName = columns?.get(card.columnId);
+  if (colName) out.column = colName;
+  if (card.url) out.url = card.url;
+  if (card.subcategory) out.subcategory = card.subcategory;
+  if (card.tags.length) out.tags = card.tags;
+  if (full) {
+    if (card.description) out.description = card.description;
+    out.position = card.position;
+    if (card.sourceFeedId) out.sourceFeed = short(card.sourceFeedId);
+    out.created = minute(card.createdAt);
+    out.updated = minute(card.updatedAt);
+  } else if (card.description) {
+    out.description = card.description.length > 160 ? `${card.description.slice(0, 159)}…` : card.description;
+  }
+  return out;
+}
+
+function panelSummary(panel: PanelWithData, full: boolean) {
+  const out: Record<string, unknown> = {
+    id: short(panel.id),
+    name: panel.name,
+    layout: panel.layout,
+    cardStyle: panel.cardStyle,
+    columns: panel.columns.map(columnSummary),
+    cardsCount: panel.cards.length,
+  };
+  if (full) {
+    const colMap = new Map(panel.columns.map((c) => [c.id, c.name]));
+    out.cards = panel.cards.map((c) => cardSummary(c, true, colMap));
+  }
+  return out;
+}
+
 export function agentApi<E extends AgentEnv = AgentEnv>(deps: AgentDeps<E>) {
   const agent = new Hono<E>();
   const store = () => deps.store();
-  const author = (c: Context<E>) => `agent:${c.get("token").name}`;
+  const tok = (c: Context<E>) => effectiveToken(c.get("token"));
+  const author = (c: Context<E>) => `agent:${tok(c).name}`;
   const redacting = () => store().setting("redact_secrets") !== "off";
   const visible = (body: string) => (redacting() ? redactSecrets(body) : body);
 
@@ -148,7 +237,7 @@ export function agentApi<E extends AgentEnv = AgentEnv>(deps: AgentDeps<E>) {
   };
   const backlinks = (c: Context<E>, note: NoteRecord) =>
     store()
-      .backlinks(noteTitle(note.body), c.get("token"))
+      .backlinks(noteTitle(note.body), tok(c))
       .filter((n) => n.id !== note.id)
       .map((n) => ({ id: short(n.id), title: noteTitle(visible(n.body)) }));
 
@@ -175,14 +264,15 @@ export function agentApi<E extends AgentEnv = AgentEnv>(deps: AgentDeps<E>) {
   };
 
   const target = (c: Context<E>): NoteRecord | Response => {
-    const id = store().resolveNoteId(c.req.param("id") ?? "", c.get("token"));
+    const token = tok(c);
+    const id = store().resolveNoteId(c.req.param("id") ?? "", token);
     if (id === "not_found") return c.json({ error: "not_found" }, 404);
     if (id === "ambiguous") return c.json({ error: "ambiguous_id" }, 409);
-    return store().getNote(id, c.get("token")) ?? c.json({ error: "not_found" }, 404);
+    return store().getNote(id, token) ?? c.json({ error: "not_found" }, 404);
   };
 
   agent.get("/notes", (c) => {
-    const token = c.get("token");
+    const token = tok(c);
     const limit = Number(c.req.query("limit") ?? 50);
     const kind = c.req.query("kind");
     if (kind !== undefined && !isNoteKind(kind)) return c.json({ error: "invalid_kind" }, 400);
@@ -209,7 +299,7 @@ export function agentApi<E extends AgentEnv = AgentEnv>(deps: AgentDeps<E>) {
           .map((n) => {
             const text = visible(n.body);
             const head = `${short(n.id)} | ${noteTitle(text)}`;
-            if (!q) return [head, noteSnippet(text)].filter(Boolean).join(" | ");
+            if (!q) return [head, noteSnippet(text) || pageSummaryText(n.kind, text)].filter(Boolean).join(" | ");
             return [head, ...matchingLines(text, q).map((line) => `  ${line}`)].join("\n");
           })
           .join("\n"),
@@ -220,7 +310,7 @@ export function agentApi<E extends AgentEnv = AgentEnv>(deps: AgentDeps<E>) {
     return c.json({
       notes: notes.map((n) => {
         const text = visible(n.body);
-        const snippet = q ? matchingLines(text, q).join(" … ") : noteSnippet(text);
+        const snippet = q ? matchingLines(text, q).join(" … ") : noteSnippet(text) || pageSummaryText(n.kind, text);
         return { ...summary(n, text, folders), ...(full ? { body: text } : snippet ? { snippet } : {}) };
       }),
     });
@@ -243,7 +333,7 @@ export function agentApi<E extends AgentEnv = AgentEnv>(deps: AgentDeps<E>) {
   });
 
   agent.post("/notes", async (c) => {
-    const token = c.get("token");
+    const token = tok(c);
     const body = await readJson<{ body?: unknown; pinned?: unknown; folder?: unknown; kind?: unknown }>(c);
     if (typeof body?.body !== "string" || !body.body.trim()) return c.json({ error: "body_required" }, 400);
     const kind = body.kind ?? "note";
@@ -279,7 +369,7 @@ export function agentApi<E extends AgentEnv = AgentEnv>(deps: AgentDeps<E>) {
   });
 
   const update = (c: Context<E>, note: NoteRecord, patch: NotePatch, warnings: string[]) => {
-    const token = c.get("token");
+    const token = tok(c);
     const bodyChanged = patch.body !== undefined && patch.body !== note.body;
     if (token.approval !== "none" && (bodyChanged || (patch.deleted === true && note.deletedAt === null))) {
       const payload: ProposalPayload = { ...patch, body: bodyChanged ? patch.body : undefined };
@@ -300,7 +390,7 @@ export function agentApi<E extends AgentEnv = AgentEnv>(deps: AgentDeps<E>) {
   };
 
   agent.patch("/notes/:id", async (c) => {
-    const token = c.get("token");
+    const token = tok(c);
     const note = target(c);
     if (note instanceof Response) return note;
     const body = await readJson<{
@@ -369,11 +459,11 @@ export function agentApi<E extends AgentEnv = AgentEnv>(deps: AgentDeps<E>) {
   });
 
   agent.get("/folders", (c) =>
-    c.json({ folders: store().listFolders(c.get("token")).map((f) => ({ id: short(f.id), name: f.name, count: f.count })) }),
+    c.json({ folders: store().listFolders(tok(c)).map((f) => ({ id: short(f.id), name: f.name, count: f.count })) }),
   );
 
   agent.post("/folders", async (c) => {
-    if (c.get("token").folders !== null) return c.json({ error: "out_of_scope" }, 403);
+    if (!canManageFolders(tok(c))) return c.json({ error: "out_of_scope" }, 403);
     const body = await readJson<{ name?: unknown }>(c);
     const name = folderName(body?.name);
     if (!name) {
@@ -385,12 +475,40 @@ export function agentApi<E extends AgentEnv = AgentEnv>(deps: AgentDeps<E>) {
     return c.json({ folder: { id: short(folder.id), name: folder.name } }, 201);
   });
 
-  agent.get("/tags", (c) => c.json({ tags: Object.fromEntries(store().listTags(c.get("token")).map((t) => [t.tag, t.count])) }));
+  agent.patch("/folders/:id", async (c) => {
+    if (!canManageFolders(tok(c))) return c.json({ error: "out_of_scope" }, 403);
+    const id = store().resolveFolder(c.req.param("id") ?? "");
+    if (id === "unknown_folder") return c.json({ error: "not_found" }, 404);
+    if (id === "ambiguous") return c.json({ error: "ambiguous_folder" }, 409);
+    const body = await readJson<{ name?: unknown }>(c);
+    const name = folderName(body?.name);
+    if (!name) {
+      const tooLong = typeof body?.name === "string" && body.name.trim().length > MAX_FOLDER_NAME;
+      return tooLong ? c.json({ error: "name_too_long", maxLength: MAX_FOLDER_NAME }, 400) : c.json({ error: "name_required" }, 400);
+    }
+    const before = store().currentRev();
+    const folder = store().renameFolder(id, name, Date.now());
+    if (!folder) return c.json({ error: "not_found" }, 404);
+    if (store().currentRev() !== before) deps.broadcast();
+    return c.json({ folder: { id: short(folder.id), name: folder.name } });
+  });
+
+  agent.delete("/folders/:id", (c) => {
+    if (!canManageFolders(tok(c))) return c.json({ error: "out_of_scope" }, 403);
+    const id = store().resolveFolder(c.req.param("id") ?? "");
+    if (id === "unknown_folder") return c.json({ error: "not_found" }, 404);
+    if (id === "ambiguous") return c.json({ error: "ambiguous_folder" }, 409);
+    if (!store().deleteFolder(id, Date.now(), author(c))) return c.json({ error: "not_found" }, 404);
+    deps.broadcast();
+    return c.json({ ok: true });
+  });
+
+  agent.get("/tags", (c) => c.json({ tags: Object.fromEntries(store().listTags(tok(c)).map((t) => [t.tag, t.count])) }));
 
   agent.get("/proposals", (c) =>
     c.json({
       proposals: store()
-        .tokenProposals(c.get("token").id)
+        .tokenProposals(tok(c).id)
         .map((p) => ({
           id: short(p.id),
           note: short(p.noteId),
@@ -402,7 +520,7 @@ export function agentApi<E extends AgentEnv = AgentEnv>(deps: AgentDeps<E>) {
     }),
   );
 
-  agent.get("/files/:id", async (c) => (store().fileVisible(c.req.param("id"), c.get("token")) ? deps.serveFile(c) : c.json({ error: "not_found" }, 404)));
+  agent.get("/files/:id", async (c) => (store().fileVisible(c.req.param("id"), tok(c)) ? deps.serveFile(c) : c.json({ error: "not_found" }, 404)));
 
   agent.post("/files", (c) => deps.storeUpload(c, crypto.randomUUID()));
 
@@ -412,7 +530,10 @@ export function agentApi<E extends AgentEnv = AgentEnv>(deps: AgentDeps<E>) {
     return c.json({ ...result, markdown: inspirationBody({ images: [], url: result.url, preview: result, note: "" }) });
   });
 
-  const requireIdeas = (c: Context<E>): Response | null => (c.get("token").ideas ? null : c.json({ error: "out_of_scope" }, 403));
+  const requireIdeas = (c: Context<E>): Response | null => {
+    const token = tok(c);
+    return token.scope === "full" || token.ideas ? null : c.json({ error: "out_of_scope" }, 403);
+  };
 
   const resolveIdea = (c: Context<E>): Idea | Response => {
     const id = store().resolveIdeaId(c.req.param("id") ?? "");
@@ -468,7 +589,7 @@ export function agentApi<E extends AgentEnv = AgentEnv>(deps: AgentDeps<E>) {
   agent.post("/ideas", async (c) => {
     const denied = requireIdeas(c);
     if (denied) return denied;
-    const token = c.get("token");
+    const token = tok(c);
     const body = await readJson<{
       title?: unknown;
       category?: unknown;
@@ -584,6 +705,374 @@ export function agentApi<E extends AgentEnv = AgentEnv>(deps: AgentDeps<E>) {
     const idea = resolveIdea(c);
     if (idea instanceof Response) return idea;
     if (!store().deleteIdea(idea.id, Date.now())) return c.json({ error: "not_found" }, 404);
+    deps.broadcast();
+    return c.json({ ok: true });
+  });
+
+  const requireFeed = (c: Context<E>): Response | null => {
+    const token = tok(c);
+    return token.scope === "full" || token.feed ? null : c.json({ error: "out_of_scope" }, 403);
+  };
+
+  const resolveFeed = (c: Context<E>): FeedItem | Response => {
+    const id = store().resolveFeedId(c.req.param("id") ?? "");
+    if (id === "not_found") return c.json({ error: "not_found" }, 404);
+    if (id === "ambiguous") return c.json({ error: "ambiguous_id" }, 409);
+    return store().getFeedItem(id) ?? c.json({ error: "not_found" }, 404);
+  };
+
+  agent.get("/feed", (c) => {
+    const denied = requireFeed(c);
+    if (denied) return denied;
+    const status = c.req.query("status");
+    if (status !== undefined && status !== "unread" && status !== "read" && status !== "all") {
+      return c.json({ error: "invalid_status" }, 400);
+    }
+    const since = parseSince(c.req.query("since"));
+    if (since === "invalid") return c.json({ error: "invalid_since" }, 400);
+    const limit = Number(c.req.query("limit") ?? 50);
+    const items = store().listFeedItems({
+      status: status as "unread" | "read" | "all" | undefined,
+      tag: c.req.query("tag"),
+      since: since ?? undefined,
+      q: c.req.query("q"),
+      limit: Number.isFinite(limit) ? limit : 50,
+    });
+    if (c.req.query("format") === "lines") {
+      return c.text(
+        items
+          .map((i) =>
+            [
+              short(i.id),
+              i.read ? "read" : "unread",
+              i.title,
+              i.tags.length ? i.tags.map((t) => `#${t}`).join(" ") : "",
+              i.summary ? plainSummary(i.summary, 120) : (i.url ?? ""),
+            ]
+              .filter(Boolean)
+              .join(" | "),
+          )
+          .join("\n"),
+      );
+    }
+    const full = c.req.query("full") === "1";
+    return c.json({ items: items.map((i) => feedSummary(i, full)) });
+  });
+
+  agent.get("/feed/:id", (c) => {
+    const denied = requireFeed(c);
+    if (denied) return denied;
+    const item = resolveFeed(c);
+    if (item instanceof Response) return item;
+    return c.json({ item: feedSummary(item, true) });
+  });
+
+  agent.post("/feed", async (c) => {
+    const denied = requireFeed(c);
+    if (denied) return denied;
+    const token = tok(c);
+    const body = asRecord(await readJson<unknown>(c));
+    if (!body) return c.json({ error: "bad_request" }, 400);
+    const parsed = parseFeedInput(body, true);
+    if (isInputError(parsed)) return c.json(parsed, parsed.error === "summary_too_long" ? 413 : 400);
+    const source = typeof body.author === "string" && body.author.trim() ? body.author.trim().slice(0, 40) : token.name;
+    const item = store().createFeedItem({ id: crypto.randomUUID(), ...parsed, source, now: Date.now() }, author(c));
+    deps.broadcast();
+    const full = c.req.query("full") === "1";
+    return c.json(
+      { item: full ? feedSummary(item, true) : { id: short(item.id), title: item.title, created: minute(item.createdAt) } },
+      201,
+    );
+  });
+
+  agent.patch("/feed/:id", async (c) => {
+    const denied = requireFeed(c);
+    if (denied) return denied;
+    const item = resolveFeed(c);
+    if (item instanceof Response) return item;
+    const body = asRecord(await readJson<unknown>(c));
+    if (!body) return c.json({ error: "bad_request" }, 400);
+    const parsed = parseFeedInput(body, false);
+    if (isInputError(parsed)) return c.json(parsed, parsed.error === "summary_too_long" ? 413 : 400);
+    if (Object.keys(parsed).length === 0) return c.json({ error: "nothing_to_update" }, 400);
+    const updated = store().updateFeedItem(item.id, parsed, Date.now(), author(c));
+    if (updated === "not_found") return c.json({ error: "not_found" }, 404);
+    deps.broadcast();
+    const full = c.req.query("full") === "1";
+    return c.json({ item: full ? feedSummary(updated, true) : { id: short(updated.id), title: updated.title, read: updated.read } });
+  });
+
+  agent.post("/feed/:id/promote", async (c) => {
+    const denied = requireFeed(c);
+    if (denied) return denied;
+    const item = resolveFeed(c);
+    if (item instanceof Response) return item;
+    const raw = await readJson<unknown>(c);
+    const body = raw === null ? {} : asRecord(raw);
+    if (!body) return c.json({ error: "bad_request" }, 400);
+    const opts = parsePromoteInput(body);
+    if (isInputError(opts)) return c.json(opts, 400);
+    const result = store().promoteFeedItem(item.id, opts, Date.now(), author(c));
+    if (result === "not_found") return c.json({ error: "not_found" }, 404);
+    if (result === "panel_not_found") return c.json({ error: "panel_not_found" }, 404);
+    if (result === "panel_ambiguous") return c.json({ error: "ambiguous_panel" }, 409);
+    if (result === "column_not_found") return c.json({ error: "column_not_found" }, 404);
+    if (result === "column_ambiguous") return c.json({ error: "ambiguous_column" }, 409);
+    deps.broadcast();
+    const full = c.req.query("full") === "1";
+    const colMap = new Map([[result.column.id, result.column.name]]);
+    return c.json({
+      item: feedSummary(result.item, full),
+      card: cardSummary(result.card, full, colMap),
+      panel: { id: short(result.panel.id), name: result.panel.name },
+      column: columnSummary(result.column),
+    });
+  });
+
+  agent.delete("/feed/:id", (c) => {
+    const denied = requireFeed(c);
+    if (denied) return denied;
+    const item = resolveFeed(c);
+    if (item instanceof Response) return item;
+    if (!store().deleteFeedItem(item.id, Date.now(), author(c))) return c.json({ error: "not_found" }, 404);
+    deps.broadcast();
+    return c.json({ ok: true });
+  });
+
+  const requirePanels = (c: Context<E>): Response | null => {
+    const token = tok(c);
+    return token.scope === "full" || token.panels ? null : c.json({ error: "out_of_scope" }, 403);
+  };
+
+  const resolvePanel = (c: Context<E>): PanelWithData | Response => {
+    const id = store().resolvePanelRef(c.req.param("id") ?? "");
+    if (id === "not_found") return c.json({ error: "not_found" }, 404);
+    if (id === "ambiguous") return c.json({ error: "ambiguous_panel" }, 409);
+    return store().getPanelWithData(id) ?? c.json({ error: "not_found" }, 404);
+  };
+
+  const resolveColumn = (c: Context<E>, panelId: string, ref: string): string | Response => {
+    const id = store().resolveColumnRef(panelId, ref);
+    if (id === "not_found") return c.json({ error: "column_not_found" }, 404);
+    if (id === "ambiguous") return c.json({ error: "ambiguous_column" }, 409);
+    return id;
+  };
+
+  const resolveCard = (c: Context<E>, panelId: string): string | Response => {
+    const id = store().resolveCardId(panelId, c.req.param("cardId") ?? "");
+    if (id === "not_found") return c.json({ error: "not_found" }, 404);
+    if (id === "ambiguous") return c.json({ error: "ambiguous_id" }, 409);
+    return id;
+  };
+
+  agent.get("/panels", (c) => {
+    const denied = requirePanels(c);
+    if (denied) return denied;
+    const panels = store().listPanelsWithData();
+    if (c.req.query("format") === "lines") {
+      return c.text(
+        panels
+          .map((p) =>
+            [short(p.id), p.name, `${p.columns.length} cols`, `${p.cards.length} cards`, p.columns.map((col) => col.name).join(", ")]
+              .filter(Boolean)
+              .join(" | "),
+          )
+          .join("\n"),
+      );
+    }
+    const full = c.req.query("full") === "1";
+    return c.json({ panels: panels.map((p) => panelSummary(p, full)) });
+  });
+
+  agent.get("/panels/:id", (c) => {
+    const denied = requirePanels(c);
+    if (denied) return denied;
+    const panel = resolvePanel(c);
+    if (panel instanceof Response) return panel;
+    let cards = panel.cards;
+    const colQuery = c.req.query("column");
+    if (colQuery !== undefined && colQuery.trim()) {
+      const colId = resolveColumn(c, panel.id, colQuery);
+      if (colId instanceof Response) return colId;
+      cards = cards.filter((card) => card.columnId === colId);
+    }
+    const subQuery = c.req.query("subcategory");
+    if (subQuery !== undefined && subQuery.trim()) {
+      const targetSub = subQuery.trim().toLowerCase();
+      cards = cards.filter((card) => card.subcategory.trim().toLowerCase() === targetSub);
+    }
+    const q = c.req.query("q")?.trim();
+    if (q) {
+      cards = cards.filter((card) =>
+        matchesQuery([card.title, card.description, card.url ?? "", card.subcategory, ...card.tags].join("\n"), q),
+      );
+    }
+    const colMap = new Map(panel.columns.map((col) => [col.id, col.name]));
+    if (c.req.query("format") === "lines") {
+      return c.text(
+        cards
+          .map((card) =>
+            [short(card.id), colMap.get(card.columnId) ?? "", card.subcategory, card.title, card.url ?? ""]
+              .filter(Boolean)
+              .join(" | "),
+          )
+          .join("\n"),
+      );
+    }
+    return c.json({
+      panel: {
+        id: short(panel.id),
+        name: panel.name,
+        layout: panel.layout,
+        cardStyle: panel.cardStyle,
+        columns: panel.columns.map(columnSummary),
+        cards: cards.map((card) => cardSummary(card, true, colMap)),
+      },
+    });
+  });
+
+  agent.post("/panels", async (c) => {
+    const denied = requirePanels(c);
+    if (denied) return denied;
+    const body = asRecord(await readJson<unknown>(c));
+    if (!body) return c.json({ error: "bad_request" }, 400);
+    const parsed = parsePanelInput(body, true);
+    if (isInputError(parsed)) return c.json(parsed, 400);
+    const panel = store().createPanel(parsed, Date.now(), author(c));
+    deps.broadcast();
+    return c.json({ panel: panelSummary(panel, true) }, 201);
+  });
+
+  agent.patch("/panels/:id", async (c) => {
+    const denied = requirePanels(c);
+    if (denied) return denied;
+    const panel = resolvePanel(c);
+    if (panel instanceof Response) return panel;
+    const body = asRecord(await readJson<unknown>(c));
+    if (!body) return c.json({ error: "bad_request" }, 400);
+    const parsed = parsePanelInput(body, false);
+    if (isInputError(parsed)) return c.json(parsed, 400);
+    if (Object.keys(parsed).length === 0) return c.json({ error: "nothing_to_update" }, 400);
+    const updated = store().updatePanel(panel.id, parsed, Date.now(), author(c));
+    if (updated === "not_found") return c.json({ error: "not_found" }, 404);
+    deps.broadcast();
+    return c.json({
+      panel: { id: short(updated.id), name: updated.name, layout: updated.layout, cardStyle: updated.cardStyle, position: updated.position },
+    });
+  });
+
+  agent.delete("/panels/:id", (c) => {
+    const denied = requirePanels(c);
+    if (denied) return denied;
+    const panel = resolvePanel(c);
+    if (panel instanceof Response) return panel;
+    if (!store().deletePanel(panel.id, Date.now(), author(c))) return c.json({ error: "not_found" }, 404);
+    deps.broadcast();
+    return c.json({ ok: true });
+  });
+
+  agent.post("/panels/:id/columns", async (c) => {
+    const denied = requirePanels(c);
+    if (denied) return denied;
+    const panel = resolvePanel(c);
+    if (panel instanceof Response) return panel;
+    const body = asRecord(await readJson<unknown>(c));
+    if (!body) return c.json({ error: "bad_request" }, 400);
+    const parsed = parseColumnInput(body, true);
+    if (isInputError(parsed)) return c.json(parsed, 400);
+    const column = store().createPanelColumn(panel.id, parsed, Date.now(), author(c));
+    if (column === "panel_not_found") return c.json({ error: "not_found" }, 404);
+    deps.broadcast();
+    return c.json({ column: columnSummary(column) }, 201);
+  });
+
+  agent.patch("/panels/:id/columns/:colId", async (c) => {
+    const denied = requirePanels(c);
+    if (denied) return denied;
+    const panel = resolvePanel(c);
+    if (panel instanceof Response) return panel;
+    const colId = resolveColumn(c, panel.id, c.req.param("colId") ?? "");
+    if (colId instanceof Response) return colId;
+    const body = asRecord(await readJson<unknown>(c));
+    if (!body) return c.json({ error: "bad_request" }, 400);
+    const parsed = parseColumnInput(body, false);
+    if (isInputError(parsed)) return c.json(parsed, 400);
+    if (Object.keys(parsed).length === 0) return c.json({ error: "nothing_to_update" }, 400);
+    const column = store().updatePanelColumn(panel.id, colId, parsed, Date.now(), author(c));
+    if (column === "not_found") return c.json({ error: "not_found" }, 404);
+    deps.broadcast();
+    return c.json({ column: columnSummary(column) });
+  });
+
+  agent.delete("/panels/:id/columns/:colId", (c) => {
+    const denied = requirePanels(c);
+    if (denied) return denied;
+    const panel = resolvePanel(c);
+    if (panel instanceof Response) return panel;
+    const colId = resolveColumn(c, panel.id, c.req.param("colId") ?? "");
+    if (colId instanceof Response) return colId;
+    if (!store().deletePanelColumn(panel.id, colId, Date.now(), author(c))) return c.json({ error: "not_found" }, 404);
+    deps.broadcast();
+    return c.json({ ok: true });
+  });
+
+  agent.post("/panels/:id/cards", async (c) => {
+    const denied = requirePanels(c);
+    if (denied) return denied;
+    const panel = resolvePanel(c);
+    if (panel instanceof Response) return panel;
+    const body = asRecord(await readJson<unknown>(c));
+    if (!body) return c.json({ error: "bad_request" }, 400);
+    const rawCol = body.columnId ?? body.column;
+    if (typeof rawCol !== "string" || !rawCol.trim()) return c.json({ error: "column_required" }, 400);
+    const colId = resolveColumn(c, panel.id, rawCol);
+    if (colId instanceof Response) return colId;
+    const parsed = parseCardInput({ ...body, columnId: colId }, true);
+    if (isInputError(parsed)) return c.json(parsed, 400);
+    const card = store().createPanelCard(panel.id, { ...parsed, columnId: colId } as CardCreate, Date.now(), author(c));
+    if (card === "panel_not_found") return c.json({ error: "not_found" }, 404);
+    if (card === "column_not_found") return c.json({ error: "column_not_found" }, 404);
+    deps.broadcast();
+    const colMap = new Map(panel.columns.map((col) => [col.id, col.name]));
+    return c.json({ card: cardSummary(card, c.req.query("full") === "1", colMap) }, 201);
+  });
+
+  agent.patch("/panels/:id/cards/:cardId", async (c) => {
+    const denied = requirePanels(c);
+    if (denied) return denied;
+    const panel = resolvePanel(c);
+    if (panel instanceof Response) return panel;
+    const cardId = resolveCard(c, panel.id);
+    if (cardId instanceof Response) return cardId;
+    const body = asRecord(await readJson<unknown>(c));
+    if (!body) return c.json({ error: "bad_request" }, 400);
+    const rawCol = body.columnId !== undefined ? body.columnId : body.column;
+    let resolvedColId: string | undefined;
+    if (rawCol !== undefined) {
+      if (typeof rawCol !== "string" || !rawCol.trim()) return c.json({ error: "invalid_column" }, 400);
+      const col = resolveColumn(c, panel.id, rawCol);
+      if (col instanceof Response) return col;
+      resolvedColId = col;
+    }
+    const parsed = parseCardInput(resolvedColId ? { ...body, columnId: resolvedColId } : body, false);
+    if (isInputError(parsed)) return c.json(parsed, 400);
+    if (Object.keys(parsed).length === 0) return c.json({ error: "nothing_to_update" }, 400);
+    const card = store().updatePanelCard(panel.id, cardId, parsed, Date.now(), author(c));
+    if (card === "not_found") return c.json({ error: "not_found" }, 404);
+    if (card === "column_not_found") return c.json({ error: "column_not_found" }, 404);
+    deps.broadcast();
+    const colMap = new Map(panel.columns.map((col) => [col.id, col.name]));
+    return c.json({ card: cardSummary(card, c.req.query("full") === "1", colMap) });
+  });
+
+  agent.delete("/panels/:id/cards/:cardId", (c) => {
+    const denied = requirePanels(c);
+    if (denied) return denied;
+    const panel = resolvePanel(c);
+    if (panel instanceof Response) return panel;
+    const cardId = resolveCard(c, panel.id);
+    if (cardId instanceof Response) return cardId;
+    if (!store().deletePanelCard(panel.id, cardId, Date.now(), author(c))) return c.json({ error: "not_found" }, 404);
     deps.broadcast();
     return c.json({ ok: true });
   });

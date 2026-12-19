@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
+import { createEmptyFeedBody, createEmptyGalleryBody, createStarterPanelsBody, parseFeedPage, parsePanelsPage, serializePanelsPage } from "../shared/pages.ts";
 import { contentWarnings, DAY_MS, normalizeAgentMarkdown, TRASH_DAYS } from "../shared/text.ts";
 import type { FolderChange, NoteChange } from "../shared/types.ts";
 import { MAX_VERSIONS, SNAPSHOT_GAP_MS, Store, type Sql } from "../worker/store.ts";
@@ -574,4 +575,400 @@ test("pending proposals and live ideas protect files from orphan cleanup and exp
   store.decideProposal("prop-1", false, t0 + DAY_MS + 200);
   store.deleteIdea("idea-file-1", t0 + DAY_MS + 200);
   assert.deepEqual(store.orphanFiles(t0 + DAY_MS + 300).sort(), [propFile, ideaFile].sort());
+});
+
+test("api_tokens table gains feed and panels columns once and normalizes full scope tokens", () => {
+  const db = new DatabaseSync(":memory:");
+  db.exec(`CREATE TABLE api_tokens (
+    id TEXT PRIMARY KEY, name TEXT NOT NULL, token_hash TEXT NOT NULL UNIQUE, scope TEXT NOT NULL,
+    created_at INTEGER NOT NULL, last_used_at INTEGER, revoked_at INTEGER
+  )`);
+  db.exec(`INSERT INTO api_tokens VALUES ('t1', 'legacy', 'h1', 'read_write', 100, NULL, NULL)`);
+  makeStore(db);
+  const store = makeStore(db);
+  const cols = db.prepare("PRAGMA table_info(api_tokens)").all();
+  assert.equal(cols.filter((c) => c.name === "feed").length, 1);
+  assert.equal(cols.filter((c) => c.name === "panels").length, 1);
+  const legacy = store.findToken("h1", 200);
+  assert.equal(legacy?.feed, true);
+  assert.equal(legacy?.panels, true);
+
+  const createdFull = store.createToken(
+    "t-full",
+    "super",
+    "full",
+    "h-full",
+    300,
+    { folders: ["only-one"], board: false, ideas: false, feed: false, panels: false },
+    "all",
+  );
+  assert.deepEqual(
+    {
+      scope: createdFull.scope,
+      folders: createdFull.folders,
+      board: createdFull.board,
+      ideas: createdFull.ideas,
+      feed: createdFull.feed,
+      panels: createdFull.panels,
+      approval: createdFull.approval,
+    },
+    { scope: "full", folders: null, board: true, ideas: true, feed: true, panels: true, approval: "none" },
+  );
+
+  const restricted = store.createToken(
+    "t-res",
+    "limited",
+    "read_write",
+    "h-res",
+    400,
+    { folders: [], board: false, ideas: false, feed: false, panels: false },
+    "edits",
+  );
+  assert.equal(restricted.feed, false);
+  assert.equal(restricted.panels, false);
+  const upgraded = store.updateToken(restricted.id, { scope: "full" });
+  assert.ok(upgraded);
+  assert.equal(upgraded.scope, "full");
+  assert.equal(upgraded.folders, null);
+  assert.equal(upgraded.board, true);
+  assert.equal(upgraded.ideas, true);
+  assert.equal(upgraded.feed, true);
+  assert.equal(upgraded.panels, true);
+  assert.equal(upgraded.approval, "none");
+});
+
+test("renameFolder and deleteFolder bump rev and trash live notes in deleted folder", () => {
+  const store = makeStore();
+  const t0 = 19_000_000;
+  const f = store.createFolder("Stary", t0, "folder-rename-1");
+  const n1 = store.createNote("W folderze", true, f.id, "note", "user", t0 + 1, "note-in-f1");
+  const n2 = store.createNote("Poza", false, null, "note", "user", t0 + 2, "note-out-f1");
+  assert.ok(typeof n1 === "object" && typeof n2 === "object");
+
+  const revBeforeRename = store.currentRev();
+  const renamed = store.renameFolder(f.id, "Nowy", t0 + 10);
+  assert.ok(renamed);
+  assert.equal(renamed.name, "Nowy");
+  assert.ok(renamed.rev > revBeforeRename);
+
+  const syncedRename = store.sync({ since: revBeforeRename, changes: [] }, "user", t0 + 11);
+  assert.deepEqual(syncedRename.folders.map((x) => [x.id, x.name]), [[f.id, "Nowy"]]);
+
+  const revBeforeDelete = store.currentRev();
+  assert.equal(store.deleteFolder(f.id, t0 + 20, "agent:bot"), true);
+  assert.equal(store.deleteFolder(f.id, t0 + 21, "agent:bot"), false);
+  assert.equal(store.listFolders().length, 0);
+
+  const trashed = store.getNote(n1.id);
+  assert.ok(trashed);
+  assert.equal(trashed.deletedAt, t0 + 20);
+  assert.equal(trashed.pinned, false);
+  assert.ok(trashed.rev > revBeforeDelete);
+  assert.equal(store.getNote(n2.id)?.deletedAt, null);
+
+  const syncedDelete = store.sync({ since: revBeforeDelete, changes: [] }, "user", t0 + 25);
+  assert.equal(syncedDelete.folders[0]?.deletedAt, t0 + 20);
+  assert.equal(syncedDelete.notes.find((n) => n.id === n1.id)?.deletedAt, t0 + 20);
+});
+
+test("feed lifecycle and auto-promote to default Linki panel", () => {
+  const store = makeStore();
+  const t0 = 20_000_000;
+  const longMarkdown = `# Nagłówek\n\nTo jest **bardzo długi** opis z [linkiem](https://example.com) i \`kodem\`. ${"Słowo ".repeat(45)}`;
+  const item1 = store.createFeedItem({
+    id: "aaaa1111-1111-4111-8111-111111111111",
+    title: "Nowy model AI",
+    url: "https://example.com/ai",
+    summary: longMarkdown,
+    tags: ["agents", "AI", "llm"],
+    source: "watcher",
+    now: t0,
+  });
+  const item2 = store.createFeedItem({
+    id: "aaaa1122-2222-4222-8222-222222222222",
+    title: "Typografia w sieci",
+    url: "https://example.com/type",
+    summary: "Prosty tekst bez formatowania",
+    tags: ["design", "fonts"],
+    read: true,
+    source: "owner",
+    now: t0 + 1_000,
+  });
+
+  assert.equal(store.unreadFeedCount(), 1);
+  assert.equal(store.resolveFeedId("aaaa11"), "ambiguous");
+  assert.equal(store.resolveFeedId("aaaa1111"), item1.id);
+  assert.deepEqual(store.listFeedItems({ status: "unread" }).map((i) => i.id), [item1.id]);
+  assert.deepEqual(store.listFeedItems({ status: "read" }).map((i) => i.id), [item2.id]);
+  assert.deepEqual(store.listFeedItems({ tag: "design" }).map((i) => i.id), [item2.id]);
+  assert.deepEqual(store.listFeedItems({ q: "typografia" }).map((i) => i.id), [item2.id]);
+
+  const markedRead = store.updateFeedItem(item1.id, { read: true }, t0 + 2_000);
+  assert.ok(typeof markedRead === "object");
+  assert.equal(markedRead.read, true);
+  assert.equal(markedRead.readAt, t0 + 2_000);
+  assert.equal(store.unreadFeedCount(), 0);
+
+  const markedUnread = store.updateFeedItem(item1.id, { read: false }, t0 + 3_000);
+  assert.ok(typeof markedUnread === "object");
+  assert.equal(markedUnread.read, false);
+  assert.equal(markedUnread.readAt, null);
+  assert.equal(store.unreadFeedCount(), 1);
+
+  const promoted = store.promoteFeedItem(item1.id, {}, t0 + 4_000);
+  assert.ok(typeof promoted === "object");
+  assert.equal(promoted.panel.name, "Linki");
+  assert.equal(promoted.column.name, "ai");
+  assert.equal(promoted.column.color, "blue");
+  assert.equal(promoted.card.subcategory, "agents");
+  assert.equal(promoted.card.sourceFeedId, item1.id);
+  assert.ok(promoted.card.description.length <= 200);
+  assert.ok(!promoted.card.description.includes("**"));
+  assert.ok(!promoted.card.description.includes("https://example.com"));
+  assert.equal(promoted.item.promotedCardId, promoted.card.id);
+  assert.equal(promoted.item.promotedPanelId, promoted.panel.id);
+
+  const panels = store.listPanelsWithData();
+  assert.equal(panels.length, 1);
+  assert.deepEqual(
+    panels[0].columns.map((c) => [c.name, c.color]),
+    [
+      ["design", "purple"],
+      ["ai", "blue"],
+      ["nauka", "teal"],
+      ["seo", "green"],
+      ["cv i praca", "indigo"],
+      ["studia", "coral"],
+    ],
+  );
+  assert.equal(store.totalPanelCardsCount(), 1);
+
+  const emptyPanel = store.createPanel({ name: "Pusty" }, t0 + 5_000);
+  const promotedEmpty = store.promoteFeedItem(item2.id, { panelId: emptyPanel.id, description: "Krótko" }, t0 + 6_000);
+  assert.ok(typeof promotedEmpty === "object");
+  assert.equal(promotedEmpty.panel.id, emptyPanel.id);
+  assert.equal(promotedEmpty.column.name, "inne");
+  assert.equal(promotedEmpty.column.color, "slate");
+  assert.equal(promotedEmpty.card.description, "Krótko");
+  assert.equal(promotedEmpty.card.subcategory, "design");
+
+  assert.equal(store.deleteFeedItem(item2.id, t0 + 7_000), true);
+  assert.equal(store.getFeedItem(item2.id), null);
+});
+
+test("panels, columns, and cards lifecycle with cascading soft-deletes", () => {
+  const store = makeStore();
+  const t0 = 21_000_000;
+  const panel = store.createPanel(
+    {
+      name: "Narzędzia",
+      layout: "grid",
+      cardStyle: "square",
+      columns: [
+        { name: "Dev", color: "blue" },
+        { name: "Design", color: "purple" },
+      ],
+    },
+    t0,
+  );
+  assert.equal(panel.columns.length, 2);
+  assert.equal(store.resolvePanelRef("narzędzia"), panel.id);
+  assert.equal(store.resolveColumnRef(panel.id, "dev"), panel.columns[0].id);
+
+  const extraCol = store.createPanelColumn(panel.id, { name: "Inne", color: "teal" }, t0 + 10);
+  assert.ok(typeof extraCol === "object");
+
+  const card1 = store.createPanelCard(
+    panel.id,
+    { columnId: panel.columns[0].id, title: "SQLite", url: "https://sqlite.org", subcategory: "db", tags: ["sql"] },
+    t0 + 20,
+  );
+  const card2 = store.createPanelCard(
+    panel.id,
+    { columnId: panel.columns[1].id, title: "Figma", description: "UI" },
+    t0 + 30,
+  );
+  assert.ok(typeof card1 === "object" && typeof card2 === "object");
+  assert.equal(store.totalPanelCardsCount(), 2);
+
+  const moved = store.updatePanelCard(panel.id, card1.id, { columnId: extraCol.id, title: "SQLite 3" }, t0 + 40);
+  assert.ok(typeof moved === "object");
+  assert.equal(moved.columnId, extraCol.id);
+  assert.equal(moved.title, "SQLite 3");
+
+  const renamedPanel = store.updatePanel(panel.id, { name: "Zasoby", layout: "board" }, t0 + 50);
+  assert.ok(typeof renamedPanel === "object");
+  assert.equal(renamedPanel.name, "Zasoby");
+  assert.equal(renamedPanel.layout, "board");
+
+  assert.equal(store.deletePanelColumn(panel.id, extraCol.id, t0 + 60), true);
+  assert.equal(store.totalPanelCardsCount(), 1);
+  assert.equal(store.getPanelWithData(panel.id)?.cards.length, 1);
+
+  assert.equal(store.deletePanel(panel.id, t0 + 70), true);
+  assert.equal(store.getPanelWithData(panel.id), null);
+  assert.equal(store.totalPanelCardsCount(), 0);
+});
+
+test("feed, panels, and gallery kinds live in folders and obey folder scopes and sync", () => {
+  const store = makeStore();
+  const t0 = 22_000_000;
+  const work = store.createFolder("Praca", t0, "folder-pages-1");
+  const home = store.createFolder("Dom", t0 + 1, "folder-pages-2");
+
+  const feedNote = store.createNote(createEmptyFeedBody("Takeawaye"), false, work.id, "feed", "agent:t", t0 + 2, "page-feed-1");
+  const panelsNote = store.createNote(createStarterPanelsBody("Linki"), false, work.id, "panels", "agent:t", t0 + 3, "page-panels-1");
+  const galleryNote = store.createNote(createEmptyGalleryBody("Mood"), false, null, "gallery", "agent:t", t0 + 4, "page-gallery-1");
+  const homeGallery = store.createNote(createEmptyGalleryBody("Salon"), false, home.id, "gallery", "agent:t", t0 + 5, "page-gallery-2");
+  assert.ok(typeof feedNote === "object" && typeof panelsNote === "object" && typeof galleryNote === "object" && typeof homeGallery === "object");
+
+  assert.equal(feedNote.folderId, work.id);
+  assert.equal(panelsNote.folderId, work.id);
+  assert.equal(galleryNote.folderId, null);
+  assert.equal(store.createNote(createEmptyGalleryBody("X"), false, "no-such-folder", "gallery", "agent:t", t0 + 6, "page-bad"), "unknown_folder");
+
+  const workList = store.listNotes({ folder: work.id });
+  assert.ok(Array.isArray(workList));
+  assert.deepEqual(workList.map((n) => n.id).sort(), ["page-feed-1", "page-panels-1"]);
+
+  const defaultList = store.listNotes({ folder: null });
+  assert.ok(Array.isArray(defaultList));
+  assert.deepEqual(defaultList.map((n) => n.id), ["page-gallery-1"]);
+
+  const access = { folders: [work.id], board: false };
+  assert.equal(store.inScope("feed", work.id, access), true);
+  assert.equal(store.inScope("panels", work.id, access), true);
+  assert.equal(store.inScope("gallery", work.id, access), true);
+  assert.equal(store.inScope("gallery", home.id, access), false);
+  assert.equal(store.inScope("gallery", null, access), false);
+
+  const visible = store.listNotes({}, access);
+  assert.ok(Array.isArray(visible));
+  assert.deepEqual(visible.map((n) => n.id).sort(), ["page-feed-1", "page-panels-1"]);
+  assert.deepEqual(store.listFolders(access).map((f) => [f.name, f.count]), [["Praca", 2]]);
+
+  const synced = store.sync(
+    {
+      since: 0,
+      changes: [{ ...change("page-sync-gal", createEmptyGalleryBody("Sync"), t0 + 10, 0), kind: "gallery", folderId: home.id }],
+    },
+    "user:a",
+    t0 + 10,
+  );
+  assert.equal(synced.applied.includes("page-sync-gal"), true);
+  assert.equal(store.getNote("page-sync-gal")?.kind, "gallery");
+  assert.equal(store.getNote("page-sync-gal")?.folderId, home.id);
+});
+
+test("feed and panel mutations mirror into notes and bump rev for sync clients", () => {
+  const store = makeStore();
+  const t0 = 23_000_000;
+  const rev0 = store.currentRev();
+
+  const item = store.createFeedItem(
+    {
+      id: "feed-item-0001",
+      title: "SQLite WAL",
+      url: "https://sqlite.org/wal.html",
+      summary: "Fast writes",
+      tags: ["ai", "db"],
+      source: "watcher",
+      now: t0,
+    },
+    "agent:watcher",
+  );
+  const rev1 = store.currentRev();
+  assert.ok(rev1 > rev0);
+
+  const syncAfterFeed = store.sync({ since: rev0, changes: [] }, "user:a", t0 + 1);
+  const feedNote = syncAfterFeed.notes.find((n) => n.kind === "feed");
+  assert.ok(feedNote);
+  assert.equal(feedNote.folderId, null);
+  assert.equal(feedNote.updatedBy, "agent:watcher");
+  const parsedFeed1 = parseFeedPage(feedNote.body);
+  assert.equal(parsedFeed1.title, "Takeawaye");
+  assert.equal(parsedFeed1.items.length, 1);
+  assert.equal(parsedFeed1.items[0].id, item.id);
+  assert.equal(parsedFeed1.items[0].read, false);
+
+  store.updateFeedItem(item.id, { read: true }, t0 + 10, "user:a");
+  const rev2 = store.currentRev();
+  assert.ok(rev2 > rev1);
+  const feedNote2 = store.getNote(feedNote.id)!;
+  assert.equal(parseFeedPage(feedNote2.body).items[0].read, true);
+
+  const promoted = store.promoteFeedItem(item.id, {}, t0 + 20, "user:a");
+  assert.ok(typeof promoted === "object");
+  const rev3 = store.currentRev();
+  assert.ok(rev3 > rev2);
+
+  const syncAfterPromote = store.sync({ since: rev2, changes: [] }, "user:a", t0 + 21);
+  const syncedFeed = syncAfterPromote.notes.find((n) => n.id === feedNote.id);
+  const syncedPanel = syncAfterPromote.notes.find((n) => n.id === promoted.panel.id);
+  assert.ok(syncedFeed && syncedPanel);
+  assert.equal(syncedPanel.kind, "panels");
+  assert.equal(parseFeedPage(syncedFeed.body).items[0].promotedNoteId, promoted.panel.id);
+  assert.equal(parseFeedPage(syncedFeed.body).items[0].promotedCardId, promoted.card.id);
+  const parsedPanel = parsePanelsPage(syncedPanel.body);
+  assert.equal(parsedPanel.title, "Linki");
+  assert.equal(parsedPanel.cards.length, 1);
+  assert.equal(parsedPanel.cards[0].sourceFeedNoteId, feedNote.id);
+  assert.equal(parsedPanel.cards[0].sourceFeedItemId, item.id);
+
+  store.deleteFeedItem(item.id, t0 + 30, "user:a");
+  assert.ok(store.currentRev() > rev3);
+  assert.equal(parseFeedPage(store.getNote(feedNote.id)!.body).items.length, 0);
+
+  const folder = store.createFolder("Zasoby", t0 + 35, "folder-res-1");
+  const panel = store.createPanel(
+    { name: "Dev", layout: "grid", cardStyle: "square", columns: [{ name: "Tools", color: "blue" }] },
+    t0 + 40,
+    "agent:bot",
+  );
+  const panelNote = store.getNote(panel.id);
+  assert.ok(panelNote);
+  assert.equal(panelNote.kind, "panels");
+  assert.equal(parsePanelsPage(panelNote.body).layout, "grid");
+
+  store.updateNote(panel.id, { folderId: folder.id, pinned: true }, "user:a", t0 + 45);
+  const extraCol = store.createPanelColumn(panel.id, { name: "Docs", color: "teal" }, t0 + 50, "agent:bot");
+  assert.ok(typeof extraCol === "object");
+  const card = store.createPanelCard(panel.id, { columnId: extraCol.id, title: "MDN" }, t0 + 60, "agent:bot");
+  assert.ok(typeof card === "object");
+  store.updatePanelCard(panel.id, card.id, { title: "MDN Web Docs" }, t0 + 70, "agent:bot");
+  store.updatePanelColumn(panel.id, extraCol.id, { name: "Reference", color: "purple" }, t0 + 80, "agent:bot");
+  store.updatePanel(panel.id, { name: "Dev Links", layout: "board" }, t0 + 90, "agent:bot");
+
+  const updatedPanelNote = store.getNote(panel.id)!;
+  assert.equal(updatedPanelNote.folderId, folder.id);
+  assert.equal(updatedPanelNote.pinned, true);
+  const parsedUpdated = parsePanelsPage(updatedPanelNote.body);
+  assert.equal(parsedUpdated.title, "Dev Links");
+  assert.equal(parsedUpdated.layout, "board");
+  assert.equal(parsedUpdated.columns[1].name, "Reference");
+  assert.equal(parsedUpdated.cards[0].title, "MDN Web Docs");
+
+  parsedUpdated.layout = "canvas";
+  parsedUpdated.cards[0].position = { x: -80, y: 203 };
+  store.updateNote(panel.id, { body: serializePanelsPage(parsedUpdated) }, "owner", t0 + 92);
+  store.updatePanelCard(panel.id, card.id, { title: "MDN" }, t0 + 95, "agent:bot");
+  const canvas = parsePanelsPage(store.getNote(panel.id)!.body);
+  assert.equal(canvas.layout, "canvas");
+  assert.deepEqual(canvas.cards[0].position, { x: -80, y: 203 });
+  assert.equal(canvas.cards[0].title, "MDN");
+  store.updatePanel(panel.id, { layout: "grid" }, t0 + 96, "agent:bot");
+  const grid = parsePanelsPage(store.getNote(panel.id)!.body);
+  assert.equal(grid.layout, "grid");
+  assert.deepEqual(grid.cards[0].position, canvas.cards[0].position);
+
+  store.deletePanelCard(panel.id, card.id, t0 + 100, "agent:bot");
+  assert.equal(parsePanelsPage(store.getNote(panel.id)!.body).cards.length, 0);
+  store.deletePanelColumn(panel.id, extraCol.id, t0 + 110, "agent:bot");
+  assert.equal(parsePanelsPage(store.getNote(panel.id)!.body).columns.length, 1);
+
+  const revBeforeDelete = store.currentRev();
+  assert.equal(store.deletePanel(panel.id, t0 + 120, "agent:bot"), true);
+  const deletedPanelNote = store.getNote(panel.id)!;
+  assert.equal(deletedPanelNote.deletedAt, t0 + 120);
+  assert.ok(deletedPanelNote.rev > revBeforeDelete);
 });

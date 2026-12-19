@@ -7,6 +7,7 @@ import { agentApi } from "./agent.ts";
 import {
   APPROVAL_MODES,
   isIdeaRating,
+  isTokenScope,
   type ApiTokenInfo,
   type AppSettings,
   type ApprovalMode,
@@ -18,7 +19,20 @@ import {
 } from "../shared/types.ts";
 import { passwordMatches, randomToken, sha256Hex } from "./crypto.ts";
 import { previewUrl, readImage, readPage } from "./preview.ts";
-import { SESSION_TTL_MS, Store, type Sql, type StoredFile } from "./store.ts";
+import {
+  asRecord,
+  isInputError,
+  parseCardInput,
+  parseColumnInput,
+  parseFeedInput,
+  parsePanelInput,
+  parsePromoteInput,
+  SESSION_TTL_MS,
+  Store,
+  type CardCreate,
+  type Sql,
+  type StoredFile,
+} from "./store.ts";
 
 const SESSION_COOKIE = "__Host-notatki_session";
 const MAX_LOGIN_FAILURES_PER_IP = 10;
@@ -96,7 +110,10 @@ export type AppEnv = {
   Variables: { sessionHash: string; token: ApiTokenInfo };
 };
 
-function tokenAccess(store: Store, value: { folders?: unknown; board?: unknown; ideas?: unknown }): Partial<TokenAccess> | null {
+function tokenAccess(
+  store: Store,
+  value: { folders?: unknown; board?: unknown; ideas?: unknown; feed?: unknown; panels?: unknown },
+): Partial<TokenAccess> | null {
   const out: Partial<TokenAccess> = {};
   if (value.folders !== undefined) {
     if (value.folders === null) out.folders = null;
@@ -113,6 +130,14 @@ function tokenAccess(store: Store, value: { folders?: unknown; board?: unknown; 
   if (value.ideas !== undefined) {
     if (typeof value.ideas !== "boolean") return null;
     out.ideas = value.ideas;
+  }
+  if (value.feed !== undefined) {
+    if (typeof value.feed !== "boolean") return null;
+    out.feed = value.feed;
+  }
+  if (value.panels !== undefined) {
+    if (typeof value.panels !== "boolean") return null;
+    out.panels = value.panels;
   }
   return out;
 }
@@ -178,13 +203,19 @@ export class Notebook extends DurableObject<Env> {
     } catch {}
   }
 
-  private broadcast() {
-    const message = JSON.stringify({
+  private wsPayload(): string {
+    return JSON.stringify({
       type: "rev",
       rev: this.store.currentRev(),
       proposals: this.store.pendingProposalCount(),
       ideas: this.store.unratedIdeaCount(),
+      feedUnread: this.store.unreadFeedCount(),
+      panelCards: this.store.totalPanelCardsCount(),
     });
+  }
+
+  private broadcast() {
+    const message = this.wsPayload();
     for (const ws of this.ctx.getWebSockets()) {
       try {
         ws.send(message);
@@ -231,7 +262,7 @@ export class Notebook extends DurableObject<Env> {
       c.header("Retry-After", String(Math.ceil((window.start + 60_000 - now) / 1000)));
       return c.json({ error: "rate_limited" }, 429);
     }
-    if (c.req.method !== "GET" && token.scope !== "read_write") {
+    if (c.req.method !== "GET" && token.scope !== "read_write" && token.scope !== "full") {
       return c.json({ error: "read_only_token" }, 403);
     }
     c.set("token", token);
@@ -365,14 +396,7 @@ export class Notebook extends DurableObject<Env> {
       if (c.req.header("Upgrade")?.toLowerCase() !== "websocket") return c.json({ error: "expected_websocket" }, 426);
       const { 0: client, 1: server } = new WebSocketPair();
       this.ctx.acceptWebSocket(server, [c.get("sessionHash")]);
-      server.send(
-        JSON.stringify({
-          type: "rev",
-          rev: this.store.currentRev(),
-          proposals: this.store.pendingProposalCount(),
-          ideas: this.store.unratedIdeaCount(),
-        }),
-      );
+      server.send(this.wsPayload());
       return new Response(null, { status: 101, webSocket: client });
     });
 
@@ -400,32 +424,79 @@ export class Notebook extends DurableObject<Env> {
     session.get("/tokens", (c) => c.json({ tokens: this.store.listTokens() }));
 
     session.post("/tokens", async (c) => {
-      const body = await readJson<{ name?: unknown; scope?: unknown; folders?: unknown; board?: unknown; ideas?: unknown; approval?: unknown }>(c);
+      const body = await readJson<{
+        name?: unknown;
+        scope?: unknown;
+        folders?: unknown;
+        board?: unknown;
+        ideas?: unknown;
+        feed?: unknown;
+        panels?: unknown;
+        approval?: unknown;
+      }>(c);
       const name = typeof body?.name === "string" ? body.name.trim().slice(0, 60) : "";
       if (!name) return c.json({ error: "name_required" }, 400);
-      if (body?.scope !== "read" && body?.scope !== "read_write") return c.json({ error: "invalid_scope" }, 400);
+      if (!isTokenScope(body?.scope)) return c.json({ error: "invalid_scope" }, 400);
       const scope: TokenScope = body.scope;
+      const secret = `nt_${randomToken()}`;
+      if (scope === "full") {
+        const info = this.store.createToken(
+          crypto.randomUUID(),
+          name,
+          "full",
+          await sha256Hex(secret),
+          Date.now(),
+          { folders: null, board: true, ideas: true, feed: true, panels: true },
+          "none",
+        );
+        return c.json({ token: info, secret });
+      }
       const access = tokenAccess(this.store, body);
       if (!access) return c.json({ error: "invalid_access" }, 400);
       const approval = body.approval ?? "none";
       if (!isApproval(approval)) return c.json({ error: "invalid_approval" }, 400);
-      const secret = `nt_${randomToken()}`;
       const info = this.store.createToken(
         crypto.randomUUID(),
         name,
         scope,
         await sha256Hex(secret),
         Date.now(),
-        { folders: access.folders ?? null, board: access.board ?? true, ideas: access.ideas ?? true },
+        {
+          folders: access.folders ?? null,
+          board: access.board ?? true,
+          ideas: access.ideas ?? true,
+          feed: access.feed ?? true,
+          panels: access.panels ?? true,
+        },
         approval,
       );
       return c.json({ token: info, secret });
     });
 
     session.patch("/tokens/:id", async (c) => {
-      const body = await readJson<{ scope?: unknown; folders?: unknown; board?: unknown; ideas?: unknown; approval?: unknown }>(c);
+      const body = await readJson<{
+        scope?: unknown;
+        folders?: unknown;
+        board?: unknown;
+        ideas?: unknown;
+        feed?: unknown;
+        panels?: unknown;
+        approval?: unknown;
+      }>(c);
       if (!body) return c.json({ error: "bad_request" }, 400);
-      if (body.scope !== undefined && body.scope !== "read" && body.scope !== "read_write") return c.json({ error: "invalid_scope" }, 400);
+      if (body.scope !== undefined && !isTokenScope(body.scope)) return c.json({ error: "invalid_scope" }, 400);
+      if (body.scope === "full") {
+        const token = this.store.updateToken(c.req.param("id"), {
+          folders: null,
+          board: true,
+          ideas: true,
+          feed: true,
+          panels: true,
+          scope: "full",
+          approval: "none",
+        });
+        return token ? c.json({ token }) : c.json({ error: "not_found" }, 404);
+      }
       if (body.approval !== undefined && !isApproval(body.approval)) return c.json({ error: "invalid_approval" }, 400);
       const access = tokenAccess(this.store, body);
       if (!access) return c.json({ error: "invalid_access" }, 400);
@@ -486,6 +557,143 @@ export class Notebook extends DurableObject<Env> {
 
     session.delete("/ideas/:id", (c) => {
       if (!this.store.deleteIdea(c.req.param("id"), Date.now())) return c.json({ error: "not_found" }, 404);
+      this.broadcast();
+      return c.json({ ok: true });
+    });
+
+    session.get("/feed", (c) => c.json({ items: this.store.listFeedItems({ limit: 500 }) }));
+
+    session.post("/feed", async (c) => {
+      const body = asRecord(await readJson<unknown>(c));
+      if (!body) return c.json({ error: "bad_request" }, 400);
+      const parsed = parseFeedInput(body, true);
+      if (isInputError(parsed)) return c.json(parsed, parsed.error === "summary_too_long" ? 413 : 400);
+      const item = this.store.createFeedItem({ id: crypto.randomUUID(), ...parsed, source: "owner", now: Date.now() }, device(c));
+      this.broadcast();
+      return c.json({ item }, 201);
+    });
+
+    session.patch("/feed/:id", async (c) => {
+      const body = asRecord(await readJson<unknown>(c));
+      if (!body) return c.json({ error: "bad_request" }, 400);
+      const parsed = parseFeedInput(body, false);
+      if (isInputError(parsed)) return c.json(parsed, parsed.error === "summary_too_long" ? 413 : 400);
+      if (Object.keys(parsed).length === 0) return c.json({ error: "nothing_to_update" }, 400);
+      const item = this.store.updateFeedItem(c.req.param("id"), parsed, Date.now(), device(c));
+      if (item === "not_found") return c.json({ error: "not_found" }, 404);
+      this.broadcast();
+      return c.json({ item });
+    });
+
+    session.post("/feed/:id/promote", async (c) => {
+      const raw = await readJson<unknown>(c);
+      const body = raw === null ? {} : asRecord(raw);
+      if (!body) return c.json({ error: "bad_request" }, 400);
+      const opts = parsePromoteInput(body);
+      if (isInputError(opts)) return c.json(opts, 400);
+      const result = this.store.promoteFeedItem(c.req.param("id"), opts, Date.now(), device(c));
+      if (result === "not_found") return c.json({ error: "not_found" }, 404);
+      if (result === "panel_not_found") return c.json({ error: "panel_not_found" }, 404);
+      if (result === "panel_ambiguous") return c.json({ error: "ambiguous_panel" }, 409);
+      if (result === "column_not_found") return c.json({ error: "column_not_found" }, 404);
+      if (result === "column_ambiguous") return c.json({ error: "ambiguous_column" }, 409);
+      this.broadcast();
+      return c.json(result);
+    });
+
+    session.delete("/feed/:id", (c) => {
+      if (!this.store.deleteFeedItem(c.req.param("id"), Date.now(), device(c))) return c.json({ error: "not_found" }, 404);
+      this.broadcast();
+      return c.json({ ok: true });
+    });
+
+    session.get("/panels", (c) => c.json({ panels: this.store.listPanelsWithData() }));
+
+    session.post("/panels", async (c) => {
+      const body = asRecord(await readJson<unknown>(c));
+      if (!body) return c.json({ error: "bad_request" }, 400);
+      const parsed = parsePanelInput(body, true);
+      if (isInputError(parsed)) return c.json(parsed, 400);
+      const panel = this.store.createPanel(parsed, Date.now(), device(c));
+      this.broadcast();
+      return c.json({ panel }, 201);
+    });
+
+    session.patch("/panels/:id", async (c) => {
+      const body = asRecord(await readJson<unknown>(c));
+      if (!body) return c.json({ error: "bad_request" }, 400);
+      const parsed = parsePanelInput(body, false);
+      if (isInputError(parsed)) return c.json(parsed, 400);
+      if (Object.keys(parsed).length === 0) return c.json({ error: "nothing_to_update" }, 400);
+      const panel = this.store.updatePanel(c.req.param("id"), parsed, Date.now(), device(c));
+      if (panel === "not_found") return c.json({ error: "not_found" }, 404);
+      this.broadcast();
+      return c.json({ panel });
+    });
+
+    session.delete("/panels/:id", (c) => {
+      if (!this.store.deletePanel(c.req.param("id"), Date.now(), device(c))) return c.json({ error: "not_found" }, 404);
+      this.broadcast();
+      return c.json({ ok: true });
+    });
+
+    session.post("/panels/:id/columns", async (c) => {
+      const body = asRecord(await readJson<unknown>(c));
+      if (!body) return c.json({ error: "bad_request" }, 400);
+      const parsed = parseColumnInput(body, true);
+      if (isInputError(parsed)) return c.json(parsed, 400);
+      const column = this.store.createPanelColumn(c.req.param("id"), parsed, Date.now(), device(c));
+      if (column === "panel_not_found") return c.json({ error: "not_found" }, 404);
+      this.broadcast();
+      return c.json({ column }, 201);
+    });
+
+    session.patch("/panels/:id/columns/:colId", async (c) => {
+      const body = asRecord(await readJson<unknown>(c));
+      if (!body) return c.json({ error: "bad_request" }, 400);
+      const parsed = parseColumnInput(body, false);
+      if (isInputError(parsed)) return c.json(parsed, 400);
+      if (Object.keys(parsed).length === 0) return c.json({ error: "nothing_to_update" }, 400);
+      const column = this.store.updatePanelColumn(c.req.param("id"), c.req.param("colId"), parsed, Date.now(), device(c));
+      if (column === "not_found") return c.json({ error: "not_found" }, 404);
+      this.broadcast();
+      return c.json({ column });
+    });
+
+    session.delete("/panels/:id/columns/:colId", (c) => {
+      if (!this.store.deletePanelColumn(c.req.param("id"), c.req.param("colId"), Date.now(), device(c))) return c.json({ error: "not_found" }, 404);
+      this.broadcast();
+      return c.json({ ok: true });
+    });
+
+    session.post("/panels/:id/cards", async (c) => {
+      const body = asRecord(await readJson<unknown>(c));
+      if (!body) return c.json({ error: "bad_request" }, 400);
+      const parsed = parseCardInput(body, true);
+      if (isInputError(parsed)) return c.json(parsed, 400);
+      if (!parsed.columnId) return c.json({ error: "column_required" }, 400);
+      const card = this.store.createPanelCard(c.req.param("id"), parsed as CardCreate, Date.now(), device(c));
+      if (card === "panel_not_found") return c.json({ error: "not_found" }, 404);
+      if (card === "column_not_found") return c.json({ error: "column_not_found" }, 404);
+      this.broadcast();
+      return c.json({ card }, 201);
+    });
+
+    session.patch("/panels/:id/cards/:cardId", async (c) => {
+      const body = asRecord(await readJson<unknown>(c));
+      if (!body) return c.json({ error: "bad_request" }, 400);
+      const parsed = parseCardInput(body, false);
+      if (isInputError(parsed)) return c.json(parsed, 400);
+      if (Object.keys(parsed).length === 0) return c.json({ error: "nothing_to_update" }, 400);
+      const card = this.store.updatePanelCard(c.req.param("id"), c.req.param("cardId"), parsed, Date.now(), device(c));
+      if (card === "not_found") return c.json({ error: "not_found" }, 404);
+      if (card === "column_not_found") return c.json({ error: "column_not_found" }, 404);
+      this.broadcast();
+      return c.json({ card });
+    });
+
+    session.delete("/panels/:id/cards/:cardId", (c) => {
+      if (!this.store.deletePanelCard(c.req.param("id"), c.req.param("cardId"), Date.now(), device(c))) return c.json({ error: "not_found" }, 404);
       this.broadcast();
       return c.json({ ok: true });
     });

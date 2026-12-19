@@ -34,6 +34,18 @@ export const PlusIcon = (p: IconProps) => (
   </Icon>
 );
 
+export const OrderIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M3 6h10M3 11h7M3 16h4M17 6v13m-4-4 4 4 4-4" />
+  </Icon>
+);
+
+export const GripIcon = (p: IconProps) => (
+  <Icon {...p} strokeWidth="3">
+    <path d="M9 5h0m6 0h0M9 12h0m6 0h0M9 19h0m6 0h0" />
+  </Icon>
+);
+
 export const ChecklistIcon = (p: IconProps) => (
   <Icon {...p}>
     <circle cx="5.5" cy="7" r="2.2" />
@@ -190,6 +202,13 @@ export const ChevronIcon = (p: IconProps) => (
   </Icon>
 );
 
+export const TagIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M4 12.5V5.3A1.3 1.3 0 0 1 5.3 4h7.2a2 2 0 0 1 1.4.6l6.5 6.5a1.8 1.8 0 0 1 0 2.5l-6.8 6.8a1.8 1.8 0 0 1-2.5 0l-6.5-6.5a2 2 0 0 1-.6-1.4Z" />
+    <circle cx="8.5" cy="8.5" r="1" />
+  </Icon>
+);
+
 export const CheckIcon = (p: IconProps) => (
   <Icon strokeWidth="2.4" {...p}>
     <path d="m5 12.5 4.5 4.5L19 7.5" />
@@ -221,13 +240,6 @@ export const SettingsIcon = (p: IconProps) => (
 export const CloseIcon = (p: IconProps) => (
   <Icon strokeWidth="2.2" {...p}>
     <path d="m6.5 6.5 11 11M17.5 6.5l-11 11" />
-  </Icon>
-);
-
-export const StickyIcon = (p: IconProps) => (
-  <Icon {...p}>
-    <path d="M5.5 4.5h13a1 1 0 0 1 1 1V14l-5.5 5.5H5.5a1 1 0 0 1-1-1v-13a1 1 0 0 1 1-1Z" />
-    <path d="M19.5 14H15a1 1 0 0 0-1 1v4.5" />
   </Icon>
 );
 
@@ -345,5 +357,105 @@ export const ThumbDownIcon = (p: IconProps) => (
 export const ExternalLinkIcon = (p: IconProps) => (
   <Icon {...p}>
     <path d="M15 4h5v5M10 14 20 4M19 13v5a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h5" />
+  </Icon>
+);
+
+export const FeedIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <rect x="4" y="4" width="16" height="16" rx="2.5" />
+    <path d="M8 8.5h8M8 12h8M8 15.5h5" />
+  </Icon>
+);
+
+export const PanelsIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <rect x="3.5" y="4.5" width="4.5" height="15" rx="1.3" />
+    <rect x="9.75" y="4.5" width="4.5" height="10.5" rx="1.3" />
+    <rect x="16" y="4.5" width="4.5" height="13" rx="1.3" />
+  </Icon>
+);
+
+export const CanvasIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M8 3.5H5a1.5 1.5 0 0 0-1.5 1.5v3M16 3.5h3A1.5 1.5 0 0 1 20.5 5v3M20.5 16v3a1.5 1.5 0 0 1-1.5 1.5h-3M8 20.5H5A1.5 1.5 0 0 1 3.5 19v-3" />
+    <rect x="7.5" y="8.5" width="9" height="7" rx="1.5" />
+  </Icon>
+);
+
+export const GridViewIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <rect x="4" y="4" width="6.5" height="6.5" rx="1.5" />
+    <rect x="13.5" y="4" width="6.5" height="6.5" rx="1.5" />
+    <rect x="4" y="13.5" width="6.5" height="6.5" rx="1.5" />
+    <rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.5" />
+  </Icon>
+);
+
+export const ColumnsViewIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <rect x="3.5" y="4.5" width="4.5" height="15" rx="1.2" />
+    <rect x="9.75" y="4.5" width="4.5" height="15" rx="1.2" />
+    <rect x="16" y="4.5" width="4.5" height="15" rx="1.2" />
+  </Icon>
+);
+
+export const SquareCardIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <rect x="4.5" y="4.5" width="15" height="15" rx="2.5" />
+  </Icon>
+);
+
+export const RectCardIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <rect x="3" y="6" width="18" height="12" rx="2.5" />
+  </Icon>
+);
+
+export const BookmarkPlusIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M6.5 4.5h11a1.5 1.5 0 0 1 1.5 1.5v14l-7-4-7 4V6a1.5 1.5 0 0 1 1.5-1.5Z" />
+    <path d="M12 8v5M9.5 10.5h5" />
+  </Icon>
+);
+
+export const CheckCircleIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <circle cx="12" cy="12" r="8.5" />
+    <path d="m8.5 12.2 2.4 2.4 4.8-5" />
+  </Icon>
+);
+
+export const GlobeIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <circle cx="12" cy="12" r="8.5" />
+    <path d="M3.8 12h16.4M12 3.5c2.6 2.5 3.6 5.4 3.6 8.5s-1 6-3.6 8.5c-2.6-2.5-3.6-5.4-3.6-8.5s1-6 3.6-8.5Z" />
+  </Icon>
+);
+
+export const EditIcon = RenameIcon;
+
+export const ArrowLeftIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M19 12H5M11 6l-6 6 6 6" />
+  </Icon>
+);
+
+export const ArrowRightIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M5 12h14M13 6l6 6-6 6" />
+  </Icon>
+);
+
+export const GalleryIcon = PhotoIcon;
+
+export const MaximizeIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M15 4h5v5M9 20H4v-5M20 4l-6 6M4 20l6-6" />
+  </Icon>
+);
+
+export const MinimizeIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M14 10h6V4M10 14H4v6M20 4l-6 6M4 20l6-6" />
   </Icon>
 );
