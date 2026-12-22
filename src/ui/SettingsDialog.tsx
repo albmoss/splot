@@ -7,7 +7,7 @@ import { IS_DEMO } from "../lib/demo.ts";
 import { fileSize, fullDate, plural } from "../lib/format.ts";
 import { applyPwaUpdate, checkPwaUpdate, usePwaUpdate } from "../lib/pwa.ts";
 import { sync, useSyncStatus } from "../lib/sync.ts";
-import { setMoveChecked, useMoveChecked, setNoteAppearance, setSlideshow, useNoteAppearance, useSlideshow, type NoteAppearance } from "../lib/prefs.ts";
+import { setNoteAppearance, setSlideshow, useNoteAppearance, useSlideshow, type NoteAppearance } from "../lib/prefs.ts";
 import { setTraceEnabled, traceEnabled } from "../lib/trace.ts";
 import { ChevronIcon, CloseIcon, CopyIcon, KeyIcon, PlusIcon, SettingsIcon, SyncIcon, TextIcon } from "./icons.tsx";
 import { ConfirmDialog, Modal } from "./Modal.tsx";
@@ -369,7 +369,6 @@ export function SettingsDialog({ open, wide, onClose, onLogout, onIdeas }: { onI
     setCopied(true);
   };
 
-  const moveChecked = useMoveChecked();
   const showGeneral = !wide || tab === "general";
   const showAppearance = wide && tab === "appearance";
   const showAgents = !wide || tab === "agents";
@@ -501,16 +500,6 @@ export function SettingsDialog({ open, wide, onClose, onLogout, onIdeas }: { onI
                         {update.applying ? "Aktualizowanie…" : "Aktualizuj aplikację"}
                       </button>
                     )}
-                  </div>
-                </section>
-
-                <section className="settings-section">
-                  <h3>Listy</h3>
-                  <div className="settings-card">
-                    <label className="settings-row settings-switch">
-                      <span>Przenoś ukończone na dół</span>
-                      <input type="checkbox" {...{ switch: "" }} checked={moveChecked} onChange={(e) => setMoveChecked(e.target.checked)} />
-                    </label>
                   </div>
                 </section>
 

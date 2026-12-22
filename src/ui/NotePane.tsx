@@ -16,7 +16,7 @@ import { change, flushDraft } from "../lib/notes.ts";
 import { STARTER_TABLE } from "../lib/pagePreview.ts";
 import { sync } from "../lib/sync.ts";
 import { addFiles, canReadImageClipboard, clipboardFiles, FileTooLargeError, noteFiles, readClipboardImages } from "../lib/files.ts";
-import { useNoteAppearance } from "../lib/prefs.ts";
+import { setMoveChecked, useMoveChecked, useNoteAppearance } from "../lib/prefs.ts";
 import { editorExtensions, IMAGE_OPEN_EVENT, LINK_TAP_EVENT, markdownSignature, moveCheckedDown, setEditorKind, TAG_TAP_EVENT } from "./editor.ts";
 import { FeedPage } from "./FeedPage.tsx";
 import { GalleryPage } from "./GalleryPage.tsx";
@@ -139,6 +139,7 @@ function replaceKeepingCaret(editor: Editor, markdown: string, scroller: HTMLEle
 }
 
 interface NotePaneProps {
+  wide: boolean;
   noteId: string | null;
   initial?: LocalNote;
   trash: boolean;
@@ -165,6 +166,7 @@ interface NotePaneProps {
 }
 
 export function NotePane({
+  wide,
   noteId,
   initial,
   trash,
@@ -194,6 +196,7 @@ export function NotePane({
   const isPrivate = note?.tags.includes("prywatne") ?? false;
   const structured = Boolean(note && isStructuredKind(note.kind));
   const appearance = useNoteAppearance();
+  const moveChecked = useMoveChecked();
   const loadedId = useRef<string | null>(null);
   const lastBody = useRef("");
   const timer = useRef<number | undefined>(undefined);
@@ -549,6 +552,59 @@ export function NotePane({
     </button>
   );
 
+  const shareAction = !structured && canShare && (
+    <button
+      type="button"
+      role="menuitem"
+      onClick={() => {
+        closeMenu();
+        if (editor) shareNote(editor.getMarkdown(), shareFiles.current);
+      }}
+    >
+      <ShareIcon />
+      <span>Udostępnij</span>
+    </button>
+  );
+  const moveAction = note?.kind !== "inspiration" && (
+    <button
+      type="button"
+      role="menuitem"
+      onClick={() => {
+        closeMenu();
+        flush();
+        onMove(noteId);
+      }}
+    >
+      <FolderIcon />
+      <span>Przenieś</span>
+    </button>
+  );
+  const privacyAction = (
+    <button type="button" role="menuitemcheckbox" aria-checked={isPrivate}
+      onClick={() => {
+        closeMenu();
+        onPrivacy(noteId, !isPrivate);
+      }}>
+      <LockIcon />
+      <span>Prywatne</span>
+      {wide ? <span className="menu-switch" aria-hidden="true" /> : isPrivate && <CheckIcon className="privacy-check" />}
+    </button>
+  );
+  const historyAction = (
+    <button
+      type="button"
+      role="menuitem"
+      onClick={() => {
+        closeMenu();
+        flush();
+        onHistory(noteId);
+      }}
+    >
+      <HistoryIcon />
+      <span>Historia zmian</span>
+    </button>
+  );
+
   const toolbarEnd = (
     <div className="toolbar-actions">
       {trash ? (
@@ -629,29 +685,9 @@ export function NotePane({
                   <span>Kopiuj</span>
                 </button>
               )}
-              {!structured && canShare && (
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    closeMenu();
-                    if (editor) shareNote(editor.getMarkdown(), shareFiles.current);
-                  }}
-                >
-                  <ShareIcon />
-                  <span>Udostępnij</span>
-                </button>
-              )}
+              {wide ? moveAction : shareAction}
             </div>
-            <button type="button" role="menuitemcheckbox" aria-checked={isPrivate}
-              onClick={() => {
-                closeMenu();
-                onPrivacy(noteId, !isPrivate);
-              }}>
-              <LockIcon />
-              <span>Prywatne</span>
-              {isPrivate && <CheckIcon className="privacy-check" />}
-            </button>
+            {wide ? shareAction : privacyAction}
             {!structured && canReadImageClipboard && !locked && (
               <button
                 type="button"
@@ -665,45 +701,42 @@ export function NotePane({
                 <span>Wklej zdjęcie</span>
               </button>
             )}
-            {note?.kind !== "inspiration" && (
-              <button
-                type="button"
-                role="menuitem"
-                onClick={() => {
-                  closeMenu();
-                  flush();
-                  onMove(noteId);
-                }}
-              >
-                <FolderIcon />
-                <span>Przenieś</span>
-              </button>
+            {wide ? historyAction : moveAction}
+            {wide && <hr />}
+            {wide && privacyAction}
+            {!structured && (note?.kind === "list" || /^[ \t]*[-*+][ \t]+\[[ xX]\]/m.test(liveBody || note?.body || "")) && (
+              <>
+                {wide && <div className="menu-section-title">Po zaznaczeniu zadania</div>}
+                <button
+                  type="button"
+                  role="menuitemcheckbox"
+                  aria-checked={moveChecked}
+                  onClick={() => {
+                    closeMenu();
+                    setMoveChecked(!moveChecked);
+                    if (!moveChecked && editor && editor.isEditable) moveCheckedDown(editor);
+                  }}
+                >
+                  <ChecklistIcon />
+                  <span>{wide ? "Przenieś na koniec" : "Ukończone na dół"}</span>
+                  {wide ? <span className="menu-switch" aria-hidden="true" /> : moveChecked && <CheckIcon className="privacy-check" />}
+                </button>
+              </>
             )}
-            {!structured && note?.kind !== "list" && /^[ \t]*[-*+][ \t]+\[[xX]\]/m.test(note?.body ?? "") && (
+            {!wide && !structured && /^[ \t]*[-*+][ \t]+\[[xX]\]/m.test(liveBody || note?.body || "") && (
               <button
                 type="button"
                 role="menuitem"
                 onClick={() => {
                   closeMenu();
-                  if (editor) moveCheckedDown(editor);
+                  if (editor?.isEditable) moveCheckedDown(editor);
                 }}
               >
                 <ChecklistIcon />
-                <span>Odhaczone na dół</span>
+                <span>Uporządkuj teraz</span>
               </button>
             )}
-            <button
-              type="button"
-              role="menuitem"
-              onClick={() => {
-                closeMenu();
-                flush();
-                onHistory(noteId);
-              }}
-            >
-              <HistoryIcon />
-              <span>Historia zmian</span>
-            </button>
+            {wide ? <hr /> : historyAction}
             <button
               type="button"
               role="menuitem"

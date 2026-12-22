@@ -82,3 +82,12 @@ test("a fresh panel is an empty grid and older boards preserve their columns", (
   assert.equal(legacy.layout, "board");
   assert.deepEqual(parsePanelsPage(serializePanelsPage(legacy)), legacy);
 });
+
+test("editing pinned notes preserves their positions in every view", () => {
+  const pages = [page("a", 1, "note", true), page("b", 2, "note", true), page("c", 3)];
+  for (const mode of ["date", "type", "manual"] as const) {
+    const order = { mode, ids: ["a", "b"] };
+    const ids = (rows: NoteRecord[]) => orderPages(rows, order).map((note) => note.id);
+    assert.deepEqual(ids([{ ...pages[0], editedAt: 10 }, ...pages.slice(1)]), ids(pages));
+  }
+});

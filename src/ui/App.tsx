@@ -1,5 +1,5 @@
 import { useLiveQuery } from "dexie-react-hooks";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { linkKey, linkTargets } from "../../shared/links.ts";
 import { appendBlock, extractTags, matchesQuery, MAX_BODY, noteTitle } from "../../shared/text.ts";
@@ -32,23 +32,11 @@ import { NotePane } from "./NotePane.tsx";
 import { currentNav, parseNav, pushNav, replaceNav, type Nav } from "./nav.ts";
 import { ProposalsView } from "./ProposalsView.tsx";
 import { ALL, folderOf, inScope, sameScope, scopeTitle, type Scope } from "./scope.ts";
+import { useMediaQuery, WIDE_QUERY } from "./useMediaQuery.ts";
 import { SettingsDialog } from "./SettingsDialog.tsx";
 
 const SIGNED_IN_KEY = "notatki.signedIn";
-const WIDE_QUERY = "(min-width: 760px)";
 const SIDEBAR_QUERY = "(min-width: 1000px)";
-
-function useMediaQuery(query: string): boolean {
-  const subscribe = useCallback(
-    (onChange: () => void) => {
-      const list = matchMedia(query);
-      list.addEventListener("change", onChange);
-      return () => list.removeEventListener("change", onChange);
-    },
-    [query],
-  );
-  return useSyncExternalStore(subscribe, () => matchMedia(query).matches);
-}
 
 type Auth = "checking" | "in" | "out";
 
@@ -1008,6 +996,7 @@ function Workspace() {
         {showNote && (
           <section className="stack-view note-view" ref={noteView}>
             <NotePane
+              wide={wide}
               onPrivacy={togglePrivacy}
               noteId={selectedId}
               initial={all.find((n) => n.id === selectedId)}

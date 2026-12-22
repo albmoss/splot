@@ -27,11 +27,13 @@ export function orderPages<T extends NoteRecord>(notes: T[], order: PageOrder): 
   const kinds = new Map(order.mode === "type" ? notes.map((n) => [n.id, types.indexOf(pageType(n))]) : []);
   return [...notes].sort((a, b) => {
     const pinned = Number(b.pinned) - Number(a.pinned);
-    if (order.mode === "type") return kinds.get(a.id)! - kinds.get(b.id)! || pinned || b.editedAt - a.editedAt;
+    const byCreation = b.createdAt - a.createdAt || a.id.localeCompare(b.id);
+    const byDate = a.pinned && b.pinned ? byCreation : b.editedAt - a.editedAt;
+    if (order.mode === "type") return kinds.get(a.id)! - kinds.get(b.id)! || pinned || byDate;
     if (order.mode === "manual") {
-      return pinned || (positions.get(a.id) ?? -1) - (positions.get(b.id) ?? -1) || b.createdAt - a.createdAt;
+      return pinned || (positions.get(a.id) ?? -1) - (positions.get(b.id) ?? -1) || byCreation;
     }
-    return pinned || b.editedAt - a.editedAt;
+    return pinned || byDate;
   });
 }
 

@@ -19,6 +19,9 @@ import {
   FolderIcon,
   GalleryIcon,
   OrderIcon,
+  HistoryIcon,
+  GridViewIcon,
+  GripIcon,
   PanelsIcon,
   PinIcon,
   PlusIcon,
@@ -312,7 +315,10 @@ export function NoteList(props: NoteListProps) {
                           onOrder({ mode: choice, ids });
                         }}
                       >
-                        <CheckIcon />
+                        <span className="wide-only order-symbol">
+                          {choice === "date" ? <HistoryIcon /> : choice === "type" ? <GridViewIcon /> : <GripIcon />}
+                        </span>
+                        <CheckIcon className="order-check" />
                         {orderLabels[choice]}
                       </button>
                     ))}

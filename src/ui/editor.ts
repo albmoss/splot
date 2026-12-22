@@ -33,7 +33,7 @@ export function moveCheckedDown(editor: Editor) {
   if (tr.docChanged) editor.view.dispatch(tr);
 }
 
-function toggleTask(view: EditorView, event: Event, editor: Editor) {
+function toggleTask(view: EditorView, event: Event) {
   const input = event.target;
   if (!(input instanceof HTMLInputElement) || input.type !== "checkbox") return;
   const item = input.closest<HTMLElement>('ul[data-type="taskList"] > li');
@@ -48,8 +48,7 @@ function toggleTask(view: EditorView, event: Event, editor: Editor) {
     const node = $pos.node(depth);
     if (node.type.name !== "taskItem") continue;
     const tr = view.state.tr.setNodeMarkup($pos.before(depth), undefined, { ...node.attrs, checked: input.checked });
-    const { kind } = (editor.storage as unknown as Record<string, KindStorage>).noteKind;
-    if (kind === "list" && moveCheckedEnabled()) {
+    if (moveCheckedEnabled()) {
       sortTasks(tr, $pos.start(depth - 1));
     }
     view.dispatch(tr);
@@ -60,11 +59,10 @@ function toggleTask(view: EditorView, event: Event, editor: Editor) {
 const QuietTasks = Extension.create({
   name: "quietTasks",
   addProseMirrorPlugins() {
-    const editor = this.editor;
     return [
       new Plugin({
         view(view) {
-          const onChange = (event: Event) => toggleTask(view, event, editor);
+          const onChange = (event: Event) => toggleTask(view, event);
           const onDown = (event: Event) => {
             if ((event.target as Element).closest?.('ul[data-type="taskList"] > li > label')) event.preventDefault();
           };

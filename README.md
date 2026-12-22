@@ -21,7 +21,9 @@ Create a token in **Ustawienia → Agenci AI**. Agents write directly to notes b
 Right-click a page or open **⋯** and select **Prywatne**. After sync, no API token can read the page, including a `full` token. It stays visible on your signed-in devices.
 
 <details>
-<summary>Privacy, edit review, inspiration board and ideas</summary>
+<summary>Checklists, privacy, edit review, inspiration board and ideas</summary>
+
+![Checklist menu with automatic sorting of completed tasks](docs/checklist.png)
 
 ![Private page in the context menu](docs/privacy.png)
 ![Reviewing suggested edits](docs/proposals.png)

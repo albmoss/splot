@@ -410,6 +410,7 @@ export function PanelsPage({ note, readOnly, backButton, toolbarEnd, onChangeBod
         ? [
             {
               label: "Przesuń w lewo",
+              shortLabel: "W lewo",
               icon: <ArrowLeftIcon />,
               danger: false,
               run: () => moveColumn(col.id, -1),
@@ -420,6 +421,7 @@ export function PanelsPage({ note, readOnly, backButton, toolbarEnd, onChangeBod
         ? [
             {
               label: "Przesuń w prawo",
+              shortLabel: "W prawo",
               icon: <ArrowRightIcon />,
               danger: false,
               run: () => moveColumn(col.id, 1),
