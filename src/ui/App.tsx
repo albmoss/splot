@@ -996,7 +996,6 @@ function Workspace() {
         {showNote && (
           <section className="stack-view note-view" ref={noteView}>
             <NotePane
-              wide={wide}
               onPrivacy={togglePrivacy}
               noteId={selectedId}
               initial={all.find((n) => n.id === selectedId)}

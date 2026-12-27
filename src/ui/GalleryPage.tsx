@@ -1,3 +1,5 @@
+import { useMediaQuery, WIDE_QUERY } from "./useMediaQuery.ts";
+import { ItemActions } from "./ItemActions.tsx";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { parseGalleryPage, serializeGalleryPage, type GalleryPageData, type GalleryPageItem } from "../../shared/pages.ts";
 import { matchesQuery } from "../../shared/text.ts";
@@ -5,7 +7,7 @@ import type { LocalNote } from "../lib/db.ts";
 import { addFiles, clipboardFiles, FileTooLargeError, isImage, useFileUrl } from "../lib/files.ts";
 import { normalizeLink } from "../lib/board.ts";
 import { sync } from "../lib/sync.ts";
-import { CloseIcon, EditIcon, ExternalLinkIcon, PhotoIcon, PlusIcon, SearchIcon, TrashIcon } from "./icons.tsx";
+import { CloseIcon, ExternalLinkIcon, PhotoIcon, PlusIcon, SearchIcon, TrashIcon } from "./icons.tsx";
 import { ImageViewer } from "./ImageViewer.tsx";
 import { Modal } from "./Modal.tsx";
 
@@ -69,6 +71,7 @@ interface ItemDialogState {
 }
 
 export function GalleryPage({ note, readOnly, backButton, toolbarEnd, onChangeBody, onToast }: GalleryPageProps) {
+  const wide = useMediaQuery(WIDE_QUERY);
   const data = useMemo(() => parseGalleryPage(note.body), [note.body]);
   const [title, setTitle] = useState(data.title);
   const titleFocused = useRef(false);
@@ -412,26 +415,7 @@ export function GalleryPage({ note, readOnly, backButton, toolbarEnd, onChangeBo
                           </a>
                         )}
                         {!readOnly && (
-                          <>
-                            <button
-                              type="button"
-                              className="gallery-icon-btn"
-                              aria-label="Edytuj"
-                              title="Edytuj"
-                              onClick={() => openEdit(item)}
-                            >
-                              <EditIcon />
-                            </button>
-                            <button
-                              type="button"
-                              className="gallery-icon-btn danger"
-                              aria-label="Usuń"
-                              title="Usuń"
-                              onClick={() => removeItem(item)}
-                            >
-                              <TrashIcon />
-                            </button>
-                          </>
+                          <ItemActions wide={wide} className="gallery-icon-btn" label="Opcje elementu" onEdit={() => openEdit(item)} onDelete={() => removeItem(item)} />
                         )}
                       </div>
                     </div>

@@ -311,6 +311,13 @@ def check_mobile_pages(page, browser_name):
             page.click('.card-editor button[type="submit"]')
             page.wait_for_selector('.card-editor[open]', state="hidden", timeout=5000)
             page.wait_for_selector('.panel-card-title:has-text("Dokumentacja")', timeout=5000)
+            page.click('.panel-card button[aria-haspopup="menu"]', timeout=5000)
+            page.click('.context-menu:popover-open button:has-text("Edytuj")', timeout=5000)
+            editor = page.locator('.card-editor[open] .modal-body')
+            assert editor.evaluate("el => el.scrollWidth <= el.clientWidth")
+            assert editor.locator('.card-name').input_value() == "Dokumentacja"
+            editor.locator('button[type="submit"]').click()
+            editor.wait_for(state="hidden", timeout=5000)
         page.click('.note-view .nav-back', timeout=5000)
         expect_nav(page, browser_name, "leave page", "list", False)
     page.click('.order-button')

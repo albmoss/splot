@@ -315,7 +315,7 @@ export function NoteList(props: NoteListProps) {
                           onOrder({ mode: choice, ids });
                         }}
                       >
-                        <span className="wide-only order-symbol">
+                        <span className="order-symbol">
                           {choice === "date" ? <HistoryIcon /> : choice === "type" ? <GridViewIcon /> : <GripIcon />}
                         </span>
                         <CheckIcon className="order-check" />

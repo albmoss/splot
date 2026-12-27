@@ -1,3 +1,5 @@
+import { useMediaQuery, WIDE_QUERY } from "./useMediaQuery.ts";
+import { ItemActions } from "./ItemActions.tsx";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import {
   createStarterPanelsBody,
@@ -85,6 +87,7 @@ interface EntryDialogState {
 }
 
 export function FeedPage({ note, readOnly, backButton, toolbarEnd, onChangeBody, onOpenNote, onToast }: FeedPageProps) {
+  const wide = useMediaQuery(WIDE_QUERY);
   const data = useMemo(() => parseFeedPage(note.body), [note.body]);
   const [title, setTitle] = useState(data.title);
   const titleFocused = useRef(false);
@@ -624,7 +627,7 @@ export function FeedPage({ note, readOnly, backButton, toolbarEnd, onChangeBody,
                           scrollerRef.current?.scrollTo({ top: 0, behavior: "instant" });
                         }}
                         onKeyDown={(e) => {
-                          if (e.key === "Enter" || e.key === " ") {
+                          if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
                             e.preventDefault();
                             setReadingId(entry.id);
                           }
@@ -687,26 +690,7 @@ export function FeedPage({ note, readOnly, backButton, toolbarEnd, onChangeBody,
                             <BookmarkPlusIcon />
                           </button>
                           {!readOnly && (
-                            <>
-                              <button
-                                type="button"
-                                className="page-row-icon-btn"
-                                aria-label="Edytuj"
-                                title="Edytuj"
-                                onClick={() => openEdit(entry)}
-                              >
-                                <EditIcon />
-                              </button>
-                              <button
-                                type="button"
-                                className="page-row-icon-btn danger"
-                                aria-label="Usuń"
-                                title="Usuń"
-                                onClick={() => removeEntry(entry)}
-                              >
-                                <TrashIcon />
-                              </button>
-                            </>
+                            <ItemActions wide={wide} className="page-row-icon-btn" label="Opcje wpisu" onEdit={() => openEdit(entry)} onDelete={() => removeEntry(entry)} />
                           )}
                         </div>
                       </div>

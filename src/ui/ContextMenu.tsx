@@ -1,6 +1,4 @@
 import { useLayoutEffect, useRef, type MouseEvent, type ReactNode } from "react";
-import { useMediaQuery, WIDE_QUERY } from "./useMediaQuery.ts";
-import { CheckIcon } from "./icons.tsx";
 
 export interface MenuItem {
   label: string;
@@ -36,10 +34,9 @@ export function menuOnContext(onMenu: (x: number, y: number) => void) {
 
 export function ContextMenu({ menu }: { menu: MenuState | null }) {
   const ref = useRef<HTMLDivElement>(null);
-  const wide = useMediaQuery(WIDE_QUERY);
   const items = menu?.items ?? [];
   const actions = items.filter((item) => !item.danger && item.checked === undefined);
-  const tiles = wide && actions.length > 1 && actions.length <= 3;
+  const tiles = actions.length > 1 && actions.length <= 3;
   const rows = tiles ? items.filter((item) => item.checked !== undefined || item.danger) : items;
 
   useLayoutEffect(() => {
@@ -68,7 +65,7 @@ export function ContextMenu({ menu }: { menu: MenuState | null }) {
     >
       {item.icon}
       <span>{tiles ? item.shortLabel ?? item.label : item.label}</span>
-      {item.checked !== undefined && (wide ? <span className="menu-switch" aria-hidden="true" /> : item.checked && <CheckIcon className="privacy-check" />)}
+      {item.checked !== undefined && <span className="menu-switch" aria-hidden="true" />}
     </button>
   );
 

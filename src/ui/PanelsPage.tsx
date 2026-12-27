@@ -1,3 +1,5 @@
+import { useMediaQuery, WIDE_QUERY } from "./useMediaQuery.ts";
+import { ItemActions } from "./ItemActions.tsx";
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type FormEvent, type ReactNode } from "react";
 import {
   parsePanelsPage,
@@ -94,6 +96,7 @@ interface ConfirmState {
 const ungrouped: PanelsPageColumn = { id: "", name: "Bez kolumny", color: "slate" };
 
 export function PanelsPage({ note, readOnly, backButton, toolbarEnd, onChangeBody, onToast }: PanelsPageProps) {
+  const wide = useMediaQuery(WIDE_QUERY);
   const data = useMemo(() => parsePanelsPage(note.body), [note.body]);
   const layout = data.layout === "canvas" ? "grid" : data.layout;
   const columns = useMemo(() => data.cards.some((c) => !c.columnId) ? [...data.columns, ungrouped] : data.columns, [data]);
@@ -482,26 +485,7 @@ export function PanelsPage({ note, readOnly, backButton, toolbarEnd, onChangeBod
               </a>
             )}
             {!readOnly && (
-              <>
-                <button
-                  type="button"
-                  className="panel-card-icon-btn"
-                  aria-label="Edytuj kartę"
-                  title="Edytuj"
-                  onClick={() => openEditCard(card)}
-                >
-                  <EditIcon />
-                </button>
-                <button
-                  type="button"
-                  className="panel-card-icon-btn danger"
-                  aria-label="Usuń kartę"
-                  title="Usuń"
-                  onClick={() => deleteCard(card)}
-                >
-                  <TrashIcon />
-                </button>
-              </>
+              <ItemActions wide={wide} card className="panel-card-icon-btn" label="Opcje karty" onEdit={() => openEditCard(card)} onDelete={() => deleteCard(card)} />
             )}
           </div>
         </div>

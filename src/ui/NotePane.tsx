@@ -139,7 +139,6 @@ function replaceKeepingCaret(editor: Editor, markdown: string, scroller: HTMLEle
 }
 
 interface NotePaneProps {
-  wide: boolean;
   noteId: string | null;
   initial?: LocalNote;
   trash: boolean;
@@ -166,7 +165,6 @@ interface NotePaneProps {
 }
 
 export function NotePane({
-  wide,
   noteId,
   initial,
   trash,
@@ -587,7 +585,7 @@ export function NotePane({
       }}>
       <LockIcon />
       <span>Prywatne</span>
-      {wide ? <span className="menu-switch" aria-hidden="true" /> : isPrivate && <CheckIcon className="privacy-check" />}
+      <span className="menu-switch" aria-hidden="true" />
     </button>
   );
   const historyAction = (
@@ -685,9 +683,9 @@ export function NotePane({
                   <span>Kopiuj</span>
                 </button>
               )}
-              {wide ? moveAction : shareAction}
+              {moveAction}
             </div>
-            {wide ? shareAction : privacyAction}
+            {shareAction}
             {!structured && canReadImageClipboard && !locked && (
               <button
                 type="button"
@@ -701,12 +699,12 @@ export function NotePane({
                 <span>Wklej zdjęcie</span>
               </button>
             )}
-            {wide ? historyAction : moveAction}
-            {wide && <hr />}
-            {wide && privacyAction}
+            {historyAction}
+            <hr />
+            {privacyAction}
             {!structured && (note?.kind === "list" || /^[ \t]*[-*+][ \t]+\[[ xX]\]/m.test(liveBody || note?.body || "")) && (
               <>
-                {wide && <div className="menu-section-title">Po zaznaczeniu zadania</div>}
+                <div className="menu-section-title">Po zaznaczeniu zadania</div>
                 <button
                   type="button"
                   role="menuitemcheckbox"
@@ -718,25 +716,12 @@ export function NotePane({
                   }}
                 >
                   <ChecklistIcon />
-                  <span>{wide ? "Przenieś na koniec" : "Ukończone na dół"}</span>
-                  {wide ? <span className="menu-switch" aria-hidden="true" /> : moveChecked && <CheckIcon className="privacy-check" />}
+                  <span>Przenieś na koniec</span>
+                  <span className="menu-switch" aria-hidden="true" />
                 </button>
               </>
             )}
-            {!wide && !structured && /^[ \t]*[-*+][ \t]+\[[xX]\]/m.test(liveBody || note?.body || "") && (
-              <button
-                type="button"
-                role="menuitem"
-                onClick={() => {
-                  closeMenu();
-                  if (editor?.isEditable) moveCheckedDown(editor);
-                }}
-              >
-                <ChecklistIcon />
-                <span>Uporządkuj teraz</span>
-              </button>
-            )}
-            {wide ? <hr /> : historyAction}
+            <hr />
             <button
               type="button"
               role="menuitem"

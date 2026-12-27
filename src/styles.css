@@ -2091,23 +2091,6 @@ textarea {
   border-radius: 30px;
 }
 
-[data-layout="narrow"] .menu > button {
-  min-block-size: 46px;
-  gap: 14px;
-  font-size: 17px;
-  border-radius: 22px;
-}
-
-[data-layout="narrow"] .menu > button svg {
-  inline-size: 22px;
-  block-size: 22px;
-  color: var(--tool);
-}
-
-[data-layout="narrow"] .menu > button.danger svg {
-  color: var(--danger);
-}
-
 .menu-tiles {
   display: grid;
   grid-auto-columns: 1fr;
