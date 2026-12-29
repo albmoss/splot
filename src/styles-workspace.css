@@ -967,8 +967,12 @@
   color: light-dark(#3c5875, #c0d7ee);
 }
 
+.app[data-sidebar][data-folded] {
+  --folded-width: 184px;
+}
+
 .app[data-sidebar][data-folded] .stack {
-  grid-template-columns: 136px clamp(280px, 28vw, 370px) minmax(0, 1fr);
+  grid-template-columns: var(--folded-width) clamp(280px, 28vw, 370px) minmax(0, 1fr);
 }
 
 @media (prefers-reduced-motion: no-preference) {
@@ -978,7 +982,7 @@
 }
 
 .app[data-sidebar][data-folded][data-expanded] .stack {
-  grid-template-columns: 136px minmax(0, 1fr);
+  grid-template-columns: var(--folded-width) minmax(0, 1fr);
 }
 
 [data-folded] .folder-pane .list-toolbar {
@@ -991,60 +995,125 @@
 }
 
 [data-folded] .folder-pane .treemap-tile {
-  padding-inline: 9px;
+  padding: 7px 8px;
+  border-radius: 11px;
 }
 
-[data-folded] .folder-pane .treemap-name {
-  font-size: 13px;
+[data-folded] .folder-pane .treemap-count {
+  margin: 0;
 }
 
-[data-folded] .folder-pane .group.spaces-group {
-  grid-template-columns: minmax(0, 1fr);
+[data-folded] .folder-pane .treemap-tile .treemap-name {
+  font: 600 13px/1.2 var(--font);
 }
 
-[data-folded] .folder-pane :is(.all-folders-pill, .tag-toggle) {
-  padding-inline: 4px;
-  font-size: 13px;
-  gap: 5px;
+[data-folded] .folder-pane .all-folders-pill {
+  padding-inline: 8px;
+  font-size: 13.5px;
+  gap: 8px;
 }
 
-[data-folded] .all-folders-pill svg {
-  display: none;
+[data-folded] .treemap-add-folder {
+  margin-block-start: 0;
 }
 
+.folder-shortcuts,
 [data-folded] .folder-tools .folder-card {
+  display: flex;
+  justify-content: space-evenly;
   flex-wrap: nowrap;
-  gap: 2px;
+  gap: 4px;
 }
 
-[data-folded] .folder-tools .folder-item:first-child {
-  flex: 1;
-  min-inline-size: 0;
-}
-
-[data-folded] .folder-tools .folder-item:last-child {
+[data-folded] .folder-tools .folder-item {
   flex: none;
 }
 
-[data-folded] .folder-tools .folder-row {
-  padding-inline: 6px;
-  gap: 5px;
-  font-size: 13px;
+[data-folded] :is(.folder-shortcuts, .folder-tools) .icon-button {
+  position: relative;
+  display: grid;
+  place-items: center;
+  inline-size: 42px;
+  block-size: 38px;
+  padding: 0;
+  color: var(--tool);
+  border-radius: 10px;
 }
 
-[data-folded] .folder-tools .folder-icon {
-  inline-size: 18px;
-  block-size: 24px;
+.folder-shortcuts .icon-button:is(:hover, :focus-visible) {
+  background: var(--fill);
 }
 
-[data-folded] .folder-tools .folder-icon svg {
-  inline-size: 16px;
-  block-size: 16px;
+[data-folded] .folder-shortcuts .icon-button:is([aria-current], :has(+ :popover-open)) {
+  color: var(--accent);
+  background: var(--folder-selection);
 }
 
-[data-folded] .folder-tools .icon-button {
-  inline-size: 34px;
-  block-size: 34px;
+.folder-shortcuts .review-shortcut-count {
+  position: absolute;
+  inset: -2px -1px auto auto;
+  padding: 0 4px;
+  min-inline-size: 16px;
+  border-radius: 9px;
+  background: light-dark(#32649e, #a5cbfa);
+  color: light-dark(white, #112943);
+  font: 600 11px/16px var(--font);
+  text-align: center;
+}
+
+.folder-tag-popover {
+  position: fixed;
+  inset: auto auto auto var(--folded-width);
+  margin: 0;
+  padding: 9px;
+  inline-size: 264px;
+  max-block-size: min(320px, 48dvh);
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+
+[data-folded] .folder-tag-popover .chip {
+  display: block;
+  block-size: 32px;
+}
+
+[data-folded] .page-journal .row-meta .row-detail {
+  -webkit-line-clamp: 1;
+}
+
+[data-folded] .page-journal .card .row {
+  gap: 6px;
+  min-height: 62px;
+  padding-block: 10px;
+}
+
+[data-folded] .page-journal .tile-headlines span + span {
+  display: none;
+}
+
+[data-folded] .page-journal [data-paired] .row:has(.row-thumb) {
+  padding-right: 54px;
+}
+
+[data-folded] .page-journal [data-paired] .row-thumb {
+  width: 36px;
+  height: 36px;
+}
+
+[data-folded] [data-section="day"] [data-paired] .row:has(.row-thumb) .row-meta,
+[data-folded] [data-section="day"] [data-paired] .row-date,
+[data-folded] [data-section="day"] [data-paired] .page-tile-head:has(.row-date:only-child) {
+  display: none;
+}
+
+[data-folded] [data-section="day"] [data-paired] .page-tile-head:has(.row-date:only-child) + .row-text .row-title {
+  padding-right: 0;
+}
+
+/* The selected folder already shows the total. Keep search results and sync status. */
+[data-folded]:has(.treemap-group [aria-current]) .list-footer:has(input:placeholder-shown):not(:has(.sync-note)) {
+  display: none;
 }
 
 [data-layout="wide"] :is(.list-pane:not(.folder-pane, .proposals-pane, .ideas-pane, .feed-pane, .panels-pane), .note-scroll, .page-scroll, .panels-grid-wrap, .panel-col-cards, .view-scroll),
@@ -3043,7 +3112,7 @@ a.gallery-card-title:hover {
   font-size: 15px;
 }
 
-[data-layout] :is(.menu, .format-panel) {
+[data-layout] :is(.menu, .format-panel, .folder-tag-popover) {
   --menu-tile: light-dark(#ebecf1, #33353a);
   --menu-hover: light-dark(#dfe2e9, #43454a);
   border: 1px solid light-dark(#00000012, #ffffff14);

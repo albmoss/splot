@@ -414,13 +414,21 @@ def check_wide_features(page, browser_name):
     assert items == [{"text": "mleko", "checked": False}, {"text": "chleb", "checked": True}], f"{browser_name}: unexpected list order {items}"
     assert page.locator('.row[aria-current="true"] .tile-progress > span').evaluate("e => e.style.width") == "50%"
 
-    heights = page.locator('.app[data-folded] .treemap-tile').evaluate_all("""tiles => tiles.map(tile => ({
+    tiles = page.locator('.app[data-folded] .treemap-tile').evaluate_all("""tiles => tiles.map(tile => ({
         count: Number(tile.querySelector('.treemap-count').textContent),
         height: tile.getBoundingClientRect().height,
+        nameLeft: tile.querySelector('.treemap-name').getBoundingClientRect().left,
     }))""")
-    assert len(heights) >= 2 and heights[0]['count'] > 0 and heights[-1]['count'] == 0, heights
-    assert heights[-1]['height'] >= 43 and heights[0]['height'] > 2 * heights[-1]['height'], heights
-    assert page.locator('.folder-view .board-shortcut').is_visible()
+    assert len(tiles) >= 2 and tiles[0]['count'] > 0 and tiles[-1]['count'] == 0, tiles
+    assert 43 <= tiles[-1]['height'] < tiles[0]['height'] <= 73, tiles
+    if len(tiles) == 2:
+        assert abs(tiles[0]['nameLeft'] - tiles[1]['nameLeft']) < 1, tiles
+    else:
+        assert tiles[-1]['nameLeft'] > tiles[-2]['nameLeft'] + 60, tiles
+    for label in ('Inspiracje', 'Kosz', 'Ustawienia'):
+        shortcut = page.locator('.app[data-folded] .folder-view').get_by_role('button', name=re.compile('^' + label))
+        assert shortcut.is_visible() and shortcut.locator('svg').is_visible()
+        assert shortcut.get_attribute('title').startswith(label) and label not in shortcut.inner_text()
     assert page.locator('.folder-view .folder-tools').is_visible()
     assert page.locator('.app[data-folded] .folder-tools button[aria-label="Nowy folder"]').count() == 0, f"{browser_name}: Nowy folder should not be in folded footer"
     treemap_box = page.locator('.app[data-folded] .folder-treemap').bounding_box()

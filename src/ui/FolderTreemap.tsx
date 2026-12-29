@@ -28,17 +28,23 @@ interface TreemapTile {
   areaPct: number;
 }
 
-function mobileMap(folders: TreemapFolder[]) {
+function compactMap(folders: TreemapFolder[], folded: boolean) {
   const sorted = folders.map((folder, tone) => ({ folder, tone: tone % 6 }))
     .sort((a, b) => b.folder.count - a.folder.count);
   const max = Math.max(1, sorted[0]?.folder.count ?? 0);
   const tiles: TreemapTile[] = [];
   let height = 0;
   for (let i = 0; i < sorted.length;) {
-    const lead = i === 0;
+    // Keep two full-width rows for two folders. Larger folded maps end in pairs
+    // so the smallest folder never takes twice the width of its neighbours.
+    const lead = i === 0 && (!folded || sorted.length === 2 || sorted.length % 2 === 1);
     const row = sorted.slice(i, i + (lead ? 1 : 2));
-    const size = lead ? 128 : row.length === 1 ? 64 : 90 + 28 * Math.sqrt(row[0].folder.count / max);
-    const width = row.length === 1 ? 100 : 50 + 7 * (row[0].folder.count - row[1].folder.count) / max;
+    const count = row[0].folder.count;
+    const size = folded
+      ? 50 + Math.round(28 * count / max)
+      : lead ? 128 : row.length === 1 ? 64 : 90 + 28 * Math.sqrt(count / max);
+    const other = row[1]?.folder.count ?? 0;
+    const width = row.length === 1 ? 100 : 50 + 7 * (count - other) / (folded ? Math.max(1, count + other) : max);
     row.forEach(({ folder, tone }, index) => {
       tiles.push({ folder, tone, left: index ? width : 0, width: index ? 100 - width : width,
         top: height, height: size, areaPct: lead ? 30 : 15 });
@@ -53,14 +59,14 @@ function mobileMap(folders: TreemapFolder[]) {
   return { tiles, height };
 }
 
-function sidebarMap(folders: TreemapFolder[], folded: boolean) {
+function sidebarMap(folders: TreemapFolder[]) {
   const sorted = folders.map((folder, tone) => ({
     folder,
     tone: tone % 6,
     weight: Math.pow(folder.count, 0.85),
   })).sort((a, b) => b.weight - a.weight);
   const sum = sorted.reduce((total, node) => total + node.weight, 0);
-  const minimum = folded ? 50 : 24;
+  const minimum = 24;
   const extra = 208 - minimum;
   const height = extra + minimum * sorted.length;
   const nodes = sorted.map((node) => ({
@@ -80,11 +86,6 @@ function sidebarMap(folders: TreemapFolder[], folded: boolean) {
       top += size;
     }
   };
-
-  if (folded) {
-    column(nodes, 0, 100, 0, 1);
-    return { tiles, height };
-  }
 
   let top = 0;
   let start = 0;
@@ -120,8 +121,8 @@ function sidebarMap(folders: TreemapFolder[], folded: boolean) {
 
 export function FolderTreemap({ folders, editing, sidebar, folded }: { folders: TreemapFolder[]; editing?: boolean; sidebar: boolean; folded: boolean }) {
   const { tiles, height } = useMemo(() => {
-    if (sidebar) return sidebarMap(folders, folded);
-    return mobileMap(folders);
+    if (sidebar && !folded) return sidebarMap(folders);
+    return compactMap(folders, folded);
   }, [folders, sidebar, folded]);
 
   return (
@@ -130,7 +131,7 @@ export function FolderTreemap({ folders, editing, sidebar, folded }: { folders: 
         const { folder } = tile;
         const pxH = (tile.height / 100) * height;
         const size = tile.areaPct > 22 ? "lg" : tile.areaPct < 10 ? "sm" : "md";
-        const compact = pxH < (sidebar ? 61 : 70);
+        const compact = !folded && pxH < (sidebar ? 61 : 70);
         return (
           <div
             key={folder.id ?? "__default__"}

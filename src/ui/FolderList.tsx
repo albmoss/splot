@@ -1,4 +1,4 @@
-import { useEffect, useState, type DragEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type DragEvent, type ReactNode } from "react";
 import { ContextMenu, placeMenu, type MenuState } from "./ContextMenu.tsx";
 import { FolderTreemap, type TreemapFolder } from "./FolderTreemap.tsx";
 import {
@@ -98,6 +98,7 @@ export function FolderList(props: FolderListProps) {
   const { folders, scope, wide, sidebar, folded, onDropFiles } = props;
   const [editing, setEditing] = useState(false);
   const [tagsOpen, setTagsOpen] = useState(false);
+  const tagPopover = useRef<HTMLDivElement>(null);
   const [menu, setMenu] = useState<MenuState | null>(null);
   const [dropTarget, setDropTarget] = useState<string | null>(null);
   const is = (target: Scope) => scope !== null && sameScope(scope, target);
@@ -162,7 +163,35 @@ export function FolderList(props: FolderListProps) {
     })),
   ];
 
-  const trashRow = (
+  const tagButtons = props.tags.map((tag) => (
+    <button
+      key={tag}
+      title={`#${tag}`}
+      type="button"
+      className="chip"
+      aria-pressed={is({ kind: "tag", tag })}
+      onClick={() => {
+        tagPopover.current?.hidePopover();
+        props.onOpen({ kind: "tag", tag });
+      }}
+    >
+      #{tag}
+    </button>
+  ));
+
+  const trashRow = folded ? (
+    <li className="folder-item">
+      <button
+        type="button"
+        className="icon-button"
+        aria-label={`Kosz, ${props.trashCount}`}
+        title={`Kosz (${props.trashCount})`}
+        onClick={() => props.onOpen({ kind: "trash" })}
+      >
+        <TrashIcon />
+      </button>
+    </li>
+  ) : (
     <FolderRow
       icon={<TrashIcon />}
       name="Kosz"
@@ -257,11 +286,12 @@ export function FolderList(props: FolderListProps) {
             </section>
           )}
 
-          <section className="group spaces-group">
+          <section className={folded ? "group folder-shortcuts" : "group spaces-group"}>
             <button
               type="button"
-              className="board-shortcut"
+              className={folded ? "icon-button board-shortcut" : "board-shortcut"}
               aria-label={`Inspiracje, tablica: ${props.boardCount}`}
+              title={folded ? `Inspiracje (${props.boardCount})` : undefined}
               aria-current={is({ kind: "board" }) || undefined}
               data-drop-target={dropTarget === "board" || undefined}
               onDragOver={dropProps("board", { kind: "board" }).onDragOver}
@@ -269,27 +299,60 @@ export function FolderList(props: FolderListProps) {
               onDrop={dropProps("board", { kind: "board" }).onDrop}
               onClick={() => props.onOpen({ kind: "board" })}
             >
-              <span className="space-icon space-icon-board">
-                <BoardIcon />
-              </span>
-              <span className="space-label">Inspiracje</span>
-              <span className="board-shortcut-count">{props.boardCount}</span>
+              {folded ? <BoardIcon /> : (
+                <>
+                  <span className="space-icon space-icon-board"><BoardIcon /></span>
+                  <span className="space-label">Inspiracje</span>
+                  <span className="board-shortcut-count">{props.boardCount}</span>
+                </>
+              )}
             </button>
             {props.proposals > 0 && (
               <button
                 type="button"
-                className="review-shortcut"
+                className={folded ? "icon-button review-shortcut" : "review-shortcut"}
+                aria-label={folded ? `Do zatwierdzenia, ${props.proposals}` : undefined}
+                title={folded ? `Do zatwierdzenia (${props.proposals})` : undefined}
                 aria-current={is({ kind: "proposals" }) || undefined}
                 onClick={() => props.onOpen({ kind: "proposals" })}
               >
-                <span className="space-icon"><InboxIcon /></span>
-                <span className="space-label">Do zatwierdzenia</span>
-                <span className="review-shortcut-count">{props.proposals}</span>
+                {folded ? <InboxIcon /> : (
+                  <>
+                    <span className="space-icon"><InboxIcon /></span>
+                    <span className="space-label">Do zatwierdzenia</span>
+                  </>
+                )}
+                <span className="review-shortcut-count">{folded && props.proposals > 99 ? "99+" : props.proposals}</span>
               </button>
+            )}
+            {folded && tagButtons.length > 0 && (
+              <>
+                <button
+                  type="button"
+                  className="icon-button"
+                  aria-label="Tagi"
+                  title={`Tagi (${tagButtons.length})`}
+                  aria-current={scope?.kind === "tag" || undefined}
+                  popoverTarget="folder-tags"
+                  onClick={(event) => {
+                    const panel = tagPopover.current;
+                    if (!panel) return;
+                    const box = event.currentTarget.getBoundingClientRect();
+                    const above = box.top > innerHeight / 2;
+                    panel.style.top = above ? "auto" : `${box.top}px`;
+                    panel.style.bottom = above ? `${innerHeight - box.bottom}px` : "auto";
+                  }}
+                >
+                  <TagIcon />
+                </button>
+                <div ref={tagPopover} id="folder-tags" className="folder-tag-popover" popover="auto" role="group" aria-label="Tagi">
+                  <div className="tag-grid">{tagButtons}</div>
+                </div>
+              </>
             )}
           </section>
 
-          {props.tags.length > 0 && (
+          {!folded && tagButtons.length > 0 && (
             <section className="group">
               <button
                 type="button"
@@ -304,18 +367,7 @@ export function FolderList(props: FolderListProps) {
                 <ChevronIcon />
               </button>
               <div className="tag-grid" id="folder-tags" hidden={!tagsOpen}>
-                {props.tags.map((tag) => (
-                  <button
-                    key={tag}
-                    title={`#${tag}`}
-                    type="button"
-                    className="chip"
-                    aria-pressed={is({ kind: "tag", tag })}
-                    onClick={() => props.onOpen({ kind: "tag", tag })}
-                  >
-                    #{tag}
-                  </button>
-                ))}
+                {tagButtons}
               </div>
             </section>
           )}
