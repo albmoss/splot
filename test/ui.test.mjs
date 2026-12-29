@@ -328,6 +328,16 @@ def check_mobile_pages(page, browser_name):
     assert len(before) > 1
     rows.first.locator('.page-steps button:last-child').click()
     page.wait_for_function("title => document.querySelector('.row-item:has(.page-steps) .row-title')?.textContent === title", arg=before[1], timeout=5000)
+    # Hold the tile itself and move it twice, without using the arrow controls.
+    for expected in [before[0], before[1]]:
+        first, second = [rows.nth(i).locator('.row').bounding_box() for i in range(2)]
+        page.mouse.move(first["x"] + first["width"] / 2, first["y"] + first["height"] / 2)
+        page.mouse.down()
+        page.wait_for_selector('.row-item[data-lifted]', timeout=3000)
+        page.mouse.move(second["x"] + second["width"] * .75, second["y"] + second["height"] * .75, steps=6)
+        page.wait_for_selector('.row-item[data-insert="after"]', timeout=3000)
+        page.mouse.up()
+        page.wait_for_function("title => document.querySelector('.row-item:has(.page-steps) .row-title')?.textContent === title", arg=expected, timeout=5000)
     page.click('.list-view .nav-back')
     expect_nav(page, browser_name, "leave ordered list", "folders", False)
     page.click('.treemap-tile >> nth=0')

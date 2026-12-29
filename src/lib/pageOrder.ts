@@ -4,6 +4,7 @@ export type OrderMode = "date" | "type" | "manual";
 export interface PageOrder {
   mode: OrderMode;
   ids: string[];
+  pins?: string[];
 }
 
 export const defaultOrder: PageOrder = { mode: "date", ids: [] };
@@ -23,17 +24,17 @@ export function typeLabel(note: NoteRecord) {
 }
 
 export function orderPages<T extends NoteRecord>(notes: T[], order: PageOrder): T[] {
-  const positions = new Map(order.mode === "manual" ? order.ids.map((id, i) => [id, i]) : []);
+  const positions = new Map(order.ids.map((id, i) => [id, i]));
+  const pins = order.pins ? new Map(order.pins.map((id, i) => [id, i])) : positions;
   const kinds = new Map(order.mode === "type" ? notes.map((n) => [n.id, types.indexOf(pageType(n))]) : []);
   return [...notes].sort((a, b) => {
-    const pinned = Number(b.pinned) - Number(a.pinned);
-    const byCreation = b.createdAt - a.createdAt || a.id.localeCompare(b.id);
-    const byDate = a.pinned && b.pinned ? byCreation : b.editedAt - a.editedAt;
-    if (order.mode === "type") return kinds.get(a.id)! - kinds.get(b.id)! || pinned || byDate;
-    if (order.mode === "manual") {
-      return pinned || (positions.get(a.id) ?? -1) - (positions.get(b.id) ?? -1) || byCreation;
+    if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
+    if (a.pinned || order.mode === "manual") {
+      const ranks = a.pinned ? pins : positions;
+      return (ranks.get(a.id) ?? -1) - (ranks.get(b.id) ?? -1) || b.createdAt - a.createdAt || a.id.localeCompare(b.id);
     }
-    return pinned || byDate;
+    const kind = order.mode === "type" ? kinds.get(a.id)! - kinds.get(b.id)! : 0;
+    return kind || b.editedAt - a.editedAt;
   });
 }
 

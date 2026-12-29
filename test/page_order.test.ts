@@ -12,10 +12,10 @@ function page(id: string, editedAt: number, kind: NoteRecord["kind"] = "note", p
   };
 }
 
-test("type groups keep pinned pages in their own type and newest pages first", () => {
+test("type groups keep pinned pages above all types and newest pages first", () => {
   const pages = [page("a", 1, "feed", true), page("b", 2), page("c", 3, "feed"), page("d", 4)];
   assert.deepEqual(orderPages(pages, defaultOrder).map((n) => n.id), ["a", "d", "c", "b"]);
-  assert.deepEqual(orderPages(pages, { mode: "type", ids: [] }).map((n) => n.id), ["d", "b", "a", "c"]);
+  assert.deepEqual(orderPages(pages, { mode: "type", ids: [] }).map((n) => n.id), ["a", "d", "b", "c"]);
 });
 
 test("a Markdown table can start a page or follow a title", () => {
@@ -81,6 +81,15 @@ test("a fresh panel is an empty grid and older boards preserve their columns", (
   const legacy = parsePanelsPage(createStarterPanelsBody("Linki", true));
   assert.equal(legacy.layout, "board");
   assert.deepEqual(parsePanelsPage(serializePanelsPage(legacy)), legacy);
+});
+
+test("all views respect independent pinned and manual positions across page types", () => {
+  const pages = [page("a", 1, "feed", true), page("b", 2, "note", true), page("c", 3), page("d", 4)];
+  for (const mode of ["date", "type", "manual"] as const) {
+    const order = { mode, ids: ["c", "d", "b", "a"], pins: ["a", "b"] };
+    assert.deepEqual(orderPages(pages, order).map(n => n.id), ["a", "b", ...(mode === "manual" ? ["c", "d"] : ["d", "c"])]);
+    assert.deepEqual(orderPages(pages, { mode, ids: order.ids }).slice(0, 2).map(n => n.id), ["b", "a"]);
+  }
 });
 
 test("editing pinned notes preserves their positions in every view", () => {

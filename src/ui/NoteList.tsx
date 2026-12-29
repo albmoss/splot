@@ -32,6 +32,7 @@ import {
   UnpinIcon,
 } from "./icons.tsx";
 import { listCommitted, vtName } from "./motion.ts";
+import { usePageDrag } from "./usePageDrag.ts";
 import { NoteRow } from "./NoteRow.tsx";
 import type { Scope } from "./scope.ts";
 
@@ -111,11 +112,11 @@ function journalGroups(journal: NonNullable<NoteListProps["journal"]>): Group[] 
 function groupNotes(notes: LocalNote[], mode: ListMode, searching: boolean, order: OrderMode): Group[] {
   if (mode === "trash" || searching) return [{ label: searching ? "Wyniki" : "", notes }];
   const groups: Group[] = [];
-  const pinned = order === "type" ? [] : notes.filter((n) => n.pinned);
-  if (pinned.length) groups.push({ label: "Przypięte", notes: pinned });
+  const pinned = notes.filter((n) => n.pinned);
+  if (pinned.length) groups.push({ section: "pins", label: "Przypięte", notes: pinned });
   for (const note of notes) {
-    if (note.pinned && order !== "type") continue;
-    const label = order === "type" ? typeLabel(note) : order === "manual" ? "" : groupLabel(note.editedAt);
+    if (note.pinned) continue;
+    const label = order === "type" ? typeLabel(note) : order === "manual" ? "Własna kolejność" : groupLabel(note.editedAt);
     const last = groups.at(-1);
     if (last && last.label === label) last.notes.push(note);
     else groups.push({ label, notes: [note] });
@@ -203,9 +204,14 @@ export function NoteList(props: NoteListProps) {
   const paired = pairedTiles(groups, props.previews);
   const orderMenu = useRef<HTMLDivElement>(null);
   const reorder = (from: string, to: string, after: boolean) => {
-    const ids = movePage(notes, from, to, after);
-    if (ids) onOrder?.({ mode: "manual", ids });
+    const pinned = notes.filter((note) => note.pinned);
+    const pins = pinned.map((note) => note.id);
+    const isPin = pins.includes(from);
+    const ids = movePage(isPin ? pinned : notes, from, to, after);
+    if (!ids || ids.every((id, i) => id === (isPin ? pinned : notes)[i].id)) return;
+    onOrder?.(isPin ? { ...order, pins: ids } : { mode: "manual", ids, pins });
   };
+  const list = usePageDrag(onOrder ? reorder : undefined);
   const [context, setContext] = useState<MenuState | null>(null);
   const [dragging, setDragging] = useState(false);
   const dragDepth = useRef(0);
@@ -247,6 +253,7 @@ export function NoteList(props: NoteListProps) {
   return (
     <>
       <div
+        ref={list}
         className={props.previews ? "list-pane page-journal" : "list-pane"}
         data-dragging={dragging || undefined}
         onDragEnter={(event) => {
@@ -301,7 +308,7 @@ export function NoteList(props: NoteListProps) {
                       }
                     }}
                   >
-                    <OrderIcon />
+                    {order.mode === "manual" ? <GripIcon /> : order.mode === "type" ? <GridViewIcon /> : <OrderIcon />}
                   </button>
                   <div ref={orderMenu} id="page-order" className="menu order-menu" popover="auto" role="group" aria-label="Kolejność stron">
                     {(["date", "type", "manual"] as const).map((choice) => (
@@ -312,14 +319,16 @@ export function NoteList(props: NoteListProps) {
                         onClick={() => {
                           orderMenu.current?.hidePopover();
                           const ids = choice === "manual" && !order.ids.length ? notes.map((n) => n.id) : order.ids;
-                          onOrder({ mode: choice, ids });
+                          onOrder({ ...order, mode: choice, ids });
                         }}
                       >
                         <span className="order-symbol">
                           {choice === "date" ? <HistoryIcon /> : choice === "type" ? <GridViewIcon /> : <GripIcon />}
                         </span>
                         <CheckIcon className="order-check" />
-                        {orderLabels[choice]}
+                        <span>{orderLabels[choice]}
+                          <small>{choice === "date" ? "Ostatnio edytowane na górze" : choice === "type" ? "Osobno notatki, listy, tabele…" : "Przytrzymaj i przeciągnij stronę"}</small>
+                        </span>
                       </button>
                     ))}
                   </div>
@@ -373,18 +382,14 @@ export function NoteList(props: NoteListProps) {
                   {group.notes.map((note, index) => {
                     const preview = props.previews?.get(note.id);
                     const shortcut = group.section === "pins";
-                    const badge = preview
-                      ? order.mode === "type" && note.pinned && <PinIcon className="row-pin" aria-label="Przypięte" aria-hidden={false} />
-                      : rowBadge(note, searching);
+                    const badge = preview ? null : rowBadge(note, searching);
                     return (
                       <NoteRow
                         key={note.id}
                         id={note.id}
-                        reorder={order.mode === "manual" && group.notes.length > 1 ? {
-                          pinned: note.pinned,
+                        reorder={!shortcut && order.mode === "manual" && group.notes.length > 1 ? {
                           first: index === 0,
                           last: index === group.notes.length - 1,
-                          move: (from, after) => reorder(from, note.id, after),
                           step: (delta) => {
                             const target = group.notes[index + delta];
                             if (target) reorder(note.id, target.id, delta > 0);

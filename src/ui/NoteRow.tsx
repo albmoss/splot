@@ -13,10 +13,8 @@ export interface SwipeAction {
 
 interface NoteRowProps {
   reorder?: {
-    pinned: boolean;
     first: boolean;
     last: boolean;
-    move: (from: string, after: boolean) => void;
     step: (delta: number) => void;
   };
   id: string;
@@ -75,7 +73,6 @@ function TilePreview({ preview }: { preview: PagePreview }) {
 }
 
 export function NoteRow({ id, title, date, detail, badge, pageLabel, preview, paired, selected, thumb, disclosure, onOpen, onMenu, leading, trailing, reorder }: NoteRowProps) {
-  const dragType = reorder?.pinned ? "application/x-splot-pinned" : "application/x-splot-page";
   const scroller = useRef<HTMLDivElement>(null);
   const lead = useRef<HTMLDivElement>(null);
   const touchedAt = useRef(0);
@@ -166,26 +163,10 @@ export function NoteRow({ id, title, date, detail, badge, pageLabel, preview, pa
   return (
     <li
       className="row-item vt"
+      data-page-id={id}
       data-paired={paired || undefined}
       style={{ "--vt": `n-${id}` } as CSSProperties}
       onContextMenu={menuOnContext(onMenu)}
-      onDragOver={(event) => {
-        if (!reorder || !event.dataTransfer.types.includes(dragType)) return;
-        event.preventDefault();
-        event.dataTransfer.dropEffect = "move";
-        const rect = event.currentTarget.getBoundingClientRect();
-        event.currentTarget.dataset.insert = event.clientY < rect.top + rect.height / 2 ? "before" : "after";
-      }}
-      onDragLeave={(event) => {
-        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) delete event.currentTarget.dataset.insert;
-      }}
-      onDrop={(event) => {
-        if (!reorder || !event.dataTransfer.types.includes(dragType)) return;
-        event.preventDefault();
-        const row = event.currentTarget;
-        reorder.move(event.dataTransfer.getData(dragType), row.dataset.insert === "after");
-        delete row.dataset.insert;
-      }}
     >
       <div
         className="swipe"
@@ -219,16 +200,10 @@ export function NoteRow({ id, title, date, detail, badge, pageLabel, preview, pa
               <button
                 type="button"
                 className="page-grip wide-only"
-                draggable
                 aria-label={`Przesuń: ${title}`}
                 aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"
                 title="Przeciągnij lub użyj Alt + ↑ / ↓"
                 onPointerDown={(event) => event.stopPropagation()}
-                onDragStart={(event) => {
-                  event.dataTransfer.effectAllowed = "move";
-                  event.dataTransfer.setData(dragType, id);
-                  event.dataTransfer.setDragImage(event.currentTarget.parentElement!, 18, 24);
-                }}
                 onKeyDown={(event) => {
                   if (!event.altKey || !["ArrowUp", "ArrowDown"].includes(event.key)) return;
                   event.preventDefault();

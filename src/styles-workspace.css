@@ -661,7 +661,7 @@
 }
 
 .order-menu {
-  min-inline-size: 186px;
+  min-inline-size: min(292px, 85vw);
   border-radius: 16px;
   padding: 5px;
 }
@@ -671,6 +671,17 @@
   border-radius: 11px;
   font: var(--text-subhead);
   padding-inline: 10px;
+}
+
+.order-menu small {
+  display: block;
+  margin-top: 3px;
+  color: var(--muted);
+  font: var(--text-caption);
+}
+
+[data-layout] .menu.order-menu:not(.table-bar) > button {
+  min-height: 56px;
 }
 
 .order-menu button[aria-pressed="false"] .order-check {
@@ -1072,6 +1083,7 @@
 }
 
 .page-grip {
+  z-index: 1;
   position: absolute;
   inset: 0 auto 0 2px;
   display: grid;
@@ -1128,6 +1140,24 @@
 
 [data-layout="wide"] .page-grip + .row {
   padding-inline-start: 34px;
+}
+
+.row-item[data-lifted] {
+  z-index: 4;
+  pointer-events: none;
+  scale: 1.03;
+  opacity: .9;
+  filter: drop-shadow(0 6px 12px #0003);
+}
+
+.row-item[data-paired][data-insert]::after {
+  inset: 5px auto 5px 0;
+  inline-size: 3px;
+  block-size: auto;
+}
+
+.row-item[data-paired][data-insert="after"]::after {
+  inset-inline: auto 0;
 }
 
 .row-item[data-insert]::after {
@@ -3179,7 +3209,7 @@ a.gallery-card-title:hover {
 }
 
 [data-layout="narrow"] .order-menu {
-  min-inline-size: 218px;
+  min-inline-size: min(292px, 85vw);
 }
 
 [data-layout="wide"] .move-picker.modal {
