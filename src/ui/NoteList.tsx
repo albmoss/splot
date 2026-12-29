@@ -212,7 +212,8 @@ export function NoteList(props: NoteListProps) {
     onOrder?.(isPin ? { ...order, pins: ids } : { mode: "manual", ids, pins });
   };
   const list = usePageDrag(onOrder ? reorder : undefined);
-  const [context, setContext] = useState<MenuState | null>(null);
+  const menuKey = useRef(0);
+  const [context, setContext] = useState<{ noteId: string; x: number; y: number; key: number } | null>(null);
   const [dragging, setDragging] = useState(false);
   const dragDepth = useRef(0);
   const canDrop = mode === "notes" && Boolean(onDropFiles);
@@ -221,34 +222,41 @@ export function NoteList(props: NoteListProps) {
   useLayoutEffect(listCommitted, [notes]);
 
   const openMenu = (note: LocalNote, x: number, y: number) =>
-    setContext(
-      placeMenu(
-        x,
-        y,
-        mode === "trash"
-          ? [
-              { label: "Przywróć", icon: <RestoreIcon />, danger: false, run: () => props.onRestore(note.id) },
-              { label: "Usuń na zawsze", icon: <TrashIcon />, danger: true, run: () => props.onPurge(note.id) },
-            ]
-          : [
-              {
-                label: note.pinned ? "Odepnij" : "Przypnij",
-                icon: note.pinned ? <UnpinIcon /> : <PinIcon />,
-                danger: false,
-                run: () => props.onTogglePin(note),
-              },
-              {
-                label: "Prywatne",
-                icon: <LockIcon />,
-                checked: note.tags.includes("prywatne"),
-                danger: false,
-                run: () => props.onPrivacy(note.id, !note.tags.includes("prywatne")),
-              },
-              { label: "Przenieś", icon: <FolderIcon />, danger: false, run: () => props.onMove(note.id) },
-              { label: "Usuń", icon: <TrashIcon />, danger: true, run: () => props.onTrash(note.id) },
-            ],
-      ),
-    );
+    setContext({ noteId: note.id, x, y, key: ++menuKey.current });
+
+  const contextNote = context ? notes.find((n) => n.id === context.noteId) ?? null : null;
+  const contextMenu: MenuState | null =
+    context && contextNote
+      ? {
+          ...placeMenu(
+            context.x,
+            context.y,
+            mode === "trash"
+              ? [
+                  { label: "Przywróć", icon: <RestoreIcon />, danger: false, run: () => props.onRestore(contextNote.id) },
+                  { label: "Usuń na zawsze", icon: <TrashIcon />, danger: true, run: () => props.onPurge(contextNote.id) },
+                ]
+              : [
+                  {
+                    label: contextNote.pinned ? "Odepnij" : "Przypnij",
+                    icon: contextNote.pinned ? <UnpinIcon /> : <PinIcon />,
+                    danger: false,
+                    run: () => props.onTogglePin(contextNote),
+                  },
+                  {
+                    label: "Prywatne",
+                    icon: <LockIcon />,
+                    checked: contextNote.tags.includes("prywatne"),
+                    danger: false,
+                    run: () => props.onPrivacy(contextNote.id, !contextNote.tags.includes("prywatne")),
+                  },
+                  { label: "Przenieś", icon: <FolderIcon />, danger: false, run: () => props.onMove(contextNote.id) },
+                  { label: "Usuń", icon: <TrashIcon />, danger: true, run: () => props.onTrash(contextNote.id) },
+                ],
+          ),
+          key: context.key,
+        }
+      : null;
 
   return (
     <>
@@ -450,7 +458,7 @@ export function NoteList(props: NoteListProps) {
         )}
       </div>
 
-      <ContextMenu menu={context} />
+      <ContextMenu menu={contextMenu} onClose={() => setContext(null)} />
     </>
   );
 }

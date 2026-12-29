@@ -8,6 +8,7 @@ import {
   FolderIcon,
   FolderPlusIcon,
   InboxIcon,
+  PlusIcon,
   RenameIcon,
   SettingsIcon,
   SyncIcon,
@@ -237,6 +238,17 @@ export function FolderList(props: FolderListProps) {
               </button>
             )}
             <FolderTreemap folders={treemapFolders} editing={isEditing} sidebar={sidebar} folded={folded} />
+            {folded && (
+              <button
+                type="button"
+                className="treemap-add-folder"
+                aria-label="Nowy folder"
+                title="Nowy folder"
+                onClick={props.onCreate}
+              >
+                <PlusIcon />
+              </button>
+            )}
           </section>
 
           {!sidebar && (
@@ -317,13 +329,6 @@ export function FolderList(props: FolderListProps) {
                   <SettingsIcon />
                 </button>
               </li>
-              {folded && (
-                <li className="folder-item">
-                  <button type="button" className="icon-button" aria-label="Nowy folder" title="Nowy folder" onClick={props.onCreate}>
-                    <FolderPlusIcon />
-                  </button>
-                </li>
-              )}
               {props.onResetDemo && !folded && <FolderRow icon={<SyncIcon />} name="Resetuj demo" tone="trash" current={false} onClick={props.onResetDemo} />}
             </ul>
           </footer>

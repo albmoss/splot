@@ -587,7 +587,7 @@ textarea {
   flex: 1;
   min-block-size: 0;
   padding-block-end: 12px;
-  padding-inline: 12px;
+  padding-inline: 12px 8px;
 }
 
 .list-header {
@@ -598,8 +598,8 @@ textarea {
   position: sticky;
   inset-block-start: 0;
   z-index: 3;
-  margin-inline: -12px;
-  padding-inline: 12px;
+  margin-inline: -12px -8px;
+  padding-inline: 12px 8px;
   background: var(--bg);
 }
 
@@ -1470,6 +1470,7 @@ textarea {
   display: block;
   flex: 1;
   min-block-size: 0;
+  overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior-y: contain;
   padding-block: 0 8px;
@@ -1948,7 +1949,7 @@ textarea {
   background: var(--pane-bg);
 }
 
-[data-layout="wide"] .note-pane .note-scroll > :is(.note-content, .note-date, .note-notice, .backlinks) {
+[data-layout="wide"] .note-pane .note-scroll > :is(.note-content, .note-date, .note-meta-row, .note-notice, .backlinks) {
   max-inline-size: 52rem;
 }
 

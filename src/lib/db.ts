@@ -1,13 +1,15 @@
 import Dexie, { type EntityTable } from "dexie";
 import { mergeText } from "../../shared/merge.ts";
+import { isStructuredKind } from "../../shared/pages.ts";
 import { extractTags } from "../../shared/text.ts";
-import type { FolderRecord, NoteRecord } from "../../shared/types.ts";
+import type { FolderRecord, NoteKind, NoteRecord } from "../../shared/types.ts";
 
 export interface NoteBase {
   body: string;
   pinned: boolean;
   deletedAt: number | null;
   folderId: string | null;
+  kind?: NoteKind;
 }
 
 export interface LocalNote extends NoteRecord {
@@ -21,7 +23,13 @@ export interface LocalFolder extends FolderRecord {
 }
 
 export function baseOf(note: NoteRecord): NoteBase {
-  return { body: note.body, pinned: note.pinned, deletedAt: note.deletedAt, folderId: note.folderId ?? null };
+  return {
+    body: note.body,
+    pinned: note.pinned,
+    deletedAt: note.deletedAt,
+    folderId: note.folderId ?? null,
+    kind: note.kind ?? "note",
+  };
 }
 
 export function fromServer(note: NoteRecord): LocalNote {
@@ -30,19 +38,32 @@ export function fromServer(note: NoteRecord): LocalNote {
 
 export function mergeNote(note: LocalNote, remote: NoteRecord, localBody: string, normalize = (text: string) => text): LocalNote {
   const base = note.base ?? baseOf(remote);
-  const body = mergeText(normalize(base.body), localBody, normalize(remote.body));
+  const baseKind = base.kind ?? remote.kind ?? "note";
+  const remoteKind = remote.kind ?? "note";
+  const localKind = note.kind ?? "note";
+  const nextKind = localKind !== baseKind ? localKind : remoteKind;
+  const incompatibleBody =
+    isStructuredKind(localKind) !== isStructuredKind(remoteKind) ||
+    (isStructuredKind(localKind) && localKind !== remoteKind);
+  const body = incompatibleBody
+    ? (localKind !== baseKind ? localBody : remote.body)
+    : mergeText(normalize(base.body), localBody, normalize(remote.body));
   const pinned = note.pinned !== base.pinned ? note.pinned : remote.pinned;
   const deletedAt = note.deletedAt !== base.deletedAt ? note.deletedAt : remote.deletedAt;
   const localFolder = note.folderId ?? null;
   const remoteFolder = remote.folderId ?? null;
   const folderId = localFolder !== (base.folderId ?? null) ? localFolder : remoteFolder;
   const same =
-    body === remote.body && pinned === remote.pinned && deletedAt === remote.deletedAt && folderId === remoteFolder;
+    body === remote.body &&
+    nextKind === remoteKind &&
+    pinned === remote.pinned &&
+    deletedAt === remote.deletedAt &&
+    folderId === remoteFolder;
   if (same) return fromServer(remote);
   const now = Date.now();
   return {
     ...remote,
-    kind: remote.kind ?? note.kind,
+    kind: nextKind,
     body,
     tags: extractTags(body),
     pinned,

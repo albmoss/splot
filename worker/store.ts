@@ -2,6 +2,7 @@ import { inspirationBody } from "../shared/board.ts";
 import { linkKey, linkTargets } from "../shared/links.ts";
 import { mergeText } from "../shared/merge.ts";
 import {
+  isStructuredKind,
   parseFeedPage,
   parsePanelsPage,
   serializeFeedPage,
@@ -1441,6 +1442,15 @@ export class Store {
       )[0];
       if (!existing || !version) return null;
       this.addVersion(existing.id, existing.body, existing.edited_at, "restore", existing.updated_by, now);
+      const restoredKind = /```splot-feed\s*\n[\s\S]*?\n```/.test(version.body)
+        ? "feed"
+        : /```splot-panels\s*\n[\s\S]*?\n```/.test(version.body)
+          ? "panels"
+          : /```splot-gallery\s*\n[\s\S]*?\n```/.test(version.body)
+            ? "gallery"
+            : isStructuredKind(existing.kind)
+              ? "note"
+              : existing.kind;
       return toRecord(
         this.write({
           id: noteId,
@@ -1452,7 +1462,7 @@ export class Store {
           deleted_at: existing.deleted_at,
           updated_by: author,
           folder_id: existing.folder_id,
-          kind: existing.kind,
+          kind: restoredKind,
         }),
       );
     });

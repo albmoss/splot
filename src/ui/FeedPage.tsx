@@ -1,6 +1,6 @@
 import { useMediaQuery, WIDE_QUERY } from "./useMediaQuery.ts";
 import { ItemActions } from "./ItemActions.tsx";
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type MutableRefObject, type ReactNode } from "react";
 import {
   createStarterPanelsBody,
   parseFeedPage,
@@ -72,6 +72,8 @@ interface FeedPageProps {
   readOnly: boolean;
   backButton: ReactNode;
   toolbarEnd: ReactNode;
+  typeSwitcher?: ReactNode;
+  flushTitleRef?: MutableRefObject<(() => void) | null>;
   onChangeBody: (nextBody: string) => void;
   onOpenNote?: (id: string) => void;
   onToast?: (text: string) => void;
@@ -86,10 +88,12 @@ interface EntryDialogState {
   read: boolean;
 }
 
-export function FeedPage({ note, readOnly, backButton, toolbarEnd, onChangeBody, onOpenNote, onToast }: FeedPageProps) {
+export function FeedPage({ note, readOnly, backButton, toolbarEnd, typeSwitcher, flushTitleRef, onChangeBody, onOpenNote, onToast }: FeedPageProps) {
   const wide = useMediaQuery(WIDE_QUERY);
   const data = useMemo(() => parseFeedPage(note.body), [note.body]);
   const [title, setTitle] = useState(data.title);
+  const titleRef = useRef(title);
+  titleRef.current = title;
   const titleFocused = useRef(false);
   const titleTimer = useRef<number | undefined>(undefined);
   const [tab, setTab] = useState<ReadTab>("unread");
@@ -133,6 +137,19 @@ export function FeedPage({ note, readOnly, backButton, toolbarEnd, onChangeBody,
     },
     [data, persist],
   );
+
+  useEffect(() => {
+    if (!flushTitleRef) return;
+    flushTitleRef.current = () => {
+      clearTimeout(titleTimer.current);
+      titleTimer.current = undefined;
+      const clean = titleRef.current.trim() || "Feed";
+      if (clean !== data.title) commitTitle(titleRef.current);
+    };
+    return () => {
+      flushTitleRef.current = null;
+    };
+  }, [flushTitleRef, commitTitle, data.title]);
 
   const onTitleChange = (value: string) => {
     setTitle(value);
@@ -559,6 +576,7 @@ export function FeedPage({ note, readOnly, backButton, toolbarEnd, onChangeBody,
           ) : (
             <>
               <div className="page-head">
+                {typeSwitcher && <div className="page-type-row">{typeSwitcher}</div>}
                 <input
                   type="text"
                   className="page-title-input"

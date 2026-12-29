@@ -1,6 +1,6 @@
 import { useMediaQuery, WIDE_QUERY } from "./useMediaQuery.ts";
 import { ItemActions } from "./ItemActions.tsx";
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type MutableRefObject, type ReactNode } from "react";
 import { parseGalleryPage, serializeGalleryPage, type GalleryPageData, type GalleryPageItem } from "../../shared/pages.ts";
 import { matchesQuery } from "../../shared/text.ts";
 import type { LocalNote } from "../lib/db.ts";
@@ -56,6 +56,8 @@ interface GalleryPageProps {
   readOnly: boolean;
   backButton: ReactNode;
   toolbarEnd: ReactNode;
+  typeSwitcher?: ReactNode;
+  flushTitleRef?: MutableRefObject<(() => void) | null>;
   onChangeBody: (nextBody: string) => void;
   onToast?: (text: string) => void;
 }
@@ -70,10 +72,12 @@ interface ItemDialogState {
   note: string;
 }
 
-export function GalleryPage({ note, readOnly, backButton, toolbarEnd, onChangeBody, onToast }: GalleryPageProps) {
+export function GalleryPage({ note, readOnly, backButton, toolbarEnd, typeSwitcher, flushTitleRef, onChangeBody, onToast }: GalleryPageProps) {
   const wide = useMediaQuery(WIDE_QUERY);
   const data = useMemo(() => parseGalleryPage(note.body), [note.body]);
   const [title, setTitle] = useState(data.title);
+  const titleRef = useRef(title);
+  titleRef.current = title;
   const titleFocused = useRef(false);
   const titleTimer = useRef<number | undefined>(undefined);
   const [tagFilter, setTagFilter] = useState<string | null>(null);
@@ -114,6 +118,19 @@ export function GalleryPage({ note, readOnly, backButton, toolbarEnd, onChangeBo
     },
     [data, persist],
   );
+
+  useEffect(() => {
+    if (!flushTitleRef) return;
+    flushTitleRef.current = () => {
+      clearTimeout(titleTimer.current);
+      titleTimer.current = undefined;
+      const clean = titleRef.current.trim() || "Galeria";
+      if (clean !== data.title) commitTitle(titleRef.current);
+    };
+    return () => {
+      flushTitleRef.current = null;
+    };
+  }, [flushTitleRef, commitTitle, data.title]);
 
   const onTitleChange = (value: string) => {
     setTitle(value);
@@ -327,6 +344,7 @@ export function GalleryPage({ note, readOnly, backButton, toolbarEnd, onChangeBo
       }}>
         <div className="page-gallery-canvas">
           <div className="page-head">
+            {typeSwitcher && <div className="page-type-row">{typeSwitcher}</div>}
             <input
               type="text"
               className="page-title-input"

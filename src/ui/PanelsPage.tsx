@@ -1,6 +1,6 @@
 import { useMediaQuery, WIDE_QUERY } from "./useMediaQuery.ts";
 import { ItemActions } from "./ItemActions.tsx";
-import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type FormEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type FormEvent, type MutableRefObject, type ReactNode } from "react";
 import {
   parsePanelsPage,
   serializePanelsPage,
@@ -67,6 +67,8 @@ interface PanelsPageProps {
   readOnly: boolean;
   backButton: ReactNode;
   toolbarEnd: ReactNode;
+  typeSwitcher?: ReactNode;
+  flushTitleRef?: MutableRefObject<(() => void) | null>;
   onChangeBody: (nextBody: string) => void;
   onToast?: (text: string) => void;
 }
@@ -95,12 +97,14 @@ interface ConfirmState {
 
 const ungrouped: PanelsPageColumn = { id: "", name: "Bez kolumny", color: "slate" };
 
-export function PanelsPage({ note, readOnly, backButton, toolbarEnd, onChangeBody, onToast }: PanelsPageProps) {
+export function PanelsPage({ note, readOnly, backButton, toolbarEnd, typeSwitcher, flushTitleRef, onChangeBody, onToast }: PanelsPageProps) {
   const wide = useMediaQuery(WIDE_QUERY);
   const data = useMemo(() => parsePanelsPage(note.body), [note.body]);
   const layout = data.layout === "canvas" ? "grid" : data.layout;
   const columns = useMemo(() => data.cards.some((c) => !c.columnId) ? [...data.columns, ungrouped] : data.columns, [data]);
   const [title, setTitle] = useState(data.title);
+  const titleRef = useRef(title);
+  titleRef.current = title;
   const titleFocused = useRef(false);
   const titleTimer = useRef<number | undefined>(undefined);
   const [subcategory, setSubcategory] = useState<string | null>(null);
@@ -144,6 +148,19 @@ export function PanelsPage({ note, readOnly, backButton, toolbarEnd, onChangeBod
     },
     [data, persist],
   );
+
+  useEffect(() => {
+    if (!flushTitleRef) return;
+    flushTitleRef.current = () => {
+      clearTimeout(titleTimer.current);
+      titleTimer.current = undefined;
+      const clean = titleRef.current.trim() || "Panele";
+      if (clean !== data.title) commitTitle(titleRef.current);
+    };
+    return () => {
+      flushTitleRef.current = null;
+    };
+  }, [flushTitleRef, commitTitle, data.title]);
 
   const onTitleChange = (value: string) => {
     setTitle(value);
@@ -642,6 +659,7 @@ export function PanelsPage({ note, readOnly, backButton, toolbarEnd, onChangeBod
 
       <div className="page-panels-body">
         <div className="page-panels-head">
+          {typeSwitcher && <div className="page-type-row">{typeSwitcher}</div>}
           <input
             type="text"
             className="page-title-input"

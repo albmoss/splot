@@ -3,17 +3,19 @@ import { EditorState } from "@tiptap/pm/state";
 import { useLiveQuery } from "dexie-react-hooks";
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from "react";
 import {
-  createEmptyFeedBody,
-  createEmptyGalleryBody,
-  createStarterPanelsBody,
-  isStructuredKind,
-} from "../../shared/pages.ts";
+  convertPageContent,
+  currentPageType,
+  PAGE_TYPE_LABELS,
+  PAGE_TYPE_ORDER,
+  type PageTargetType,
+} from "../../shared/pageConvert.ts";
+import { isStructuredKind } from "../../shared/pages.ts";
 import { extractTags, MAX_BODY, pageContent, privateBody, noteTitle, shareText, taskProgress } from "../../shared/text.ts";
+import type { NoteKind } from "../../shared/types.ts";
 import { db, mergeNote, type LocalNote } from "../lib/db.ts";
 import { hasDraft, writeDraft } from "../lib/draft.ts";
 import { fullDate } from "../lib/format.ts";
 import { change, flushDraft } from "../lib/notes.ts";
-import { STARTER_TABLE } from "../lib/pagePreview.ts";
 import { sync } from "../lib/sync.ts";
 import { addFiles, canReadImageClipboard, clipboardFiles, FileTooLargeError, noteFiles, readClipboardImages } from "../lib/files.ts";
 import { setMoveChecked, useMoveChecked, useNoteAppearance } from "../lib/prefs.ts";
@@ -25,6 +27,7 @@ import {
   BackIcon,
   CheckIcon,
   ChecklistIcon,
+  ChevronIcon,
   CloseIcon,
   CopyIcon,
   FeedIcon,
@@ -35,6 +38,7 @@ import {
   MaximizeIcon,
   MinimizeIcon,
   MoreIcon,
+  NoteIcon,
   OrderIcon,
   PanelsIcon,
   PasteIcon,
@@ -54,6 +58,23 @@ import { PanelsPage } from "./PanelsPage.tsx";
 import { TableControls } from "./TableControls.tsx";
 
 const SAVE_DELAY = 350;
+
+function typeIcon(type: PageTargetType) {
+  switch (type) {
+    case "note":
+      return <NoteIcon />;
+    case "list":
+      return <ChecklistIcon />;
+    case "table":
+      return <TableIcon />;
+    case "panels":
+      return <PanelsIcon />;
+    case "feed":
+      return <FeedIcon />;
+    case "gallery":
+      return <GalleryIcon />;
+  }
+}
 
 function isStarterBody(body: string): boolean {
   const nonEmpty = body
@@ -202,9 +223,14 @@ export function NotePane({
   const kind = useRef(note?.kind ?? "note");
   const scroller = useRef<HTMLDivElement>(null);
   const menu = useRef<HTMLDivElement>(null);
+  const typeMenu = useRef<HTMLDivElement>(null);
+  const typeTriggerRect = useRef<DOMRect | null>(null);
+  const flushTitleRef = useRef<(() => void) | null>(null);
+  const pendingStructured = useRef<Promise<void> | null>(null);
   const shareFiles = useRef<File[]>([]);
   const [focused, setFocused] = useState(false);
   const [liveBody, setLiveBody] = useState("");
+  const [liveKind, setLiveKind] = useState<NoteKind>(note?.kind ?? "note");
   const [lossy, setLossy] = useState<string | null>(null);
   const tasks = useMemo(() => taskProgress(structured ? "" : liveBody), [structured, liveBody]);
   const [unlocked, setUnlocked] = useState<string | null>(null);
@@ -384,6 +410,7 @@ export function NotePane({
     if (kind.current !== note.kind) {
       kind.current = note.kind;
       setEditorKind(editor, note.kind);
+      editor.view.dispatch(editor.state.tr);
     }
     if (note.incoming) {
       const markdown = editor.markdown;
@@ -431,74 +458,88 @@ export function NotePane({
         onToast?.("Brak miejsca na stronie");
         return;
       }
-      void change(noteId, (current) =>
+      const p = change(noteId, (current) =>
         current.body === nextBody
           ? null
           : { body: nextBody, tags: extractTags(nextBody), editedAt: Date.now() },
       );
+      pendingStructured.current = p;
+      void p.finally(() => {
+        if (pendingStructured.current === p) pendingStructured.current = null;
+      });
     },
     [noteId, trash, onToast, isPrivate],
   );
 
+  useEffect(() => {
+    if (note) setLiveKind(note.kind);
+  }, [note?.id, note?.kind]);
+
+  const activeType: PageTargetType = note
+    ? currentPageType({ kind: structured ? note.kind : liveKind, body: structured ? note.body : liveBody })
+    : "note";
+  const canSwitchType = Boolean(!trash && note && note.kind !== "inspiration" && !locked);
+
   const convertPage = useCallback(
-    async (target: "list" | "table" | "panels" | "feed" | "gallery") => {
-      if (!noteId || trash) return;
-      const currentText = editor && !editor.isDestroyed ? editor.getMarkdown() : liveBody;
-      const currentTitle = noteTitle(currentText).trim();
-      clearTimeout(timer.current);
-      timer.current = undefined;
-      await flushDraft();
+    async (target: PageTargetType, announce = true) => {
+      if (!noteId || !note || trash || note.kind === "inspiration" || locked) return;
+      let freshKind: NoteKind = note.kind;
+      let sourceBody: string;
+      if (isStructuredKind(note.kind)) {
+        flushTitleRef.current?.();
+        await pendingStructured.current;
+        const fresh = await db.notes.get(noteId);
+        freshKind = fresh?.kind ?? note.kind;
+        if (freshKind === "inspiration") return;
+        sourceBody = fresh ? fresh.body : note.body;
+      } else {
+        clearTimeout(timer.current);
+        timer.current = undefined;
+        await flushDraft();
+        sourceBody = editor && !editor.isDestroyed ? editor.getMarkdown() : liveBody;
+      }
 
-      if (target === "list") {
-        const nextBody = currentTitle ? `${currentTitle}\n\n- [ ] ` : "";
-        await change(noteId, () => ({
-          kind: "list",
-          body: nextBody,
-          tags: extractTags(nextBody),
-          editedAt: Date.now(),
-        }));
-        kind.current = "list";
-        lastBody.current = nextBody;
-        setLiveBody(nextBody);
-        if (editor && !editor.isDestroyed) {
-          setEditorKind(editor, "list");
-          loadDocument(editor, nextBody);
-          editor.commands.focus("end");
-        }
+      if (currentPageType({ kind: freshKind, body: sourceBody }) === target) return;
+
+      const converted = convertPageContent(freshKind, sourceBody, target);
+      if ((isPrivate ? privateBody(converted.body) : converted.body).length > MAX_BODY) {
+        onToast?.("Brak miejsca na stronie");
         return;
       }
 
-      if (target === "table") {
-        const nextBody = currentTitle ? `${currentTitle}\n\n${STARTER_TABLE}` : STARTER_TABLE;
+      if (isStructuredKind(converted.kind)) {
+        loadedId.current = null;
         await change(noteId, () => ({
-          body: nextBody,
-          tags: extractTags(nextBody),
+          kind: converted.kind,
+          body: converted.body,
+          tags: extractTags(converted.body),
           editedAt: Date.now(),
         }));
-        lastBody.current = nextBody;
-        setLiveBody(nextBody);
-        if (editor && !editor.isDestroyed) {
-          loadDocument(editor, nextBody);
-          editor.commands.focus("end");
+      } else {
+        const wasStructured = isStructuredKind(freshKind);
+        await change(noteId, () => ({
+          kind: converted.kind,
+          body: converted.body,
+          tags: extractTags(converted.body),
+          editedAt: Date.now(),
+        }));
+        if (!wasStructured) {
+          kind.current = converted.kind;
+          lastBody.current = converted.body;
+          setLiveKind(converted.kind);
+          setLiveBody(converted.body);
+          if (editor && !editor.isDestroyed) {
+            setEditorKind(editor, converted.kind);
+            loadDocument(editor, converted.body);
+            setLossy(markdownSignature(editor.getMarkdown()) === markdownSignature(converted.body) ? null : noteId);
+            editor.commands.focus("end", { scrollIntoView: false });
+          }
         }
-        return;
       }
 
-      loadedId.current = null;
-      const nextBody =
-        target === "panels"
-          ? createStarterPanelsBody(currentTitle || "Linki")
-          : target === "feed"
-            ? createEmptyFeedBody(currentTitle || "Feed")
-            : createEmptyGalleryBody(currentTitle || "Galeria");
-      await change(noteId, () => ({
-        kind: target,
-        body: nextBody,
-        tags: extractTags(nextBody),
-        editedAt: Date.now(),
-      }));
+      if (announce) onToast?.(`Zmieniono na: ${PAGE_TYPE_LABELS[target]}`);
     },
-    [noteId, trash, editor, liveBody],
+    [noteId, note, trash, locked, editor, liveBody, isPrivate, onToast],
   );
 
   const isStarterState = Boolean(!trash && note && note.kind === "note" && isStarterBody(liveBody));
@@ -582,7 +623,6 @@ export function NotePane({
   const privacyAction = (
     <button type="button" role="menuitemcheckbox" aria-checked={isPrivate}
       onClick={() => {
-        closeMenu();
         onPrivacy(noteId, !isPrivate);
       }}>
       <LockIcon />
@@ -604,6 +644,35 @@ export function NotePane({
       <span>Historia zmian</span>
     </button>
   );
+
+  const positionTypeMenu = (box: DOMRect) => {
+    const el = typeMenu.current;
+    if (!el) return;
+    const width = el.offsetWidth || 210;
+    const height = el.offsetHeight || 280;
+    el.style.insetBlockStart = `${Math.max(8, Math.min(box.bottom + 6, innerHeight - height - 8))}px`;
+    el.style.insetInlineStart = `${Math.max(8, Math.min(box.left, innerWidth - width - 8))}px`;
+    el.style.insetInlineEnd = "auto";
+  };
+
+  const typeSwitcher = canSwitchType ? (
+    <button
+      type="button"
+      className="page-type-trigger"
+      popoverTarget="page-type-menu"
+      aria-label="Zmień typ strony"
+      title="Zmień typ strony"
+      onClick={(event) => {
+        const box = event.currentTarget.getBoundingClientRect();
+        typeTriggerRect.current = box;
+        positionTypeMenu(box);
+      }}
+    >
+      {typeIcon(activeType)}
+      <span>{PAGE_TYPE_LABELS[activeType]}</span>
+      <ChevronIcon />
+    </button>
+  ) : null;
 
   const toolbarEnd = (
     <div className="toolbar-actions">
@@ -702,6 +771,30 @@ export function NotePane({
               </button>
             )}
             {historyAction}
+            {canSwitchType && (
+              <>
+                <hr />
+                <div className="menu-section-title">Typ strony</div>
+                <div className="menu-type-grid" role="group" aria-label="Typ strony">
+                  {PAGE_TYPE_ORDER.map((t) => (
+                    <button
+                      key={t}
+                      type="button"
+                      role="menuitemradio"
+                      aria-checked={activeType === t}
+                      data-active={activeType === t || undefined}
+                      onClick={() => {
+                        closeMenu();
+                        void convertPage(t);
+                      }}
+                    >
+                      {typeIcon(t)}
+                      <span>{PAGE_TYPE_LABELS[t]}</span>
+                    </button>
+                  ))}
+                </div>
+              </>
+            )}
             <hr />
             {privacyAction}
             {!structured && !locked && (note?.kind === "list" || tasks.total > 0) && (
@@ -726,7 +819,6 @@ export function NotePane({
                   role="menuitemcheckbox"
                   aria-checked={moveChecked}
                   onClick={() => {
-                    closeMenu();
                     setMoveChecked(!moveChecked);
                     if (!moveChecked && editor && editor.isEditable) moveCheckedDown(editor);
                   }}
@@ -755,6 +847,39 @@ export function NotePane({
               <span>Usuń</span>
             </button>
           </div>
+          {canSwitchType && (
+            <div
+              ref={typeMenu}
+              id="page-type-menu"
+              className="menu page-type-menu"
+              popover="auto"
+              role="menu"
+              aria-label="Typ strony"
+              onToggle={(event) => {
+                if (event.newState === "open" && typeTriggerRect.current) {
+                  positionTypeMenu(typeTriggerRect.current);
+                }
+              }}
+            >
+              {PAGE_TYPE_ORDER.map((t) => (
+                <button
+                  key={t}
+                  type="button"
+                  role="menuitemradio"
+                  aria-checked={activeType === t}
+                  data-active={activeType === t || undefined}
+                  onClick={() => {
+                    typeMenu.current?.hidePopover();
+                    void convertPage(t);
+                  }}
+                >
+                  {typeIcon(t)}
+                  <span>{PAGE_TYPE_LABELS[t]}</span>
+                  {activeType === t && <CheckIcon className="order-check" />}
+                </button>
+              ))}
+            </div>
+          )}
         </>
       )}
       <button type="button" className="icon-button wide-only" aria-label="Zamknij stronę" title="Zamknij (Esc)" onClick={onBack}>
@@ -772,6 +897,8 @@ export function NotePane({
             readOnly={trash}
             backButton={backButton}
             toolbarEnd={toolbarEnd}
+            typeSwitcher={typeSwitcher}
+            flushTitleRef={flushTitleRef}
             onChangeBody={handleStructuredBody}
             onOpenNote={onOpenNote}
             onToast={onToast}
@@ -784,6 +911,8 @@ export function NotePane({
             readOnly={trash}
             backButton={backButton}
             toolbarEnd={toolbarEnd}
+            typeSwitcher={typeSwitcher}
+            flushTitleRef={flushTitleRef}
             onChangeBody={handleStructuredBody}
             onToast={onToast}
           />
@@ -795,6 +924,8 @@ export function NotePane({
             readOnly={trash}
             backButton={backButton}
             toolbarEnd={toolbarEnd}
+            typeSwitcher={typeSwitcher}
+            flushTitleRef={flushTitleRef}
             onChangeBody={handleStructuredBody}
             onToast={onToast}
           />
@@ -842,7 +973,12 @@ export function NotePane({
         {toolbarEnd}
       </header>
       <div className="note-scroll" ref={setScroller}>
-        {note && <p className="note-date">{fullDate(note.editedAt)}</p>}
+        {note && (
+          <div className="note-meta-row">
+            {typeSwitcher}
+            <p className="note-date">{fullDate(note.editedAt)}</p>
+          </div>
+        )}
         {!trash && locked && (
           <div className="note-notice" role="status">
             <span>Część tej notatki może zniknąć przy edycji.</span>
@@ -854,23 +990,23 @@ export function NotePane({
         <EditorContent editor={editor} className="note-content" />
         {isStarterState && (
           <div className="page-starter" role="group" aria-label="Typ strony">
-            <button type="button" className="page-starter-pill" onClick={() => void convertPage("list")}>
+            <button type="button" className="page-starter-pill" onClick={() => void convertPage("list", false)}>
               <ChecklistIcon />
               <span>Lista</span>
             </button>
-            <button type="button" className="page-starter-pill" onClick={() => void convertPage("table")}>
+            <button type="button" className="page-starter-pill" onClick={() => void convertPage("table", false)}>
               <TableIcon />
               <span>Tabela</span>
             </button>
-            <button type="button" className="page-starter-pill" onClick={() => void convertPage("panels")}>
+            <button type="button" className="page-starter-pill" onClick={() => void convertPage("panels", false)}>
               <PanelsIcon />
               <span>Panele</span>
             </button>
-            <button type="button" className="page-starter-pill" onClick={() => void convertPage("feed")}>
+            <button type="button" className="page-starter-pill" onClick={() => void convertPage("feed", false)}>
               <FeedIcon />
               <span>Feed</span>
             </button>
-            <button type="button" className="page-starter-pill" onClick={() => void convertPage("gallery")}>
+            <button type="button" className="page-starter-pill" onClick={() => void convertPage("gallery", false)}>
               <GalleryIcon />
               <span>Galeria</span>
             </button>

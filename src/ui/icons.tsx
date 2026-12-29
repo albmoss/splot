@@ -374,6 +374,13 @@ export const FeedIcon = (p: IconProps) => (
   </Icon>
 );
 
+export const NoteIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M7 3.5h7l5 5v10a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-13a2 2 0 0 1 2-2Z" />
+    <path d="M14 3.5v5h5M8.5 12h7M8.5 15.5h4.5" />
+  </Icon>
+);
+
 export const PanelsIcon = (p: IconProps) => (
   <Icon {...p}>
     <rect x="3.5" y="4.5" width="4.5" height="15" rx="1.3" />

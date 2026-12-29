@@ -421,6 +421,14 @@ def check_wide_features(page, browser_name):
     assert heights[-1]['height'] >= 43 and heights[0]['height'] > 2 * heights[-1]['height'], heights
     assert page.locator('.folder-view .board-shortcut').is_visible()
     assert page.locator('.folder-view .folder-tools').is_visible()
+    assert page.locator('.app[data-folded] .folder-tools button[aria-label="Nowy folder"]').count() == 0, f"{browser_name}: Nowy folder should not be in folded footer"
+    treemap_box = page.locator('.app[data-folded] .folder-treemap').bounding_box()
+    add_folder_box = page.locator('.app[data-folded] .treemap-add-folder').bounding_box()
+    assert treemap_box and add_folder_box, f"{browser_name}: missing folded treemap or add-folder button"
+    assert add_folder_box['y'] >= treemap_box['y'] + treemap_box['height'] - 2, f"{browser_name}: + button not below treemap"
+    assert add_folder_box['y'] < page.locator('.app[data-folded] .folder-tools').bounding_box()['y'], f"{browser_name}: + button not above footer"
+    footer_items = page.locator('.app[data-folded] .folder-tools .folder-item').evaluate_all("els => els.map(e => e.getBoundingClientRect())")
+    assert len(footer_items) == 2 and abs(footer_items[0]['y'] - footer_items[1]['y']) < 12, f"{browser_name}: folded footer not on one row {footer_items}"
     for selector in ('.folder-view', '.list-view'):
         title = page.locator(selector + ' .large-title').first
         assert title.evaluate("el => el.scrollWidth <= el.clientWidth")
@@ -428,22 +436,31 @@ def check_wide_features(page, browser_name):
     page.click('.folder-reveal')
     page.click('.note-toolbar .more-button')
     switch = page.get_by_role("menuitemcheckbox", name="Automatycznie na dół")
+    privacy_switch = page.get_by_role("menuitemcheckbox", name="Prywatne")
     assert switch.is_checked()
     assert page.locator('#note-menu .menu-tiles button').all_inner_texts() == ["Przypnij", "Kopiuj", "Przenieś"]
     assert not page.locator('#note-menu :text("Uporządkuj teraz")').count()
     switch.click()
-    page.click('.note-toolbar .more-button')
-    page.get_by_role("menuitemcheckbox", name="Prywatne").click()
+    assert page.locator('#note-menu:popover-open').is_visible(), f"{browser_name}: #note-menu closed after toggling Automatycznie na dół"
+    assert not switch.is_checked()
+    privacy_switch.click()
+    assert page.locator('#note-menu:popover-open').is_visible(), f"{browser_name}: #note-menu closed after toggling Prywatne"
     row = page.locator('.row[aria-current="true"]')
     row.locator('[aria-label="Prywatne"]').wait_for()
+    assert privacy_switch.is_checked()
+    page.keyboard.press('Escape')
+    page.wait_for_selector('#note-menu:popover-open', state="detached", timeout=3000)
     row.click(button="right")
     page.wait_for_selector('.context-menu:popover-open .menu-switch')
     assert page.locator('.context-menu:popover-open .menu-tiles button').count() == 2
     page.click('.context-menu:popover-open [role="menuitemcheckbox"][aria-checked="true"]')
     row.locator('[aria-label="Prywatne"]').wait_for(state="detached")
-    row.click(button="right")
+    assert page.locator('.context-menu:popover-open [role="menuitemcheckbox"][aria-checked="false"]').is_visible(), f"{browser_name}: context menu closed on toggle"
     page.click('.context-menu:popover-open [role="menuitemcheckbox"][aria-checked="false"]')
     page.wait_for_selector('.row[aria-current="true"] [aria-label="Prywatne"]', timeout=5000)
+    assert page.locator('.context-menu:popover-open [role="menuitemcheckbox"][aria-checked="true"]').is_visible(), f"{browser_name}: context menu closed on 2nd toggle"
+    page.keyboard.press('Escape')
+    page.wait_for_selector('.context-menu:popover-open', state="detached", timeout=3000)
     tasks = page.locator('.note-content ul[data-type="taskList"] > li')
     tasks.last.locator('label').click()
     tasks.first.locator('label').click()
@@ -453,7 +470,7 @@ def check_wide_features(page, browser_name):
     page.click('.note-toolbar .more-button')
     page.click('#note-menu [role="menuitemcheckbox"][aria-checked="true"]', timeout=5000)
     page.wait_for_selector('.row[aria-current="true"] [aria-label="Prywatne"]', state="detached", timeout=5000)
-    page.click('.note-toolbar .more-button')
+    assert page.locator('#note-menu:popover-open').is_visible(), f"{browser_name}: #note-menu closed on Prywatne off"
     assert not switch.is_checked()
     page.get_by_role("menuitem", name="Przenieś teraz na dół").click()
     assert not tasks.first.locator('input').is_checked()
@@ -463,8 +480,55 @@ def check_wide_features(page, browser_name):
     page.click('.note-toolbar .more-button')
     assert not switch.is_checked()
     switch.click()
+    assert page.locator('#note-menu:popover-open').is_visible()
+    assert switch.is_checked()
     assert not tasks.first.locator('input').is_checked()
     assert tasks.last.locator('input').is_checked()
+    page.keyboard.press('Escape')
+
+    # Notion-like page type switching on an existing page with content
+    assert page.locator('.page-type-trigger').inner_text().strip() == "Lista"
+    page.click('.page-type-trigger')
+    page.wait_for_selector('#page-type-menu:popover-open', timeout=5000)
+    page.locator('#page-type-menu button', has_text="Tabela").click()
+    page.wait_for_selector('.note-content table', timeout=5000)
+    page.wait_for_selector('.page-type-trigger:has-text("Tabela")', timeout=5000)
+    assert "mleko" in page.locator('.note-content').inner_text()
+    page.click('.page-type-trigger')
+    page.wait_for_selector('#page-type-menu:popover-open', timeout=5000)
+    page.locator('#page-type-menu button', has_text="Panele").click()
+    page.wait_for_selector('.note-pane[data-structured="panels"]', timeout=5000)
+    page.wait_for_selector('.page-type-trigger:has-text("Panele")', timeout=5000)
+    assert "mleko" in page.locator('.note-pane').inner_text()
+    page.click('.note-toolbar .more-button')
+    page.wait_for_selector('#note-menu .menu-type-grid', timeout=5000)
+    page.locator('#note-menu .menu-type-grid button', has_text="Feed").click()
+    page.wait_for_selector('.note-pane[data-structured="feed"]', timeout=5000)
+    page.wait_for_selector('.page-type-trigger:has-text("Feed")', timeout=5000)
+    assert "mleko" in page.locator('.note-pane').inner_text()
+    page.click('.page-type-trigger')
+    page.wait_for_selector('#page-type-menu:popover-open', timeout=5000)
+    page.locator('#page-type-menu button', has_text="Galeria").click()
+    page.wait_for_selector('.note-pane[data-structured="gallery"]', timeout=5000)
+    page.wait_for_selector('.page-type-trigger:has-text("Galeria")', timeout=5000)
+    assert "mleko" in page.locator('.note-pane').inner_text()
+    page.click('.note-toolbar .more-button')
+    page.locator('#note-menu .menu-type-grid button', has_text="Notatka").click()
+    page.wait_for_selector('.note-content', timeout=5000)
+    page.wait_for_selector('.page-type-trigger:has-text("Notatka")', timeout=5000)
+    assert "mleko" in page.locator('.note-content').inner_text()
+
+    # Verify list-pane scrollbar stability (no horizontal squeeze/jump when overflow toggles)
+    search_input = page.locator('.list-header .search input')
+    width_before = page.locator('.list-header .search').bounding_box()['width']
+    search_input.fill("zzz_no_match_999")
+    page.wait_for_timeout(150)
+    width_filtered = page.locator('.list-header .search').bounding_box()['width']
+    search_input.fill("")
+    page.wait_for_timeout(150)
+    width_after = page.locator('.list-header .search').bounding_box()['width']
+    assert abs(width_before - width_filtered) <= 1 and abs(width_before - width_after) <= 1, f"{browser_name}: list-pane width shifted on scroll toggle ({width_before}, {width_filtered}, {width_after})"
+
     page.get_by_role("button", name=re.compile("^Inspiracje, tablica:")).click()
     page.wait_for_selector('.board-pane .board-add', timeout=5000)
     board_search = page.evaluate("""() => {
