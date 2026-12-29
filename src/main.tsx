@@ -5,6 +5,7 @@ import { initTrace } from "./lib/trace.ts";
 import { App } from "./ui/App.tsx";
 import "./styles.css";
 import "./styles-workspace.css";
+import "./styles-settings.css";
 
 initPwa();
 initTrace();

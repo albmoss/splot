@@ -16,7 +16,7 @@ The interface is in Polish. The demo keeps sample data in your browser.
 
 ## Agent access
 
-Create a token in **Ustawienia → Agenci AI**. Agents write directly to notes by default. For a write token, choose **Zapis notatek** to require approval for edits or for all note changes. **Do zatwierdzenia** appears only while requests are pending.
+Create a token in **Ustawienia → Agenci AI**. On desktop, new tokens start with read-only access to all non-private folder pages. Enable writing to allow edits, then choose whether the agent should ask before changing or creating notes. **Do zatwierdzenia** appears only while requests are pending.
 
 Right-click a page or open **⋯** and select **Prywatne**. After sync, no API token can read the page, including a `full` token. It stays visible on your signed-in devices.
 

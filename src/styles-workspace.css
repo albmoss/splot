@@ -147,59 +147,6 @@
   border-top: 1px solid var(--separator);
 }
 
-.app[data-sidebar] .modal-settings {
-  width: 744px;
-  height: 468px;
-  --card: light-dark(#fff, #24262c);
-}
-
-[data-sidebar] .settings-nav {
-  background: light-dark(#edf0f4, #191b20);
-}
-
-[data-sidebar] .settings-main {
-  background: light-dark(#fafafc, #131518);
-}
-
-[data-sidebar] .settings-tab .settings-tab-icon {
-  background: transparent;
-  color: inherit;
-}
-
-[data-sidebar] .settings-tab[aria-selected="true"] {
-  background: light-dark(#dceafa, #29415c);
-  color: var(--text);
-}
-
-[data-sidebar] .settings-nav-status,
-[data-sidebar] .settings-nav-usage {
-  display: none;
-}
-
-[data-sidebar] .settings-nav-logout {
-  color: var(--tool);
-}
-
-.app[data-sidebar] .modal-settings .settings-section h3 {
-  font: 600 14px/1.35 var(--font);
-  text-transform: none;
-  color: var(--tool);
-  letter-spacing: normal;
-}
-
-.app[data-sidebar] .modal-settings .settings-card {
-  background: var(--card);
-  border-radius: 12px;
-}
-
-.app[data-sidebar] .modal-settings .settings-section {
-  margin-top: 24px;
-}
-
-.app[data-sidebar] .modal-settings .settings-section:first-of-type {
-  margin-top: 12px;
-}
-
 .settings-full-summary {
   color: var(--muted);
   font: var(--text-footnote);

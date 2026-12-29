@@ -62,7 +62,7 @@ Keep what you learn about the owner's taste in the pinned inspiration titled `Gu
 
 Write directly to the owner's notes with `/notes` by default. For inspiration cards, use `POST /notes` with `kind: "inspiration"`.
 
-Use `/ideas` only when the owner wants a separate collection of suggestions. New standard tokens have this permission off by default. Existing tokens keep their settings. The owner can open the collection under **Ustawienia → Agenci AI → Otwórz pomysły**. Idea submissions bypass note approval.
+Use `/ideas` only when the owner wants a separate collection of suggestions. New standard tokens have this permission off by default. Existing tokens keep their settings. On desktop, search for **Sugestie** in **Ustawienia** to open the collection. On mobile, use **Ustawienia → Agenci AI → Otwórz pomysły**. Idea submissions bypass note approval.
 
 Allowed `category` values: `styl` (outfits and shopping), `moodboard`, `projekty`, `pokoj` (room and desk), `inne`.
 

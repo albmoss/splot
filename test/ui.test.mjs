@@ -639,8 +639,8 @@ def check_desktop_new_features(page, browser_name):
 
     page.wait_for_selector('.review-shortcut', state="detached", timeout=5000)
     open_settings(page)
-    page.click('.settings-tab:has-text("Agenci AI")')
-    page.click('button:has-text("Otwórz pomysły")')
+    page.fill('.dash-search input', 'sugestie')
+    page.click('button:has-text("Sugestie od agentów")')
     page.wait_for_selector(f'.ideas-pane .idea-card:has-text("{idea_title}")', timeout=5000)
     page.wait_for_function("() => { const img = document.querySelector('.idea-card img'); return Boolean(img && img.complete && img.naturalWidth > 0); }")
     page.click('.idea-card .idea-rate-btn[data-choice="like"]')
@@ -888,17 +888,40 @@ def run_engine(browser_name):
             const d = document.querySelector('.modal-settings');
             return { width: d.getBoundingClientRect().width, radius: getComputedStyle(d).borderRadius };
         }""")
-        assert abs(wide["width"] - 744) < 1.0 and wide["radius"] == "16px", f"{browser_name}: wide modal invalid {wide}"
-        page.click('.settings-tab:has-text("Agenci AI")')
-        page.wait_for_selector('.settings-new-token', timeout=5000)
-        page.click('.settings-new-token')
-        page.wait_for_selector('.settings-token-form .settings-input', timeout=5000)
-        form = page.locator('.settings-token-form')
-        assert form.get_by_label("Zapis notatek").input_value() == "none"
-        assert not form.get_by_label("Pomysły").is_checked()
-        form.get_by_label("Zapis notatek").select_option("all")
-        assert form.get_by_label("Zapis notatek").input_value() == "all"
-        page.click('.settings-tab:has-text("Ogólne")')
+        assert abs(wide["width"] - 492) < 1.0 and wide["radius"] == "23px", f"{browser_name}: wide modal invalid {wide}"
+        modal = page.locator('.modal-settings')
+        modal.locator('.dash-search input').fill("zdjecia")
+        slider = modal.get_by_label(re.compile("Inspiracje.*Automatycznie"))
+        checked = slider.is_checked()
+        slider.click()
+        assert slider.is_checked() != checked
+        slider.click()
+        modal.locator('.dash-search input').fill("")
+        modal.locator('button:has-text("Ogólne")').click()
+        assert modal.get_by_label(re.compile("Listy.*Przenoś")).count() == 1
+        modal.locator('[aria-label="Wstecz"]').click()
+        modal.locator('button:has-text("Agenci AI")').click()
+        modal.locator('button:has-text("Nowy token")').click()
+        form = modal.locator('form')
+        form.locator('input[placeholder="Nazwa agenta"]').fill("Test UI")
+        write = form.get_by_label(re.compile("Tworzenie, edycja"))
+        assert not write.is_checked()
+        write.click()
+        form.get_by_label("Pytaj przed zmianą notatki").click()
+        form.get_by_label("Pytaj też o nowe notatki").click()
+        form.locator('button[type="submit"]').click()
+        modal.locator('.secret').wait_for(timeout=5000)
+        modal.locator('button:has-text("Test UI")').click()
+        assert form.get_by_label("Pytaj też o nowe notatki").is_checked()
+        write.click()
+        form.locator('button[type="submit"]').click()
+        modal.locator('button:has-text("Test UI"):has-text("Tylko odczyt")').click(timeout=5000)
+        assert not write.is_checked()
+        form.locator('button:has-text("Unieważnij")').click()
+        page.click('.modal-confirm[open] button:has-text("Unieważnij")')
+        modal.locator('.dash-actions button:has-text("Nowy token")').wait_for(timeout=5000)
+        assert modal.locator('button:has-text("Test UI")').count() == 0
+        modal.locator('[aria-label="Wstecz"]').click()
         assert page.locator('.modal-settings .settings-action', has_text="Zapisuj gesty").count() == 0, f"{browser_name}: trace should start hidden"
         for _ in range(5):
             page.click('.modal-settings .modal-header h2')
