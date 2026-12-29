@@ -146,10 +146,71 @@ body{margin:0}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 #frame{padding-bottom:79px}
 @media(min-height:850px) and (min-width:900px){#stage,.center{height:760px}#stage .dock{height:720px;max-height:720px}}
-#stage .shortcuts .pair{grid-template-columns:1fr 1.65fr}
-#stage .shortcuts .seg{min-width:120px}
-#stage .shortcuts .spread>span{font-size:13px}
-#stage .shortcuts .spread>.sample{font-size:32px}
+#stage .center:has(.shortcuts){align-items:flex-start;padding-top:54px}
+#stage .shortcuts{width:492px;padding:22px;max-height:588px}
+@media(min-height:850px) and (min-width:900px){
+ #stage .center:has(.shortcuts){padding-top:106px}
+ #stage .shortcuts{max-height:630px}
+}
+#stage .shortcuts .top{margin:0 0 18px}
+#stage .compact-search{background:#ffffff0b;padding:0 9px;border-radius:11px;gap:7px;min-height:34px;width:170px;border:1px solid #ffffff08}
+#stage .compact-search:focus-within{box-shadow:0 0 0 2px var(--blue)}
+#stage .compact-search input{font-size:14px}
+#stage .compact-search svg{width:16px;height:16px}
+#stage .compact-search kbd{padding:0 6px}
+#stage .compact-search input:placeholder-shown+.erase,
+#stage .compact-search input:not(:placeholder-shown)~kbd{display:none}
+#stage .home{gap:12px}
+#stage .home strong{display:block;font-weight:600;letter-spacing:-.02em;font-size:15px}
+#stage .home small{display:block}
+#stage .sync-strip,#stage .access{display:flex;align-items:center;gap:15px}
+#stage .usage{flex:1;padding:15px 0;gap:13px;text-align:left}
+#stage .usage strong{font-size:14px}
+#stage .usage:hover strong,#stage .access .go:hover{color:var(--blue)}
+#stage .usage .meter{display:block;height:5px;margin-top:8px}
+#stage .usage .sync{width:38px;height:38px}
+#stage .home .icon{background:#ffffff10}
+#stage .home .icon:hover{background:#ffffff20}
+#stage .typography{display:grid;grid-template-columns:30% auto;align-items:center;padding:0;gap:15px}
+#stage .typography .stack{padding:14px 15px 14px 0;font-size:13px}
+#stage .type-link,#stage .preference{flex-direction:column;align-items:stretch;justify-content:space-between;text-align:left;border-radius:15px;padding:15px}
+#stage .type-link{align-self:stretch;background:#ffffff06;padding-block:12px 15px}
+#stage .type-link:hover,#stage .preference:hover{background:#ffffff10}
+#stage .type-link .sample{font-weight:550;line-height:1.16;letter-spacing:-.06em;color:#d1dfef}
+#stage .type-link svg,#stage .access .go svg:last-child{width:15px;height:15px;color:var(--soft)}
+#stage .preference{gap:16px}
+#stage .preference small{margin-top:3px}
+#stage .prints{width:40px;height:30px;position:relative;transform:rotate(5deg);margin:2px 0 0 4px;box-shadow:0 3px 6px #0002}
+#stage .prints::before{content:"";position:absolute;inset:-1px 3px 1px -3px;transform:rotate(-17deg);background:#8294ae;border-radius:6px;border:1px solid #aeb8c9}
+#stage .prints svg{position:relative;width:100%;height:100%;border-radius:6px;margin:0;border:1px solid #d5d9e8aa;background:#596489}
+#stage .mini-list{display:grid;place-items:center;width:34px;height:32px;margin-left:2px;border-radius:8px;color:#b9daff;background:#405675;box-shadow:inset 0 0 0 1px #ffffff18;transform:rotate(-5deg)}
+#stage .mini-list svg{width:21px;height:21px}
+#stage .preference .toggle{position:relative;display:block;width:36px;height:22px;border-radius:16px;background:#595b65}
+#stage .preference[aria-checked=true] .toggle{background:#2085fa}
+#stage .preference .toggle:after{width:16px;height:16px}
+#stage .preference[aria-checked=true] .toggle:after{transform:translateX(14px)}
+#stage .access{margin-top:6px;gap:12px}
+#stage .access .go{padding:18px 0;gap:11px}
+#stage .access .go:hover{background:none}
+#stage .access .go svg:first-child{width:21px;height:21px}
+#stage .access .icon{color:var(--blue);background:var(--wash);border-radius:10px}
+#stage .home .end{margin-bottom:-4px}
+#stage .home .end button{background:transparent;padding-inline:9px}
+#stage .home .end button:hover{background:#ffffff0d}
+#stage .shortcuts .result{padding-inline:6px}
+#stage .shortcuts .result .go{min-height:36px}
+@container(max-width:480px){
+ #stage .shortcuts{padding:17px}
+ #stage .compact-search{width:122px}
+ #stage .compact-search kbd{display:none}
+ #stage .typography{grid-template-columns:1fr;gap:0}
+ #stage .type-link{flex-direction:row;align-items:center;padding-block:8px}
+ #stage .typography .stack{padding:10px 15px}
+ #stage .usage .sync{display:none}
+ #stage .preference{padding:12px;gap:10px}
+ #stage .shortcuts .top{gap:7px}
+}
+
 #stage .result>.row{padding-block:0;min-height:36px}
 #stage .grow{overflow-wrap:anywhere}
 #stage .dock .tabs button{padding-inline:6px;gap:4px}
@@ -157,12 +218,6 @@ body{margin:0}
 #stage .box .row.go{padding-block:10px}
 #stage .group .inside .row{min-height:49px}
 #stage .center .win{overscroll-behavior:contain}
-#stage .shortcuts .go .grow{padding-right:7px}
-@container(max-width:460px){
- #stage .shortcuts .pair{grid-template-columns:1fr}
- #stage .shortcuts .tile{min-height:60px;flex-direction:row-reverse;align-items:center}
- #stage .shortcuts .tile .sample{display:none}
-}
 @media(max-width:440px){.proto-picker{scale:.83;transform-origin:0 50%}}
 
 .proto-picker {
@@ -298,7 +353,7 @@ const art=`<svg class="land" viewBox="0 0 400 170" aria-hidden="true">
 <path fill="#192c46" d="m0 77 34 15 34 6 30 14 55 10-65 3 19 9 82 14-50 22H0zm400 16-52 20-36 8 45 6-90 29-20 14h153z"/>
 <g fill="#101e33">${Array.from({length:42},(_,i)=>{let x=(i*17)%400,h=11+((i*37)%57),y=162-Math.abs(190-x)*.12;return (x<110||x>320)?`<path transform="translate(${x} ${y}) scale(${h/40})" d="M0-40l-5 14h2l-5 12h3L-10 0h20L5-14h3L3-26h2z"/>`:''}).join('')}<path d="M0 128l110 18 66 24H0zm400 0-78 20-53 22h131z"/></g></svg>`
 const fonts=['Domyślny','Systemowy','Verdana','Georgia'], families=['var(--font)','system-ui','Verdana, sans-serif','Georgia, serif'], sizes=['Mały','Domyślny','Duży','Bardzo duży'], spacing=['Zwarta','Domyślna','Luźna'],scopes=['Odczyt','Zapis','Pełny dostęp'],approvals=['Od razu','Pytaj przy edycji','Zawsze pytaj'],folders=['Notatki','Praca','Design','Dom','Studia']
-const defaults={font:0,size:1,space:1,slide:true,hide:true}
+const defaults={font:0,size:1,space:1,slide:true,auto:true,hide:true}
 let s={...defaults},tokens=[{name:'Asystent',scope:1,approval:1,dirs:null,board:true,feed:true,panels:true},{name:'Czytnik',scope:0,approval:0,dirs:[2],board:false,feed:true,panels:true}]
 let page='',section='',query='',draft=null,index=-1,stamp='Przed chwilą',busy=false,logged=true,previous='',timer
 const esc=t=>String(t).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
@@ -325,17 +380,18 @@ const storage=()=>'<div class="stack tight"><div class="spread"><span>Zdjęcia i
 const signout=()=>btn('logout',ic('logout')+'Wyloguj','quiet')
 const reset=()=>btn('reset',ic('undo')+'Domyślne','quiet','Przywróć domyślny wygląd tekstu')
 const typeRows=()=>row('Krój pisma',select('font',fonts),'type')+row('Rozmiar',scale(),'text')+row('Interlinia',gaps(),'line')
-const navAgents=()=>link('agents','key','Agenci AI',tokens.length+' '+(tokens.length===1?'token':tokens.length>1&&tokens.length<5?'tokeny':'tokenów'))
+const tokenCount=()=>tokens.length+' '+(tokens.length===1?'token':tokens.length>1&&tokens.length<5?'tokeny':'tokenów')
+const navAgents=()=>link('agents','key','Agenci AI',tokenCount())
 function article(mini=false){return `<div class="${mini?'preview':'paper'}"><div class="copy" style="${format()}">${mini?art:''}<div class="sub">12 lipca, 18:40</div><h2>Weekend w górach</h2><p>Na wschód słońca idziemy krótszą trasą przez las. Potem śniadanie nad jeziorem.</p>${mini?'':art+'<h2>Co zabrać</h2><p>○　Termos i kawa<br>○　Mapa szlaków<br>○　Czołówka</p>'}</div></div>`}
 function background(side,open){return '<div class="workspace" aria-hidden="true"><div class="column"><h1>Foldery</h1>Wszystkie<div class="tree">'+['Praca','Notatki','Design','Dom','Studia'].map(n=>'<div>'+n+'</div>').join('')+'</div><div class="snippet">Inspiracje</div></div><div class="column"><h1>Praca</h1><small>Przypięte</small>'+['Weekend w górach','Plan tygodnia','Linki','Zakupy','Notatki ze spotkania'].map((n,i)=>'<div class="snippet"><b>'+n+'</b><small>'+['Na wschód słońca idziemy…','2 z 4 · Sprawdzić makiety','emilkowal.ski','1 z 3 · Kawa','Projekt nowej strony'][i]+'</small></div>').join('')+'</div><div class="sheet"><div class="line muted">'+ic('back')+ic('type')+ic('list')+ic('photo')+'<span class="grow"></span>'+ic('more')+'</div>'+(current===1&&open&&!page?'':article())+'</div></div>'+(open?'<div class="veil"></div>':'')}
 function general(){return '<div class="stack">'+group('<div style="padding:17px 0">'+info()+'</div>')+group('<div style="padding:17px 0">'+storage()+'</div>'+row('Pliki','<small>186</small>'))+'<div class="end">'+signout()+'</div></div>'}
-function appearance(){return '<div class="stack"><div class="box pad copy" style="'+format()+'"><h2>Weekend w g?rach</h2><p>Idziemy kr?tsz? tras? przez las. Potem ?niadanie nad jeziorem.</p></div>'+group(typeRows())+group(slide())+'<div class="end">'+reset()+'</div></div>'}
+function appearance(){return '<div class="stack"><div class="box pad copy" style="'+format()+'"><h2>Weekend w górach</h2><p>Idziemy krótszą trasą przez las. Potem śniadanie nad jeziorem.</p></div>'+group(typeRows())+'<div class="end">'+reset()+'</div></div>'}
 function agents(){return '<div class="stack">'+group(shield())+'<div class="spread"><h2>Tokeny</h2>'+btn('new',ic('plus')+'Nowy token','solid')+'</div>'+ (tokens.length?group(tokens.map((t,i)=>btn('edit:'+i,'<span class="keyname">'+esc(t.name.charAt(0).toUpperCase())+'</span><span class="grow">'+esc(t.name)+'</span><small>'+scopes[t.scope]+'</small>'+ic('right'),'go row')).join('')):'<small>Brak aktywnych tokenów</small>')+group(link('ideas','idea','Pomysły'))+'<small>Prywatne strony są zawsze ukryte przed agentami.</small></div>'}
 function form(){
  let f=draft
  return `<div class="stack"><input maxlength="48" autocomplete="off" class="entry" aria-label="Nazwa agenta" placeholder="Nazwa agenta" value="${esc(f.name)}">
  ${seg('scope',f.scope,scopes)}
- ${f.scope===2?'<p class="note">Agent może zmieniać i usuwać foldery oraz pozosta?e strony bez zatwierdzenia.</p>':
+ ${f.scope===2?'<p class="note">Agent może zmieniać i usuwać foldery i strony bez zatwierdzenia. Prywatne strony pozostają ukryte.</p>':
  group((f.scope===1?row('Zapis',select('approval',approvals,f.approval,'Zapis notatek')):'')+row('Wszystkie foldery',toggle('all','Wszystkie foldery',{all:f.dirs===null}))+(f.dirs===null?'':folders.map((n,i)=>row(n,toggle('dir'+i,n,{['dir'+i]:f.dirs.includes(i)}),'folder')).join('')))+group([['board','Inspiracje'],['feed','Feed'],['panels','Panele']].map(([k,n])=>row(n,toggle(k,n,f))).join(''))}
  <div class="spread">${index<0?btn('back','Anuluj','quiet'):btn('revoke','Unieważnij','quiet danger')}${btn('save',index<0?'Utwórz token':'Zapisz','solid','',!f.name.trim()?'disabled':'')}</div></div>`
 }
@@ -345,12 +401,52 @@ const pages={general:['Synchronizacja',general],look:['Wygląd',appearance],agen
  revoke:['Unieważnić token?',()=>'<div class="stack"><p>'+esc(draft.name)+' straci dostęp do notatek.</p><div class="end">'+btn('back','Anuluj','quiet')+btn('delete','Unieważnij','solid red')+'</div></div>']}
 function detail(){return top(page==='form'&&index>=0?'Edytuj token':pages[page][0],true)+pages[page][1]()}
 function shortcuts(){
- return top('Ustawienia')+`<div class="stack"><div class="box pad stack">${info()}
- ${btn('general','<div class="grow">'+storage()+'</div>'+ic('right'),'go')}</div>
- <div class="pair"><button data-a="look" class="box pad tile"><div class="spread"><span class="sample" style="font-family:${families[s.font]}">Aa</span>${ic('right')}</div><div><h2>Wygląd</h2><small>${fonts[s.font]}</small></div></button>
- <div class="box pad stack tight"><div class="spread"><span>Rozmiar</span>${scale()}</div><div class="spread"><span>Odstępy</span>${gaps()}</div></div></div>
- ${group(slide()+navAgents())}</div><div class="spread tail">${signout()}${btn('look','Podgląd tekstu '+ic('right'),'quiet')}</div>`
+ return `<header class="top">
+   <h1>Ustawienia</h1>
+   <div class="find compact-search">
+     ${ic('search')}
+     <input type="text" autocomplete="off" aria-label="Szukaj w ustawieniach" placeholder="Szukaj" value="${esc(query)}">
+     ${btn('clear',ic('x'),'erase','Wyczyść wyszukiwanie')}
+     <kbd>/</kbd>
+   </div>
+   ${X()}
+ </header>
+ <div id="results">${dashboardResults()}</div>`
 }
+function dashboardResults(){
+ if(query.trim())return results()
+ const checklist=svg('M3 6l2 2 4-5M13 6h8M3 16l2 2 4-5M13 16h8')
+ const setting=(key,title,description,mark)=>btn('toggle:'+key,
+   `<span class="spread">${mark}<span class="toggle" aria-hidden="true"></span></span>
+    <span><strong>${title}</strong><small>${description}</small></span>`,
+   'box preference','','role="switch" aria-checked="'+s[key]+'"')
+ return `<div class="stack home">
+   <div class="box sync-strip">
+     ${btn('general',`<span class="sync">${ic('cloud')}</span>
+       <span class="grow"><span class="spread"><strong>${statusText()}</strong><small>2,3 z 9 GB</small></span>
+       <span class="meter"><i></i></span></span>`,'usage','Synchronizacja i miejsce')}
+     ${syncBtn()}
+   </div>
+   <div class="box typography">
+     ${btn('look',`<span class="sample" style="font-family:${families[s.font]};font-size:${[25,29,33,37][s.size]}px">Aa</span>
+      <span class="spread"><strong>Wygląd</strong>${ic('right')}</span>`,'type-link','Wygląd i podgląd tekstu')}
+     <div class="stack tight">
+       <div class="spread"><span>Rozmiar</span>${scale()}</div>
+       <div class="spread"><span>Interlinia</span>${gaps()}</div>
+     </div>
+   </div>
+   <div class="pair">
+     ${setting('auto','Listy','Ukończone na dole','<span class="mini-list">'+checklist+'</span>')}
+     ${setting('slide','Inspiracje','Automatyczny pokaz zdjęć','<span class="prints">'+art.replace('<svg ', '<svg preserveAspectRatio="xMidYMid slice" ')+'</span>')}
+   </div>
+   <div class="box access">
+     ${btn('agents',ic('key')+'<strong class="grow">Agenci AI</strong><small>'+tokenCount()+'</small>'+ic('right'),'go')}
+     ${btn('new',ic('plus'),'icon','Nowy token')}
+   </div>
+   <div class="end">${signout()}</div>
+ </div>`
+}
+
 function tabs(ids,selected){return '<div class="tabs">'+ids.map(([key,label,n])=>btn('section:'+key,ic(n)+label,'','','aria-pressed="'+(selected===key)+'"')).join('')+'</div>'}
 function studio(){
  let key=section||'look'
@@ -362,8 +458,8 @@ function accordion(){
 }
 const norm=v=>v.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replaceAll('ł','l')
 function results(){
- const list=[['wygląd tekst czcionka krój pisma',row('Krój pisma',select('font',fonts),'type')],['wygląd rozmiar tekst wielkość',row('Rozmiar tekstu',scale(),'text')],['wygląd interlinia odstępy',row('Interlinia',gaps(),'line')],['inspiracje zdjęcia pokaz',slide()],['agenci ai klucze ukrywaj hasła prywatność',shield()],['agenci ai tokeny dostęp uprawnienia',navAgents()],['dane pliki pamięć synchronizacja',link('general','cloud','Synchronizacja','2,3 z 9 GB')],['wyloguj konto',link('logout','logout','Wyloguj')]]
- if(query)list.push(['agenci nowy token dodaj utwórz',link('new','plus','Nowy token')],['wygląd przywróć domyślne',link('reset','undo','Przywróć wygląd tekstu')],...tokens.map((t,i)=>[t.name,link('edit:'+i,'key',esc(t.name))]))
+ const list=[['wygląd tekst czcionka font krój pisma',row('Krój pisma',select('font',fonts),'type')],['wygląd rozmiar tekst wielkość',row('Rozmiar tekstu',scale(),'text')],['wygląd interlinia odstępy',row('Interlinia',gaps(),'line')],['inspiracje zdjęcia zdjęć pokaz automatyczny przewijanie slajdy',row('Pokaz zdjęć w Inspiracjach',toggle('slide','Pokaz zdjęć w Inspiracjach'),'photo')],['lista listy zadania ukończone zaznaczone automatycznie kolejność na dół dole sortowanie koniec',row('Ukończone na dole listy',toggle('auto','Ukończone na dole listy'),'list')],['agenci ai agent klucze klucz ukrywaj hasła prywatność hasło',shield()],['agenci ai agent tokeny dostęp uprawnienia',navAgents()],['dane pliki pamięć synchronizacja',link('general','cloud','Synchronizacja','2,3 z 9 GB')],['wyloguj konto',link('logout','logout','Wyloguj')]]
+ if(query.trim())list.push(['wygląd podgląd tekstu notatki',link('look','type','Wygląd')],['pomysły',link('ideas','idea','Pomysły')],['agenci agent nowy token dodaj utwórz',link('new','plus','Nowy token')],['wygląd przywróć domyślne',link('reset','undo','Przywróć wygląd tekstu')],...tokens.map((t,i)=>[t.name,link('edit:'+i,'key',esc(t.name))]))
  return list.filter(([str])=>norm(query).trim().split(/\s+/).every(w=>norm(str).includes(w))).map(([,html])=>'<div class="result">'+html+'</div>').join('')||'<div class="stack tail">Brak takich ustawień'+btn('clear','Pokaż wszystkie','quiet')+'</div>'
 }
 function palette(){return '<div class="find">'+ic('search')+'<input autocomplete="off" aria-label="Szukaj w ustawieniach" placeholder="Szukaj w ustawieniach" value="'+esc(query)+'">'+X()+'</div><div id="results">'+results()+'</div>'}
@@ -445,10 +541,14 @@ stage.addEventListener('input',e=>{
  stage.querySelector('[data-a="save"]').disabled=!draft.name.trim()
  }else if(e.target.matches('.find input')){
  query=e.target.value
- stage.querySelector('#results').innerHTML=results()
+ stage.querySelector('#results').innerHTML=current===0?dashboardResults():results()
  }
 })
 document.addEventListener('keydown',e=>{
+ if(e.key==='/'&&!page&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&!e.target.matches('input,select')){
+  const input=stage.querySelector('.find input')
+  if(input){e.preventDefault();input.focus();input.select()}
+ }
  if(e.key==='Escape'){
  if(query&&!page)query=''
  else if(page==='closed')page=''
@@ -474,7 +574,7 @@ stage.addEventListener('click',e=>{
  else{let obj=page==='form'?draft:s;obj[k]=!obj[k]}
  }else if(a==='set'){(k==='scope'?draft:s)[k]=Number(val)}
  else if(a==='reset'){Object.assign(s,{font:0,space:1,size:1});msg='Przywrócono domyślny tekst'}
- else if(a==='sync'){busy=true;setTimeout(()=>{busy=false;stamp='Teraz';if(!page&&current===3)return;paint(true)},920)}
+ else if(a==='sync'){busy=true;setTimeout(()=>{busy=false;stamp='Teraz';if(page&&page!=='general'||!page&&(current===3||query||stage.querySelector('.find input:focus')))return;paint(true)},920)}
  else if(a==='edit'||a==='new'){
  previous=page;page='form';keep=false;index=a==='new'?-1:Number(k)
  draft=index===-1?{name:'',scope:1,approval:0,dirs:null,board:true,feed:true,panels:true}:structuredClone(tokens[index])
@@ -488,6 +588,7 @@ stage.addEventListener('click',e=>{
  else if(a==='clear')query=''
  else{if(a!=='revoke')previous=page;page=a;keep=false}
  paint(keep)
+ if(a==='clear')stage.querySelector('.find input').focus()
  if(a==='new')stage.querySelector('.entry').focus()
  if(msg)toast(msg)
 })
