@@ -3,6 +3,7 @@ import { mergeText } from "../../shared/merge.ts";
 import { isStructuredKind } from "../../shared/pages.ts";
 import { extractTags } from "../../shared/text.ts";
 import type { FolderRecord, NoteKind, NoteRecord } from "../../shared/types.ts";
+import type { PageHistory } from "./pageHistory.ts";
 
 export interface NoteBase {
   body: string;
@@ -98,6 +99,7 @@ export const db = new Dexie(demoEnv?.MODE === "demo" || demoEnv?.VITE_DEMO === "
   meta: EntityTable<MetaEntry, "key">;
   files: EntityTable<LocalFile, "id">;
   folders: EntityTable<LocalFolder, "id">;
+  pageHistory: EntityTable<PageHistory, "id">;
 };
 
 db.version(1).stores({
@@ -125,6 +127,8 @@ db.version(4)
         note.kind ??= "note";
       }),
   );
+
+db.version(5).stores({ pageHistory: "id" });
 
 export async function getMeta<T extends MetaEntry["value"]>(key: string, fallback: T): Promise<T> {
   return ((await db.meta.get(key))?.value as T | undefined) ?? fallback;

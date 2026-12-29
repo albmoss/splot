@@ -21,6 +21,18 @@ function Icon({ children, ...props }: IconProps) {
   );
 }
 
+export const UndoIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M8.25 4.75 3.5 9.5l4.75 4.75M4 9.5h11.25a5 5 0 0 1 0 10H11" />
+  </Icon>
+);
+
+export const RedoIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="m15.75 4.75 4.75 4.75-4.75 4.75M20 9.5H8.75a5 5 0 0 0 0 10H13" />
+  </Icon>
+);
+
 export const LockIcon = (p: IconProps) => (
   <Icon {...p}>
     <rect x="4.5" y="10" width="15" height="11" rx="3" />

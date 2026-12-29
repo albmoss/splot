@@ -6,6 +6,8 @@ A personal notebook that works offline and syncs across devices. Keep notes, che
 
 The interface is in Polish. The demo keeps sample data in your browser.
 
+Use the page type menu to switch an existing page between views. Switching back before editing restores the original content. **Cofnij** (Ctrl+Z) and **Ponów** (Ctrl+Shift+Z) also work after saving and reloading. Each browser keeps its own history of up to 32 snapshots per page. Only the current content syncs to other devices.
+
 ![Splot folders, pages and editor](docs/notes.png)
 
 <p align="center">

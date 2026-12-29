@@ -15,7 +15,8 @@ import type { NoteKind } from "../../shared/types.ts";
 import { db, mergeNote, type LocalNote } from "../lib/db.ts";
 import { hasDraft, writeDraft } from "../lib/draft.ts";
 import { fullDate } from "../lib/format.ts";
-import { change, flushDraft } from "../lib/notes.ts";
+import { change, flushDraft, stepPageHistory } from "../lib/notes.ts";
+import { matchesPage, originalView } from "../lib/pageHistory.ts";
 import { sync } from "../lib/sync.ts";
 import { addFiles, canReadImageClipboard, clipboardFiles, FileTooLargeError, noteFiles, readClipboardImages } from "../lib/files.ts";
 import { setMoveChecked, useMoveChecked, useNoteAppearance } from "../lib/prefs.ts";
@@ -44,10 +45,12 @@ import {
   PasteIcon,
   PinIcon,
   PlusIcon,
+  RedoIcon,
   RestoreIcon,
   ShareIcon,
   TableIcon,
   TrashIcon,
+  UndoIcon,
   UnpinIcon,
 } from "./icons.tsx";
 import { EmptyCreate } from "./EmptyCreate.tsx";
@@ -231,6 +234,7 @@ export function NotePane({
   const [focused, setFocused] = useState(false);
   const [liveBody, setLiveBody] = useState("");
   const [liveKind, setLiveKind] = useState<NoteKind>(note?.kind ?? "note");
+  const [convertedListId, setConvertedListId] = useState<string | null>(null);
   const [lossy, setLossy] = useState<string | null>(null);
   const tasks = useMemo(() => taskProgress(structured ? "" : liveBody), [structured, liveBody]);
   const [unlocked, setUnlocked] = useState<string | null>(null);
@@ -475,26 +479,69 @@ export function NotePane({
     if (note) setLiveKind(note.kind);
   }, [note?.id, note?.kind]);
 
+  useEffect(() => setConvertedListId(null), [noteId]);
+
   const activeType: PageTargetType = note
     ? currentPageType({ kind: structured ? note.kind : liveKind, body: structured ? note.body : liveBody })
     : "note";
   const canSwitchType = Boolean(!trash && note && note.kind !== "inspiration" && !locked);
 
+  const history = useLiveQuery(() => noteId ? db.pageHistory.get(noteId) : undefined, [noteId]);
+  const currentHistory = note && history?.id === note.id && matchesPage(history, note) ? history : null;
+  const drafting = Boolean(noteId && hasDraft(noteId));
+  const canUndo = drafting || Boolean(currentHistory && currentHistory.cursor > 0);
+  const canRedo = !drafting && Boolean(currentHistory && currentHistory.cursor + 1 < currentHistory.frames.length);
+  const historyBusy = useRef(false);
+
+  const flushPage = useCallback(async () => {
+    if (structured) {
+      flushTitleRef.current?.();
+      await pendingStructured.current;
+    } else {
+      clearTimeout(timer.current);
+      timer.current = undefined;
+      await flushDraft();
+    }
+  }, [structured]);
+
+  const stepHistory = useCallback(async (direction: -1 | 1) => {
+    if (!noteId || trash || historyBusy.current) return;
+    historyBusy.current = true;
+    try {
+      await flushPage();
+      await stepPageHistory(noteId, direction);
+    } catch {
+      onToast?.("Nie udało się przywrócić strony");
+    } finally {
+      historyBusy.current = false;
+    }
+  }, [noteId, trash, flushPage, onToast]);
+
+  useEffect(() => {
+    if (!noteId || trash) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.isComposing || event.altKey || !(event.ctrlKey || event.metaKey)) return;
+      const key = event.key.toLowerCase();
+      if (key !== "z" && key !== "y") return;
+      if (document.querySelector("dialog[open], :popover-open")) return;
+      if (event.target instanceof Element && event.target.closest("input, textarea, select, [contenteditable]:not(.ProseMirror)")) return;
+      event.preventDefault();
+      event.stopPropagation();
+      void stepHistory(key === "y" || event.shiftKey ? 1 : -1);
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [noteId, trash, stepHistory]);
+
   const convertPage = useCallback(
     async (target: PageTargetType, announce = true) => {
       if (!noteId || !note || trash || note.kind === "inspiration" || locked) return;
-      if (isStructuredKind(note.kind)) {
-        flushTitleRef.current?.();
-        await pendingStructured.current;
-      } else {
-        clearTimeout(timer.current);
-        timer.current = undefined;
-        await flushDraft();
-      }
+      await flushPage();
 
       const fresh = await db.notes.get(noteId);
       if (!fresh || fresh.deletedAt || fresh.kind !== note.kind || currentPageType(fresh) === target) return;
-      const converted = convertPageContent(fresh.kind, fresh.body, target);
+      const converted = originalView(await db.pageHistory.get(noteId), fresh, target)
+        ?? convertPageContent(fresh.kind, fresh.body, target);
       // An inline privacy tag can move inside a JSON fence, where tag extraction ignores it.
       const body = fresh.tags.includes("prywatne") ? privateBody(converted.body) : converted.body;
       if (body.length > MAX_BODY) {
@@ -502,6 +549,8 @@ export function NotePane({
         return;
       }
 
+      // Completed tasks would disappear under the feed's default unread filter.
+      setConvertedListId(fresh.kind === "list" && target === "feed" ? noteId : null);
       let stale = false;
       await change(noteId, current => {
         stale = !!current.deletedAt || current.kind !== fresh.kind || current.body !== fresh.body || hasDraft(noteId);
@@ -511,7 +560,7 @@ export function NotePane({
           tags: extractTags(body),
           editedAt: Date.now(),
         };
-      });
+      }, "convert");
       if (stale) {
         onToast?.("Treść strony się zmieniła. Spróbuj ponownie.");
         return;
@@ -531,7 +580,7 @@ export function NotePane({
 
       if (announce) onToast?.(`Zmieniono na: ${PAGE_TYPE_LABELS[target]}`);
     },
-    [noteId, note, trash, locked, editor, onToast],
+    [noteId, note, trash, locked, editor, onToast, flushPage],
   );
 
   const isStarterState = Boolean(!trash && note && note.kind === "note" && isStarterBody(liveBody));
@@ -680,6 +729,16 @@ export function NotePane({
         </>
       ) : (
         <>
+          <div className="page-history-controls glass" role="group" aria-label="Historia edycji">
+            <button type="button" className="icon-button" disabled={!canUndo} aria-label="Cofnij" title="Cofnij (Ctrl+Z)"
+              onMouseDown={event => { if (!structured) event.preventDefault(); }} onClick={() => void stepHistory(-1)}>
+              <UndoIcon />
+            </button>
+            <button type="button" className="icon-button" disabled={!canRedo} aria-label="Ponów" title="Ponów (Ctrl+Shift+Z)"
+              onMouseDown={event => { if (!structured) event.preventDefault(); }} onClick={() => void stepHistory(1)}>
+              <RedoIcon />
+            </button>
+          </div>
           {!structured && focused && (
             <button
               type="button"
@@ -885,6 +944,8 @@ export function NotePane({
       <div className="note-pane" data-structured={note.kind}>
         {note.kind === "feed" && (
           <FeedPage
+            key={note.id}
+            showAllInitially={convertedListId === note.id}
             note={note}
             readOnly={trash}
             backButton={backButton}

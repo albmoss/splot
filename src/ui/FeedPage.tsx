@@ -69,6 +69,7 @@ function parseTagsInput(raw: string): string[] {
 
 interface FeedPageProps {
   note: LocalNote;
+  showAllInitially: boolean;
   readOnly: boolean;
   backButton: ReactNode;
   toolbarEnd: ReactNode;
@@ -88,7 +89,7 @@ interface EntryDialogState {
   read: boolean;
 }
 
-export function FeedPage({ note, readOnly, backButton, toolbarEnd, typeSwitcher, flushTitleRef, onChangeBody, onOpenNote, onToast }: FeedPageProps) {
+export function FeedPage({ note, showAllInitially, readOnly, backButton, toolbarEnd, typeSwitcher, flushTitleRef, onChangeBody, onOpenNote, onToast }: FeedPageProps) {
   const wide = useMediaQuery(WIDE_QUERY);
   const data = useMemo(() => parseFeedPage(note.body), [note.body]);
   const [title, setTitle] = useState(data.title);
@@ -96,7 +97,7 @@ export function FeedPage({ note, readOnly, backButton, toolbarEnd, typeSwitcher,
   titleRef.current = title;
   const titleFocused = useRef(false);
   const titleTimer = useRef<number | undefined>(undefined);
-  const [tab, setTab] = useState<ReadTab>("unread");
+  const [tab, setTab] = useState<ReadTab>(showAllInitially ? "all" : "unread");
   const [tagFilter, setTagFilter] = useState<string | null>(null);
   const [sessionToggled, setSessionToggled] = useState<Set<string>>(() => new Set());
   const [searchOpen, setSearchOpen] = useState(false);

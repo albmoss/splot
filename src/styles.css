@@ -1859,6 +1859,85 @@ textarea {
   padding-inline: 8px;
 }
 
+.page-history-controls {
+  display: flex;
+  flex: none;
+  align-items: center;
+  border-radius: 999px;
+}
+
+.page-history-controls .icon-button {
+  color: var(--tool);
+}
+
+.page-history-controls .icon-button:disabled {
+  opacity: .36;
+  cursor: default;
+  background: transparent;
+}
+
+.page-history-controls .icon-button svg {
+  inline-size: 20px;
+  block-size: 20px;
+}
+
+[data-layout="wide"] .page-history-controls {
+  margin-inline-end: 8px;
+}
+
+[data-layout="narrow"] .page-history-controls .icon-button {
+  inline-size: 40px;
+}
+
+/* Fit actions to the actual page width, including when both sidebars are open. */
+.note-pane[data-structured] {
+  container: editor-page / inline-size;
+}
+
+@container editor-page (width < 660px) {
+  [data-layout="wide"] .note-pane .page-toolbar {
+    flex-wrap: wrap;
+    padding-block: 8px;
+  }
+
+  [data-layout="wide"] .page-toolbar .page-toolbar-left {
+    display: contents;
+  }
+
+  [data-layout="wide"] .page-toolbar-left > :is(.page-segmented, .page-icon-toggle) {
+    order: 1;
+    flex: 1 0 42%;
+  }
+
+  [data-layout="wide"] .page-toolbar-left > .page-segmented {
+    flex-basis: calc(100% - 6px);
+  }
+
+  [data-layout="wide"] .page-toolbar-left :is(.page-segmented-btn, .page-icon-toggle-btn) {
+    flex: 1;
+    justify-content: center;
+  }
+
+  [data-layout="wide"] .page-toolbar:has(.page-search-inline) .page-tool-btn {
+    display: none;
+  }
+}
+
+@container editor-page (width < 365px) {
+  [data-layout="narrow"] .note-pane .note-toolbar.page-toolbar {
+    padding-inline: 8px;
+    column-gap: 3px;
+  }
+
+  [data-layout="narrow"] .page-toolbar .page-toolbar-left .page-tool-btn {
+    inline-size: 38px;
+  }
+
+  [data-layout="narrow"] .page-toolbar .toolbar-actions {
+    gap: 4px;
+  }
+}
+
 [data-layout="wide"] .note-toolbar > .toolbar-actions > .icon-button:not(.danger) {
   --toolbar-glyph-size: 28px;
   color: var(--tool);

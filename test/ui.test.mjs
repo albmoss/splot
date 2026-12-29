@@ -497,6 +497,39 @@ def check_wide_features(page, browser_name):
 
     # Notion-like page type switching on an existing page with content
     assert page.locator('.page-type-trigger').inner_text().strip() == "Lista"
+    undo = page.get_by_role("button", name="Cofnij", exact=True)
+    redo = page.get_by_role("button", name="Ponów", exact=True)
+    def checklist():
+        return tasks.evaluate_all("items => items.map(el => [el.querySelector('div').textContent, el.querySelector('input').checked])")
+    original = checklist()
+    page.click('.page-type-trigger')
+    page.locator('#page-type-menu button', has_text="Feed").click()
+    page.wait_for_selector('.note-pane[data-structured="feed"]', timeout=5000)
+    assert page.locator('.feed-circle-check').count() == len(original)
+    page.locator('.feed-circle-check').first.click()
+    page.wait_for_function("() => [...document.querySelectorAll('.feed-circle-check')].every(e => e.ariaChecked === 'true')", timeout=5000)
+    undo.click()
+    page.wait_for_selector('.feed-circle-check[aria-checked="false"]', timeout=5000)
+    page.click('.page-type-trigger')
+    page.locator('#page-type-menu button', has_text="Lista").click()
+    page.wait_for_selector('.page-type-trigger:has-text("Lista")', timeout=5000)
+    assert checklist() == original
+    page.keyboard.press("Control+z")
+    page.wait_for_selector('.note-pane[data-structured="feed"]', timeout=5000)
+    redo.click()
+    page.wait_for_selector('.page-type-trigger:has-text("Lista")', timeout=5000)
+    assert checklist() == original
+    page.locator('.note-content .ProseMirror').focus()
+    page.keyboard.press('Control+Home')
+    page.keyboard.insert_text("ABC ")
+    page.wait_for_timeout(650)
+    page.keyboard.press("Control+z")
+    page.locator('.note-content .ProseMirror').get_by_text('ABC ', exact=False).first.wait_for(state='detached', timeout=5000)
+    page.keyboard.press("Control+Shift+z")
+    page.wait_for_selector('.note-content .ProseMirror:has-text("ABC")', timeout=5000)
+    undo.click()
+    page.wait_for_selector('.note-content .ProseMirror:has-text("ABC")', state="detached", timeout=5000)
+    assert checklist() == original
     page.click('.page-type-trigger')
     page.wait_for_selector('#page-type-menu:popover-open', timeout=5000)
     page.locator('#page-type-menu button', has_text="Tabela").click()
@@ -536,6 +569,11 @@ def check_wide_features(page, browser_name):
     page.wait_for_selector('.note-pane[data-structured="feed"]', timeout=5000)
     row.locator('[aria-label="Prywatne"]').wait_for(timeout=5000)
     assert "mleko" in page.locator('.note-pane').inner_text()
+    undo.click()
+    page.wait_for_selector('.note-content .ProseMirror:has-text("#prywatne zakupy")', timeout=5000)
+    redo.click()
+    page.wait_for_selector('.note-pane[data-structured="feed"]', timeout=5000)
+    row.locator('[aria-label="Prywatne"]').wait_for(timeout=5000)
 
     # Verify list-pane scrollbar stability (no horizontal squeeze/jump when overflow toggles)
     search_input = page.locator('.list-header .search input')

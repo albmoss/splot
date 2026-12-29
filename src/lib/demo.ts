@@ -1051,7 +1051,8 @@ export async function ensureDemoSeeded(): Promise<{ proposals: number; ideas: nu
       createdAt: now - hour,
     }));
 
-    await db.transaction("rw", db.notes, db.folders, db.files, db.meta, async () => {
+    await db.transaction("rw", db.notes, db.folders, db.files, db.meta, db.pageHistory, async () => {
+      await db.pageHistory.clear();
       await db.notes.clear();
       await db.folders.clear();
       await db.files.clear();
@@ -1102,7 +1103,8 @@ export async function resetDemo(): Promise<void> {
   for (const key of Object.keys(localStorage)) {
     if (key.startsWith("notatki.draft")) localStorage.removeItem(key);
   }
-  await db.transaction("rw", db.notes, db.folders, db.files, db.meta, async () => {
+  await db.transaction("rw", db.notes, db.folders, db.files, db.meta, db.pageHistory, async () => {
+    await db.pageHistory.clear();
     await db.notes.clear();
     await db.folders.clear();
     await db.files.clear();
@@ -1218,6 +1220,7 @@ export const demoApi = {
     const local = await db.notes.get(id);
     if (!local || local.deletedAt === null) throw new Error("not_in_trash");
     await db.notes.delete(id);
+    await db.pageHistory.delete(id);
     const state = readState();
     state.versions = state.versions.filter((v) => v.noteId !== id);
     state.rev += 1;
@@ -1227,7 +1230,10 @@ export const demoApi = {
   async emptyTrash(): Promise<{ purged: number }> {
     const trashed = await db.notes.filter((n) => n.deletedAt !== null).toArray();
     const ids = trashed.map((n) => n.id);
-    if (ids.length) await db.notes.bulkDelete(ids);
+    if (ids.length) {
+      await db.notes.bulkDelete(ids);
+      await db.pageHistory.bulkDelete(ids);
+    }
     const idSet = new Set(ids);
     const state = readState();
     state.versions = state.versions.filter((v) => !idSet.has(v.noteId));

@@ -181,7 +181,7 @@ class SyncEngine {
     const applied = new Set(res.applied);
     let followUp = false;
 
-    await db.transaction("rw", db.notes, db.folders, db.meta, async () => {
+    await db.transaction("rw", db.notes, db.folders, db.meta, db.pageHistory, async () => {
       for (const remote of res.folders) {
         const local = await db.folders.get(remote.id);
         if (local?.dirty === 1 && local.updatedAt !== foldersPushedAt.get(remote.id)) {
@@ -217,7 +217,10 @@ class SyncEngine {
           await db.notes.put(fromServer(remote));
         }
       }
-      if (res.purged.length) await db.notes.bulkDelete(res.purged);
+      if (res.purged.length) {
+        await db.notes.bulkDelete(res.purged);
+        await db.pageHistory.bulkDelete(res.purged);
+      }
       await setMeta("lastRev", res.rev);
     });
     if (followUp) this.schedule(1_000);
