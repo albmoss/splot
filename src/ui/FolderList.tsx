@@ -25,6 +25,7 @@ export interface FolderItem {
 export type DropTarget = { kind: "board" } | { kind: "folder"; id: string | null };
 
 interface FolderListProps {
+  folded: boolean;
   onFold?: () => void;
   wide: boolean;
   sidebar: boolean;
@@ -93,7 +94,7 @@ function FolderRow({
 }
 
 export function FolderList(props: FolderListProps) {
-  const { folders, scope, wide, sidebar, onDropFiles } = props;
+  const { folders, scope, wide, sidebar, folded, onDropFiles } = props;
   const [editing, setEditing] = useState(false);
   const [tagsOpen, setTagsOpen] = useState(false);
   const [menu, setMenu] = useState<MenuState | null>(null);
@@ -179,7 +180,14 @@ export function FolderList(props: FolderListProps) {
             <h1 className="large-title">Foldery</h1>
             <div className="toolbar-actions">
               {props.onFold && (
-                <button type="button" className="icon-button folder-fold" aria-label="Zwiń foldery" aria-expanded="true" title="Zwiń foldery" onClick={props.onFold}>
+                <button
+                  type="button"
+                  className={folded ? "icon-button folder-reveal" : "icon-button folder-fold"}
+                  aria-label={folded ? "Rozwiń foldery" : "Zwiń foldery"}
+                  aria-expanded={!folded}
+                  title={folded ? "Rozwiń foldery" : "Zwiń foldery"}
+                  onClick={props.onFold}
+                >
                   <ChevronIcon />
                 </button>
               )}
@@ -200,9 +208,11 @@ export function FolderList(props: FolderListProps) {
                     Edytuj
                   </button>
                 ))}
-              <button type="button" className="icon-button glass" aria-label="Nowy folder" title="Nowy folder" onClick={props.onCreate}>
-                <FolderPlusIcon />
-              </button>
+              {!folded && (
+                <button type="button" className="icon-button glass" aria-label="Nowy folder" title="Nowy folder" onClick={props.onCreate}>
+                  <FolderPlusIcon />
+                </button>
+              )}
               {!sidebar && (
                 <button type="button" className="icon-button glass" aria-label="Ustawienia" title="Ustawienia" onClick={props.onSettings}>
                   <SettingsIcon />
@@ -226,7 +236,7 @@ export function FolderList(props: FolderListProps) {
                 <span className="all-folders-count">{props.allCount}</span>
               </button>
             )}
-            <FolderTreemap folders={treemapFolders} editing={isEditing} sidebar={sidebar} />
+            <FolderTreemap folders={treemapFolders} editing={isEditing} sidebar={sidebar} folded={folded} />
           </section>
 
           {!sidebar && (
@@ -307,7 +317,14 @@ export function FolderList(props: FolderListProps) {
                   <SettingsIcon />
                 </button>
               </li>
-              {props.onResetDemo && <FolderRow icon={<SyncIcon />} name="Resetuj demo" tone="trash" current={false} onClick={props.onResetDemo} />}
+              {folded && (
+                <li className="folder-item">
+                  <button type="button" className="icon-button" aria-label="Nowy folder" title="Nowy folder" onClick={props.onCreate}>
+                    <FolderPlusIcon />
+                  </button>
+                </li>
+              )}
+              {props.onResetDemo && !folded && <FolderRow icon={<SyncIcon />} name="Resetuj demo" tone="trash" current={false} onClick={props.onResetDemo} />}
             </ul>
           </footer>
         )}

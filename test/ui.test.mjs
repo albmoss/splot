@@ -403,6 +403,12 @@ def check_wide_features(page, browser_name):
     assert items == [{"text": "mleko", "checked": False}, {"text": "chleb", "checked": True}], f"{browser_name}: unexpected list order {items}"
     assert page.locator('.row[aria-current="true"] .tile-progress > span').evaluate("e => e.style.width") == "50%"
 
+    assert page.locator('.folder-view .board-shortcut').is_visible()
+    assert page.locator('.folder-view .folder-tools').is_visible()
+    for selector in ('.folder-view', '.list-view'):
+        title = page.locator(selector + ' .large-title').first
+        assert title.evaluate("el => el.scrollWidth <= el.clientWidth")
+    assert abs(page.locator('.folder-view .large-title').bounding_box()['y'] - page.locator('.list-view .large-title').bounding_box()['y']) < 1
     page.click('.folder-reveal')
     page.click('.note-toolbar .more-button')
     switch = page.get_by_role("menuitemcheckbox", name="Przenieś na koniec")

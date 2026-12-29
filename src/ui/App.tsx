@@ -23,7 +23,6 @@ import { FolderNameDialog, MoveDialog } from "./FolderDialogs.tsx";
 import { FolderList, type DropTarget, type FolderItem } from "./FolderList.tsx";
 import { HistoryDialog } from "./HistoryDialog.tsx";
 import { IdeasView } from "./IdeasView.tsx";
-import { ChevronIcon, FolderIcon, SettingsIcon } from "./icons.tsx";
 import { Login } from "./Login.tsx";
 import { ConfirmDialog } from "./Modal.tsx";
 import { nextListCommit, transitionActive, viewTransition } from "./motion.ts";
@@ -202,14 +201,6 @@ function Workspace() {
     if (listScope.kind === "trash") return list.sort((a, b) => (b.deletedAt ?? 0) - (a.deletedAt ?? 0));
     return orderPages(list, order);
   }, [all, listScope, liveIds, searching, query, order]);
-  const shortcuts = useMemo(() => {
-    const folders = [{ id: null, name: "Notatki", count: counts.byFolder.get(null) ?? 0 }, ...folderItems];
-    folders.sort((a, b) => b.count - a.count);
-    const top = folders.slice(0, 7);
-    const current = scope.kind === "folder" && folders.find((folder) => folder.id === scope.id);
-    if (current && !top.includes(current)) top[top.length - 1] = current;
-    return top;
-  }, [folderItems, counts, scope]);
   const [emptyOpen, setEmptyOpen] = useState(false);
   const tiles = !showFolders && !fullPaneMode && !trashMode;
   const previews = useMemo(() => tiles
@@ -847,7 +838,8 @@ function Workspace() {
   const renaming = nameDialog?.kind === "rename" ? folders.find((f) => f.id === nameDialog.id) : undefined;
   const folderList = (inSidebar: boolean) => (
     <FolderList
-      onFold={canFold && inSidebar ? () => setFoldersOpen(false) : undefined}
+      folded={folded && inSidebar}
+      onFold={canFold && inSidebar ? () => setFoldersOpen(folded) : undefined}
       wide={wide}
       sidebar={inSidebar}
       scope={inSidebar ? scope : null}
@@ -882,29 +874,6 @@ function Workspace() {
       <div className="stack" ref={stack}>
         {sidebar && (
           <aside className="stack-view folder-view">
-            {folded && (
-              <div className="folder-rail">
-                <button type="button" className="folder-reveal" aria-expanded="false" title="Rozwiń foldery" onClick={() => setFoldersOpen(true)}>
-                  <FolderIcon />
-                  Foldery
-                  <ChevronIcon />
-                </button>
-                <nav className="folder-shortcuts" aria-label="Skróty folderów">
-                  {shortcuts.map(({ id, name, count }) => (
-                    <button type="button" className="folder-quick" key={id ?? "default"} aria-label={name} title={name}
-                      style={{ flexGrow: Math.sqrt(count + 1) }}
-                      aria-current={scope.kind === "folder" && scope.id === id ? "true" : undefined}
-                      onClick={() => openScope({ kind: "folder", id })}>
-                      <span className="treemap-count">{count}</span>
-                      <span className="treemap-name">{name}</span>
-                    </button>
-                  ))}
-                </nav>
-                <button type="button" className="icon-button" aria-label="Ustawienia" title="Ustawienia" onClick={() => setSettingsOpen(true)}>
-                  <SettingsIcon />
-                </button>
-              </div>
-            )}
             {folderList(true)}
           </aside>
         )}

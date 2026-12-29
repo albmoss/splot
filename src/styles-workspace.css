@@ -292,7 +292,7 @@
   text-align: start;
 }
 
-[data-layout] :is(.treemap-tile, .folder-quick) {
+[data-layout] .treemap-tile {
   position: relative;
   isolation: isolate;
   overflow: hidden;
@@ -304,12 +304,12 @@
   --folder-face: light-dark(#e8e7ec, #2c2b31);
 }
 
-[data-layout] :is(.treemap-tile, .folder-quick) {
+[data-layout] .treemap-tile {
   background: var(--folder-face);
   box-shadow: inset 0 0 0 1px light-dark(#00000010, #ffffff12);
 }
 
-[data-layout] :is(.treemap-tile, .folder-quick)[aria-current] {
+[data-layout] .treemap-tile[aria-current] {
   --folder-face: var(--folder-selection, light-dark(#dceafb, #284260));
 }
 
@@ -318,12 +318,12 @@
   outline: 2px solid var(--accent);
 }
 
-.treemap-tile:not([data-compact]) .treemap-count, .folder-quick .treemap-count {
+.treemap-tile:not([data-compact]) .treemap-count {
   margin-top: 6px;
 }
 
 @media (hover: hover) and (pointer: fine) {
-  [data-layout] :is(.folder-quick, .treemap-tile):not([aria-current]):hover {
+  [data-layout] .treemap-tile:not([aria-current]):hover {
     --folder-face: light-dark(#d7dde6, #373b43);
   }
 }
@@ -735,51 +735,6 @@
   height: 100%;
 }
 
-.folder-shortcuts {
-  display: flex;
-  flex-direction: column;
-  flex: 1;
-  width: 100%;
-  gap: 6px;
-  margin: 8px 0 14px;
-  overflow: auto;
-  scrollbar-width: none;
-}
-
-.folder-quick {
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  align-items: flex-start;
-  width: 100%;
-  flex: 0 0 62px;
-  max-height: 214px;
-  padding: 9px 8px;
-  border-radius: 12px;
-  font: var(--text-footnote);
-  font-weight: 600;
-  color: var(--tool);
-}
-
-.folder-quick .treemap-count {
-  position: static;
-  align-self: flex-end;
-  color: var(--muted);
-}
-
-.folder-quick .treemap-name {
-  display: block;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  max-width: 100%;
-  font-size: 12px;
-  text-align: left;
-}
-
-.folder-quick[aria-current] {
-  color: var(--text);
-}
-
 .page-journal .card .row {
   position: relative;
   display: flex;
@@ -1020,7 +975,7 @@
 }
 
 .app[data-sidebar][data-folded] .stack {
-  grid-template-columns: 108px clamp(280px, 28vw, 370px) minmax(0, 1fr);
+  grid-template-columns: 136px clamp(280px, 28vw, 370px) minmax(0, 1fr);
 }
 
 @media (prefers-reduced-motion: no-preference) {
@@ -1030,53 +985,50 @@
 }
 
 .app[data-sidebar][data-folded][data-expanded] .stack {
-  grid-template-columns: 108px minmax(0, 1fr);
+  grid-template-columns: 136px minmax(0, 1fr);
 }
 
-[data-folded] .folder-pane {
+[data-folded] .folder-pane .list-toolbar {
+  padding-inline: 3px 0;
+  margin-inline-end: -6px;
+}
+
+[data-folded] .folder-pane .folder-reveal {
+  color: var(--tool);
+}
+
+[data-folded] .folder-pane .treemap-tile {
+  padding-inline: 9px;
+}
+
+[data-folded] .folder-pane .treemap-name {
+  font-size: 13px;
+}
+
+[data-folded] .folder-pane .group.spaces-group {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+[data-folded] .folder-pane :is(.all-folders-pill, .tag-toggle) {
+  padding-inline: 4px;
+  font-size: 13px;
+  gap: 5px;
+}
+
+[data-folded] .all-folders-pill svg {
   display: none;
 }
 
-.folder-rail {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: space-between;
-  height: 100%;
-  width: 108px;
-  padding: 10px 6px 12px;
+[data-folded] .folder-tools .folder-card {
+  justify-content: space-around;
 }
 
-.folder-rail .icon-button {
-  color: var(--tool);
+[data-folded] .folder-tools .folder-item:first-child {
+  flex-basis: 100%;
 }
 
-.folder-reveal {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 4px;
-  width: 100%;
-  padding: 9px 6px;
-  border-radius: 12px;
-  background: transparent;
-  color: var(--tool);
-  font: var(--text-caption);
-  font-weight: 600;
-}
-
-.folder-reveal svg:first-child {
-  width: 17px;
-  height: 17px;
-}
-
-.folder-reveal:hover {
-  background: light-dark(#dceafa, #284260);
-}
-
-.folder-reveal svg:last-child {
-  width: 15px;
-  height: 15px;
+[data-folded] .folder-tools .folder-item:nth-child(3) {
+  flex-basis: auto;
 }
 
 .folder-fold svg {
