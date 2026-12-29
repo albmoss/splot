@@ -145,10 +145,10 @@ body{margin:0}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 #frame{padding-bottom:79px}
 @media(min-height:850px) and (min-width:900px){#stage,.center{height:760px}#stage .dock{height:720px;max-height:720px}}
-#stage .center:has(.shortcuts){align-items:flex-start;padding-top:78px}
+#stage .center:has(.shortcuts){align-items:flex-start;padding-top:99px}
 #stage .shortcuts{width:492px;padding:22px;max-height:565px}
 @media(min-height:850px) and (min-width:900px){
- #stage .center:has(.shortcuts){padding-top:130px}
+ #stage .center:has(.shortcuts){padding-top:151px}
  #stage .shortcuts{max-height:630px}
 }
 #stage .shortcuts .top{margin:0 0 18px}
@@ -176,8 +176,12 @@ body{margin:0}
 #stage .type-link{align-self:stretch;background:#ffffff06;padding-block:12px 15px}
 #stage .type-link:hover{background:#ffffff10}
 #stage .type-link .sample{font-weight:550;line-height:1.16;letter-spacing:-.06em;color:#d1dfef}
-#stage .type-link svg,#stage .access .go svg:last-child{width:15px;height:15px;color:var(--soft)}
-#stage .home .row{min-height:48px}
+#stage .type-link svg{width:15px;height:15px;color:var(--soft)}
+#stage .home .row{min-height:54px}
+#stage .navigation .go{font-size:15px;font-weight:600;letter-spacing:-.02em}
+#stage .navigation .go svg:last-child{width:15px;height:15px}
+#stage .behavior{display:grid;gap:3px;font-weight:600}
+#stage .row:has(.behavior){flex-wrap:nowrap;padding-block:15px}
 #stage .home .row svg,#stage .access .go svg:first-child{width:19px;height:19px;color:var(--soft)}
 #stage .agent .grow{display:grid;gap:2px}
 #stage .agent .grow small{color:var(--soft)}
@@ -206,7 +210,7 @@ body{margin:0}
 #stage .permissions small.line{gap:7px;margin-left:4px}
 #stage .permissions small.line svg{width:15px;height:15px}
 
-#stage .access{margin-top:2px;gap:12px}
+#stage .access{gap:12px}
 #stage .access .go{padding:18px 0;gap:11px}
 #stage .access .go:hover{background:none}
 #stage .access .icon{color:var(--blue);background:var(--wash);border-radius:10px}
@@ -216,6 +220,7 @@ body{margin:0}
 #stage .shortcuts .result{padding-inline:6px}
 #stage .shortcuts .result .go{min-height:36px}
 @container(max-width:480px){
+ #stage .center:has(.shortcuts){padding-top:45px}
  #stage .shortcuts{padding:17px}
  #stage .compact-search{width:122px}
  #stage .compact-search kbd{display:none}
@@ -392,8 +397,13 @@ const seg=(key,v,names,displays=names)=>'<div class="seg">'+names.map((n,i)=>btn
 const scale=()=>seg('size',s.size,sizes,[12,15,18,21].map(x=>'<b style="font-size:'+x+'px;font-weight:550">A</b>'))
 const gaps=()=>seg('space',s.space,spacing,[4,6,8].map(x=>svg('M4 '+(12-x)+'h16M4 12h16M4 '+(12+x)+'h16')))
 const format=()=>`font-family:${families[s.font]};font-size:${[13,15,17,19][s.size]}px;line-height:${[1.32,1.58,1.85][s.space]}`
-const slide=()=>row('Automatycznie zmieniaj zdjęcia w Inspiracjach',toggle('slide','Automatycznie zmieniaj zdjęcia w Inspiracjach'),'grid')
-const tasks=()=>row('Ukończone zadania na dole listy',toggle('auto','Ukończone zadania na dole listy'),'list')
+const behavior=(key,icon,title,description)=>row(
+ '<span class="behavior">'+title+'<small>'+description+'</small></span>',
+ toggle(key,title+' – '+description),icon)
+const slide=()=>behavior('slide','grid','Inspiracje','Automatycznie przełączaj zdjęcia na kartach')
+const tasks=()=>behavior('auto','list','Listy','Przenoś ukończone zadania na dół')
+const general=()=>group(tasks()+slide())
+const generalLink=()=>link('general','settings','Ogólne','Listy i Inspiracje')
 const shield=()=>row('Ukrywaj hasła i klucze',toggle('hide','Ukrywaj hasła i klucze'),'shield')
 const syncBtn=()=>btn('sync',ic('refresh'),'icon '+(busy?'busy':''),'Synchronizuj teraz',busy?'disabled':'')
 const statusText=()=>busy?'Synchronizuję…':'Zsynchronizowano'
@@ -406,7 +416,7 @@ const tokenCount=()=>tokens.length+' '+(tokens.length===1?'token':tokens.length>
 const navAgents=()=>link('agents','key','Agenci AI',tokenCount())
 function article(mini=false){return `<div class="${mini?'preview':'paper'}"><div class="copy" style="${format()}">${mini?art:''}<div class="sub">12 lipca, 18:40</div><h2>Weekend w górach</h2><p>Na wschód słońca idziemy krótszą trasą przez las. Potem śniadanie nad jeziorem.</p>${mini?'':art+'<h2>Co zabrać</h2><p>○　Termos i kawa<br>○　Mapa szlaków<br>○　Czołówka</p>'}</div></div>`}
 function background(side,open){return '<div class="workspace" aria-hidden="true"><div class="column"><h1>Foldery</h1>Wszystkie<div class="tree">'+['Praca','Notatki','Design','Dom','Studia'].map(n=>'<div>'+n+'</div>').join('')+'</div><div class="snippet">Inspiracje</div></div><div class="column"><h1>Praca</h1><small>Przypięte</small>'+['Weekend w górach','Plan tygodnia','Linki','Zakupy','Notatki ze spotkania'].map((n,i)=>'<div class="snippet"><b>'+n+'</b><small>'+['Na wschód słońca idziemy…','2 z 4 · Sprawdzić makiety','emilkowal.ski','1 z 3 · Kawa','Projekt nowej strony'][i]+'</small></div>').join('')+'</div><div class="sheet"><div class="line muted">'+ic('back')+ic('type')+ic('list')+ic('photo')+'<span class="grow"></span>'+ic('more')+'</div>'+(current===1&&open&&!page?'':article())+'</div></div>'+(open?'<div class="veil"></div>':'')}
-function general(){return '<div class="stack">'+group('<div style="padding:17px 0">'+info()+'</div>')+group('<div style="padding:17px 0">'+storage()+'</div>'+row('Pliki','<small>186</small>'))+'<div class="end">'+signout()+'</div></div>'}
+function syncSettings(){return '<div class="stack">'+group('<div style="padding:17px 0">'+info()+'</div>')+group('<div style="padding:17px 0">'+storage()+'</div>'+row('Pliki','<small>186</small>'))+'<div class="end">'+signout()+'</div></div>'}
 function appearance(){return '<div class="stack"><div class="box pad copy" style="'+format()+'"><h2>Weekend w górach</h2><p>Idziemy krótszą trasą przez las. Potem śniadanie nad jeziorem.</p></div>'+group(typeRows())+'<div class="end">'+reset()+'</div></div>'}
 function folderNames(t){
  if(t.dirs===null)return 'Wszystkie'
@@ -470,7 +480,7 @@ function form(){
  </div>`
 }
 
-const pages={general:['Synchronizacja',general],look:['Wygląd',appearance],agents:['Agenci AI',agents],form:['Nowy token',form],
+const pages={general:['Ogólne',general],storage:['Synchronizacja',syncSettings],look:['Wygląd',appearance],agents:['Agenci AI',agents],form:['Nowy token',form],
  logout:['Wylogować się?',()=>'<div class="end">'+btn('back','Anuluj','quiet')+btn('exit','Wyloguj','solid red')+'</div>'],
  revoke:['Unieważnić token?',()=>'<div class="stack"><p>'+esc(draft.name)+' straci dostęp do notatek.</p><div class="end">'+btn('back','Anuluj','quiet')+btn('delete','Unieważnij','solid red')+'</div></div>']}
 function detail(){return top(page==='form'&&index>=0?'Edytuj token':pages[page][0],true)+pages[page][1]()}
@@ -491,7 +501,7 @@ function dashboardResults(){
  if(query.trim())return results()
  return `<div class="stack home">
    <div class="box sync-strip">
-     ${btn('general',`<span class="sync">${ic('cloud')}</span>
+     ${btn('storage',`<span class="sync">${ic('cloud')}</span>
        <span class="grow"><span class="spread"><strong>${statusText()}</strong><small>2,3 z 9 GB</small></span>
        <span class="meter"><i></i></span></span>`,'usage','Synchronizacja i miejsce')}
      ${syncBtn()}
@@ -504,34 +514,40 @@ function dashboardResults(){
        <div class="spread"><span>Interlinia</span>${gaps()}</div>
      </div>
    </div>
-   ${group(tasks()+slide())}
-   <div class="box access">
-     ${btn('agents',ic('key')+'<strong class="grow">Agenci AI</strong><small>'+tokenCount()+'</small>'+ic('right'),'go')}
+   <div class="box navigation">
+    ${generalLink()}
+    <div class="access under">
+      ${btn('agents',ic('key')+'<strong class="grow">Agenci AI</strong><small>'+tokenCount()+'</small>'+ic('right'),'go')}
      ${btn('new',ic('plus'),'icon','Nowy token')}
+    </div>
    </div>
    <div class="end">${signout()}</div>
  </div>`
 }
 
 function tabs(ids,selected){return '<div class="tabs">'+ids.map(([key,label,n])=>btn('section:'+key,ic(n)+label,'','','aria-pressed="'+(selected===key)+'"')).join('')+'</div>'}
+function tabBody(key){
+ if(key==='general')return '<div class="stack">'+general()+syncSettings()+'</div>'
+ return pages[key][1]()
+}
 function studio(){
  let key=section||'look'
- return top('Ustawienia')+'<div class="stack">'+tabs([['look','Wygląd','type'],['general','Dane','cloud'],['agents','Agenci AI','key']],key)+(key==='look'?`<div class="split">${article(true)}<div class="stack"><div class="spread">${label('Krój pisma')}${reset()}</div><div class="samples">${fonts.map((n,i)=>btn('set:font:'+i,'<b style="font-family:'+families[i]+'">Aa</b><small>'+n+'</small>','','','aria-pressed="'+(i===s.font)+'"')).join('')}</div>${row('Rozmiar',scale())+row('Interlinia',gaps())+slide()}</div></div>`:pages[key][1]())+'</div>'
+ return top('Ustawienia')+'<div class="stack">'+tabs([['look','Wygląd','type'],['general','Ogólne','settings'],['agents','Agenci AI','key']],key)+(key==='look'?`<div class="split">${article(true)}<div class="stack"><div class="spread">${label('Krój pisma')}${reset()}</div><div class="samples">${fonts.map((n,i)=>btn('set:font:'+i,'<b style="font-family:'+families[i]+'">Aa</b><small>'+n+'</small>','','','aria-pressed="'+(i===s.font)+'"')).join('')}</div>${row('Rozmiar',scale())+row('Interlinia',gaps())}</div></div>`:tabBody(key))+'</div>'
 }
 function accordion(){
- const groups=[['look','type','Tekst notatki',fonts[s.font],'#a4c7ff',()=>typeRows()+'<div class="end">'+reset()+'</div>'],['photos','grid','Inspiracje',s.slide?'Zmiana zdjęć':'Stałe zdjęcie','#e6bb98',slide],['general','cloud','Synchronizacja','2,3 z 9 GB','#8bd6bf',()=>'<div class="stack">'+info()+storage()+'</div>'],['agents','key','Agenci AI',tokens.length,'#c8b7ef',agents]]
+ const groups=[['look','type','Tekst notatki',fonts[s.font],'#a4c7ff',()=>typeRows()+'<div class="end">'+reset()+'</div>'],['general','settings','Ogólne','Listy i Inspiracje','#e6bb98',general],['storage','cloud','Synchronizacja','2,3 z 9 GB','#8bd6bf',()=>'<div class="stack">'+info()+storage()+'</div>'],['agents','key','Agenci AI',tokens.length,'#c8b7ef',agents]]
  return top('Ustawienia')+'<div class="stack tight">'+groups.map(([k,n,t,d,c,fn])=>'<div class="group">'+btn('section:'+k,glyph(n,c)+'<h2 class="grow">'+t+'</h2><small>'+d+'</small>'+ic('right'),'fold','','aria-expanded="'+(section===k)+'"')+(section===k?'<div class="inside">'+fn()+'</div>':'')+'</div>').join('')+'</div><div class="spread tail"><span class="status">'+statusText()+'</span>'+signout()+'</div>'
 }
 const norm=v=>v.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replaceAll('ł','l')
 function results(){
- const list=[['wygląd tekst czcionka font krój pisma',row('Krój pisma',select('font',fonts),'type')],['wygląd rozmiar tekst wielkość',row('Rozmiar tekstu',scale(),'text')],['wygląd interlinia odstępy',row('Interlinia',gaps(),'line')],['inspiracje zdjęcia zdjęć pokaz automatyczny przewijanie slajdy',slide()],['lista listy zadania ukończone zaznaczone automatycznie kolejność na dół dole sortowanie koniec',tasks()],['agenci ai agent klucze klucz ukrywaj hasła prywatność hasło',shield()],['agenci ai agent tokeny dostęp uprawnienia',navAgents()],['dane pliki pamięć synchronizacja',link('general','cloud','Synchronizacja','2,3 z 9 GB')],['wyloguj konto',link('logout','logout','Wyloguj')]]
- if(query.trim())list.push(['wygląd podgląd tekstu notatki',link('look','type','Wygląd')],['agenci agent nowy token dodaj utwórz',link('new','plus','Nowy token')],['wygląd przywróć domyślne',link('reset','undo','Przywróć wygląd tekstu')],...tokens.map((t,i)=>[t.name,link('edit:'+i,'key',esc(t.name))]))
+ const list=[['wygląd tekst czcionka font krój pisma',row('Krój pisma',select('font',fonts),'type')],['wygląd rozmiar tekst wielkość',row('Rozmiar tekstu',scale(),'text')],['wygląd interlinia odstępy',row('Interlinia',gaps(),'line')],['ogólne zachowanie',generalLink()],['agenci ai agent klucze klucz ukrywaj hasła prywatność hasło',shield()],['agenci ai agent tokeny dostęp uprawnienia',navAgents()],['dane pliki pamięć synchronizacja',link('storage','cloud','Synchronizacja','2,3 z 9 GB')],['wyloguj konto',link('logout','logout','Wyloguj')]]
+ if(query.trim())list.push(['inspiracje zdjęcia zdjęć pokaz automatyczny automatycznie przełączaj kartach przewijanie slajdy',slide()],['lista listy zadania ukończone przenoś zaznaczone automatycznie kolejność na dół dole sortowanie koniec',tasks()],['wygląd podgląd tekstu notatki',link('look','type','Wygląd')],['agenci agent nowy token dodaj utwórz',link('new','plus','Nowy token')],['wygląd przywróć domyślne',link('reset','undo','Przywróć wygląd tekstu')],...tokens.map((t,i)=>[t.name,link('edit:'+i,'key',esc(t.name))]))
  return list.filter(([str])=>norm(query).trim().split(/\s+/).every(w=>norm(str).includes(w))).map(([,html])=>'<div class="result">'+html+'</div>').join('')||'<div class="stack tail">Brak takich ustawień'+btn('clear','Pokaż wszystkie','quiet')+'</div>'
 }
 function palette(){return '<div class="find">'+ic('search')+'<input autocomplete="off" aria-label="Szukaj w ustawieniach" placeholder="Szukaj w ustawieniach" value="'+esc(query)+'">'+X()+'</div><div id="results">'+results()+'</div>'}
 function dock(){
  const active=section||'look'
- return top('Ustawienia')+`<div class="stack body">${tabs([['look','Notatka','note'],['agents','Agenci','key'],['general','Dane','cloud']],active)}${active==='look'?'<div class="stack tail">'+label('Krój pisma')+'<div class="samples">'+fonts.map((n,i)=>btn('set:font:'+i,'<b style="font-family:'+families[i]+'">Aa</b><small>'+n+'</small>','','','aria-pressed="'+(i===s.font)+'"')).join('')+'</div>'+row('Rozmiar',scale())+row('Interlinia',gaps())+group(slide())+'<div class="end">'+reset()+'</div></div>':pages[active][1]()}</div>${active!=='general'?'<div class="spread tail"><span class="status">'+statusText()+'</span>'+syncBtn()+'</div>':''}`
+ return top('Ustawienia')+`<div class="stack body">${tabs([['look','Notatka','note'],['agents','Agenci','key'],['general','Ogólne','settings']],active)}${active==='look'?'<div class="stack tail">'+label('Krój pisma')+'<div class="samples">'+fonts.map((n,i)=>btn('set:font:'+i,'<b style="font-family:'+families[i]+'">Aa</b><small>'+n+'</small>','','','aria-pressed="'+(i===s.font)+'"')).join('')+'</div>'+row('Rozmiar',scale())+row('Interlinia',gaps())+'<div class="end">'+reset()+'</div></div>':tabBody(active)}</div>${active!=='general'?'<div class="spread tail"><span class="status">'+statusText()+'</span>'+syncBtn()+'</div>':''}`
 }
 const styles=['shortcuts','wide','folds','palette','dock']
 const screens=[shortcuts,studio,accordion,palette,dock]
@@ -542,7 +558,7 @@ function draw(){
 }
 function paint(keep=false){let y=keep?stage.querySelector('.win')?.scrollTop:0;stage.innerHTML=draw();let w=stage.querySelector('.win');if(w)w.scrollTop=y||0}
 function toast(t){stage.querySelector('.flash')?.remove();const el=document.createElement('div');el.className='flash';el.setAttribute('role','status');el.textContent=t;stage.append(el);clearTimeout(timer);timer=setTimeout(()=>el.remove(),1800)}
-function back(){page=page==='revoke'?'form':page==='form'?previous:page==='logout'&&previous==='general'?'general':''}
+function back(){page=page==='revoke'?'form':page==='form'?previous:page==='logout'&&previous==='storage'?'storage':''}
 const variants=screens.map(()=>()=>{page=section=query=previous='';logged=true;return draw()})
 // `variants` is an array of render functions, one per variant, in picker order.
 const stage = document.getElementById('stage');
@@ -645,7 +661,7 @@ stage.addEventListener('click',e=>{
  else{let obj=page==='form'?draft:s;obj[k]=!obj[k]}
  }else if(a==='set'){s[k]=Number(val)}
  else if(a==='reset'){Object.assign(s,{font:0,space:1,size:1});msg='Przywrócono domyślny tekst'}
- else if(a==='sync'){busy=true;setTimeout(()=>{busy=false;stamp='Teraz';if(page&&page!=='general'||!page&&(current===3||query||stage.querySelector('.find input:focus')))return;paint(true)},920)}
+ else if(a==='sync'){busy=true;setTimeout(()=>{busy=false;stamp='Teraz';if(page&&page!=='storage'||!page&&(current===3||query||stage.querySelector('.find input:focus')))return;paint(true)},920)}
  else if(a==='edit'||a==='new'){
  previous=page;page='form';keep=false;index=a==='new'?-1:Number(k)
  expanded=''
