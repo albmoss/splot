@@ -72,7 +72,6 @@ body{margin:0}
 #stage .select select:hover{background:#ffffff15}
 #stage .select svg{position:absolute;right:9px;width:13px;height:13px;pointer-events:none}
 #stage option{background:var(--paper);color:white}
-.pair{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 #stage .pad{padding:15px}
 #stage .label{font-size:13px;color:var(--soft);font-weight:550}
 .meter{height:6px;border-radius:10px;background:#484950;overflow:hidden}
@@ -142,14 +141,14 @@ body{margin:0}
 @keyframes open{from{opacity:0}}
 @container(max-width:1060px){.side .workspace{grid-template-columns:1fr}.side .column{display:none}}
 @container(max-width:800px){.workspace{grid-template-columns:190px 1fr}.column:nth-child(2){display:none}.side .workspace{right:370px}.side .sheet{padding:18px}.side .paper{margin-top:30px}}
-@container(max-width:640px){.side .workspace{right:0}.side .veil{display:block}#stage .split{grid-template-columns:1fr}.preview .land{display:none}#stage .preview{padding:12px}#stage .preview .sub{display:none}#stage .split{gap:10px}.win{padding:16px}#stage .tabs svg{display:none}#stage .tabs button{font-size:12px}.row{flex-wrap:wrap}#stage .tile{padding:11px}.pair{gap:7px}#stage .fold{gap:7px;padding:11px}.fold small{max-width:42%;text-align:right}.workspace{grid-template-columns:1fr}.column{display:none}.seg{min-width:124px}}
+@container(max-width:640px){.side .workspace{right:0}.side .veil{display:block}#stage .split{grid-template-columns:1fr}.preview .land{display:none}#stage .preview{padding:12px}#stage .preview .sub{display:none}#stage .split{gap:10px}.win{padding:16px}#stage .tabs svg{display:none}#stage .tabs button{font-size:12px}.row{flex-wrap:wrap}#stage .tile{padding:11px}#stage .fold{gap:7px;padding:11px}.fold small{max-width:42%;text-align:right}.workspace{grid-template-columns:1fr}.column{display:none}.seg{min-width:124px}}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 #frame{padding-bottom:79px}
 @media(min-height:850px) and (min-width:900px){#stage,.center{height:760px}#stage .dock{height:720px;max-height:720px}}
-#stage .center:has(.shortcuts){align-items:flex-start;padding-top:54px}
-#stage .shortcuts{width:492px;padding:22px;max-height:588px}
+#stage .center:has(.shortcuts){align-items:flex-start;padding-top:78px}
+#stage .shortcuts{width:492px;padding:22px;max-height:565px}
 @media(min-height:850px) and (min-width:900px){
- #stage .center:has(.shortcuts){padding-top:106px}
+ #stage .center:has(.shortcuts){padding-top:130px}
  #stage .shortcuts{max-height:630px}
 }
 #stage .shortcuts .top{margin:0 0 18px}
@@ -173,26 +172,43 @@ body{margin:0}
 #stage .home .icon:hover{background:#ffffff20}
 #stage .typography{display:grid;grid-template-columns:30% auto;align-items:center;padding:0;gap:15px}
 #stage .typography .stack{padding:14px 15px 14px 0;font-size:13px}
-#stage .type-link,#stage .preference{flex-direction:column;align-items:stretch;justify-content:space-between;text-align:left;border-radius:15px;padding:15px}
+#stage .type-link{flex-direction:column;align-items:stretch;justify-content:space-between;text-align:left;border-radius:15px;padding:15px}
 #stage .type-link{align-self:stretch;background:#ffffff06;padding-block:12px 15px}
-#stage .type-link:hover,#stage .preference:hover{background:#ffffff10}
+#stage .type-link:hover{background:#ffffff10}
 #stage .type-link .sample{font-weight:550;line-height:1.16;letter-spacing:-.06em;color:#d1dfef}
 #stage .type-link svg,#stage .access .go svg:last-child{width:15px;height:15px;color:var(--soft)}
-#stage .preference{gap:16px}
-#stage .preference small{margin-top:3px}
-#stage .prints{width:40px;height:30px;position:relative;transform:rotate(5deg);margin:2px 0 0 4px;box-shadow:0 3px 6px #0002}
-#stage .prints::before{content:"";position:absolute;inset:-1px 3px 1px -3px;transform:rotate(-17deg);background:#8294ae;border-radius:6px;border:1px solid #aeb8c9}
-#stage .prints svg{position:relative;width:100%;height:100%;border-radius:6px;margin:0;border:1px solid #d5d9e8aa;background:#596489}
-#stage .mini-list{display:grid;place-items:center;width:34px;height:32px;margin-left:2px;border-radius:8px;color:#b9daff;background:#405675;box-shadow:inset 0 0 0 1px #ffffff18;transform:rotate(-5deg)}
-#stage .mini-list svg{width:21px;height:21px}
-#stage .preference .toggle{position:relative;display:block;width:36px;height:22px;border-radius:16px;background:#595b65}
-#stage .preference[aria-checked=true] .toggle{background:#2085fa}
-#stage .preference .toggle:after{width:16px;height:16px}
-#stage .preference[aria-checked=true] .toggle:after{transform:translateX(14px)}
-#stage .access{margin-top:6px;gap:12px}
+#stage .home .row{min-height:48px}
+#stage .home .row svg,#stage .access .go svg:first-child{width:19px;height:19px;color:var(--soft)}
+#stage .agent .grow{display:grid;gap:2px}
+#stage .agent .grow small{color:var(--soft)}
+#stage .agent-name{padding:0 14px;min-height:46px;background:#16171a;border:1px solid var(--line);border-radius:13px;color:var(--soft)}
+#stage .agent-name:focus-within{border-color:var(--blue)}
+#stage .agent-name .entry{color:var(--ink);background:none;outline:none;padding-inline:0;min-width:0}
+#stage .center:has(.permissions){align-items:flex-start;padding-top:15px}
+@media(min-height:850px) and (min-width:900px){
+ #stage .center:has(.permissions){padding-top:67px}
+}
+#stage .win:has(.permissions) .top{position:sticky;top:-24px;z-index:2;margin:-24px -8px 0;padding:24px 8px 16px;background:var(--paper)}
+#stage .permissions{gap:17px}
+#stage .permissions .row:has([data-a="toggle:askNew"]){padding-left:12px}
+#stage .permissions .row:has([data-a="toggle:askNew"]) svg{color:var(--dim)}
+#stage .permissions .label{margin-left:4px}
+#stage .permissions .row{min-height:45px;padding-block:8px}
+#stage .permissions .reveal small{max-width:45%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#stage .permissions .reveal svg:last-child{width:15px;height:15px;transition:transform .16s ease-out}
+#stage .permissions .reveal[aria-expanded=true] svg:last-child{transform:rotate(90deg)}
+#stage .permissions .options{background:#16171a80;border-radius:12px;padding:2px 12px;margin:0 -4px 8px}
+#stage .options > small{display:block;padding:4px 0 10px}
+#stage .permissions .options .row{min-height:39px;font-size:13px}
+#stage .permissions .caution{color:#edc590;padding:0 5px}
+#stage .permissions .controls{position:sticky;bottom:-22px;margin-bottom:-20px;background:var(--paper);padding:11px 0 21px;border-top:1px solid var(--line)}
+#stage .permissions .controls button{min-height:36px;padding:0 16px}
+#stage .permissions small.line{gap:7px;margin-left:4px}
+#stage .permissions small.line svg{width:15px;height:15px}
+
+#stage .access{margin-top:2px;gap:12px}
 #stage .access .go{padding:18px 0;gap:11px}
 #stage .access .go:hover{background:none}
-#stage .access .go svg:first-child{width:21px;height:21px}
 #stage .access .icon{color:var(--blue);background:var(--wash);border-radius:10px}
 #stage .home .end{margin-bottom:-4px}
 #stage .home .end button{background:transparent;padding-inline:9px}
@@ -207,7 +223,6 @@ body{margin:0}
  #stage .type-link{flex-direction:row;align-items:center;padding-block:8px}
  #stage .typography .stack{padding:10px 15px}
  #stage .usage .sync{display:none}
- #stage .preference{padding:12px;gap:10px}
  #stage .shortcuts .top{gap:7px}
 }
 
@@ -321,6 +336,9 @@ body{margin:0}
   <span class="proto-picker-highlight" aria-hidden="true"></span>
 <button class="proto-picker-item">Pulpit</button><button class="proto-picker-item">Próbnik</button><button class="proto-picker-item">Sekcje</button><button class="proto-picker-item">Szukaj</button><button class="proto-picker-item">Z boku</button></nav></div><script>(()=>{
 const paths={
+ branch:'M6 4v9q0 3 3 3h10m-4-4 4 4-4 4',
+ grid:'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
+ lock:'M7 10V7a5 5 0 0 1 10 0v3M5 10h14v11H5zM12 14v3',
  x:'M6 6l12 12M6 18 18 6',back:'M15 5l-7 7 7 7',right:'M9 5l7 7-7 7',down:'M5 9l7 7 7-7',
  plus:'M12 5v14M5 12h14',check:'M4 13l5 5L20 6',
  cloud:'M6 18a5 5 0 0 1-1-9.9A7 7 0 0 1 18.4 9 4.5 4.5 0 0 1 18 18M8 14l3 3 5-6',
@@ -336,7 +354,6 @@ const paths={
  search:'M3 10a7 7 0 1 0 14 0 7 7 0 1 0-14 0M15 15l6 6',
  settings:'M3 6h3m5 0h10M3 18h10m5 0h3M6 6a2.5 2.5 0 1 0 5 0 2.5 2.5 0 1 0-5 0M13 18a2.5 2.5 0 1 0 5 0 2.5 2.5 0 1 0-5 0',
  note:'M6 3h12q2 0 2 2v14q0 2-2 2H6q-2 0-2-2V5q0-2 2-2M8 8h8M8 12h8M8 16h4',
- idea:'M9 21h6M9 17c0-4-4-4-4-9a7 7 0 0 1 14 0c0 5-4 5-4 9z',
  undo:'M3 11l5-5M3 11l5 5M3 11h11q7 0 7 8',
  list:'M4 6h1m4 0h11M4 12h1m4 0h11M4 18h1m4 0h11',
  more:'M5 12h.3M12 12h.3M19 12h.3'
@@ -352,9 +369,13 @@ const art=`<svg class="land" viewBox="0 0 400 170" aria-hidden="true">
 <path fill="url(#lake)" d="M0 111h400v59H0z"/><path fill="#ffdaac" d="m239 111 49 1-32 2 24 2-44 1 24 1-15 2 33 1-38 2 44 2-39 1 24 1-7 2 6 2-17-1 2-2-20-2 20-2-25-2 24-2-24-3 28-2-24-2z"/>
 <path fill="#192c46" d="m0 77 34 15 34 6 30 14 55 10-65 3 19 9 82 14-50 22H0zm400 16-52 20-36 8 45 6-90 29-20 14h153z"/>
 <g fill="#101e33">${Array.from({length:42},(_,i)=>{let x=(i*17)%400,h=11+((i*37)%57),y=162-Math.abs(190-x)*.12;return (x<110||x>320)?`<path transform="translate(${x} ${y}) scale(${h/40})" d="M0-40l-5 14h2l-5 12h3L-10 0h20L5-14h3L3-26h2z"/>`:''}).join('')}<path d="M0 128l110 18 66 24H0zm400 0-78 20-53 22h131z"/></g></svg>`
-const fonts=['Domyślny','Systemowy','Verdana','Georgia'], families=['var(--font)','system-ui','Verdana, sans-serif','Georgia, serif'], sizes=['Mały','Domyślny','Duży','Bardzo duży'], spacing=['Zwarta','Domyślna','Luźna'],scopes=['Odczyt','Zapis','Pełny dostęp'],approvals=['Od razu','Pytaj przy edycji','Zawsze pytaj'],folders=['Notatki','Praca','Design','Dom','Studia']
+const fonts=['Domyślny','Systemowy','Verdana','Georgia'], families=['var(--font)','system-ui','Verdana, sans-serif','Georgia, serif'], sizes=['Mały','Domyślny','Duży','Bardzo duży'], spacing=['Zwarta','Domyślna','Luźna'],folders=['Notatki','Praca','Design','Dom','Studia']
 const defaults={font:0,size:1,space:1,slide:true,auto:true,hide:true}
-let s={...defaults},tokens=[{name:'Asystent',scope:1,approval:1,dirs:null,board:true,feed:true,panels:true},{name:'Czytnik',scope:0,approval:0,dirs:[2],board:false,feed:true,panels:true}]
+const newToken=()=>({name:'',write:false,ask:false,askNew:false,dirs:null,board:false,feed:false,panels:false,ideas:false})
+let s={...defaults},tokens=[
+ {...newToken(),name:'Asystent',write:true,ask:true,dirs:[1,2],board:true,feed:true,panels:true},
+ {...newToken(),name:'Czytnik',dirs:[2]}
+]
 let page='',section='',query='',draft=null,index=-1,stamp='Przed chwilą',busy=false,logged=true,previous='',timer
 const esc=t=>String(t).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
 const btn=(a,t,c='',label='',attrs='')=>`<button type="button" class="${c}" data-a="${a}" ${label?'aria-label="'+label+'" title="'+label+'"':''} ${attrs}>${t}</button>`
@@ -371,7 +392,8 @@ const seg=(key,v,names,displays=names)=>'<div class="seg">'+names.map((n,i)=>btn
 const scale=()=>seg('size',s.size,sizes,[12,15,18,21].map(x=>'<b style="font-size:'+x+'px;font-weight:550">A</b>'))
 const gaps=()=>seg('space',s.space,spacing,[4,6,8].map(x=>svg('M4 '+(12-x)+'h16M4 12h16M4 '+(12+x)+'h16')))
 const format=()=>`font-family:${families[s.font]};font-size:${[13,15,17,19][s.size]}px;line-height:${[1.32,1.58,1.85][s.space]}`
-const slide=()=>row('Pokaz zdjęć',toggle('slide','Pokaz zdjęć w Inspiracjach'),'photo')
+const slide=()=>row('Automatycznie zmieniaj zdjęcia w Inspiracjach',toggle('slide','Automatycznie zmieniaj zdjęcia w Inspiracjach'),'grid')
+const tasks=()=>row('Ukończone zadania na dole listy',toggle('auto','Ukończone zadania na dole listy'),'list')
 const shield=()=>row('Ukrywaj hasła i klucze',toggle('hide','Ukrywaj hasła i klucze'),'shield')
 const syncBtn=()=>btn('sync',ic('refresh'),'icon '+(busy?'busy':''),'Synchronizuj teraz',busy?'disabled':'')
 const statusText=()=>busy?'Synchronizuję…':'Zsynchronizowano'
@@ -386,17 +408,69 @@ function article(mini=false){return `<div class="${mini?'preview':'paper'}"><div
 function background(side,open){return '<div class="workspace" aria-hidden="true"><div class="column"><h1>Foldery</h1>Wszystkie<div class="tree">'+['Praca','Notatki','Design','Dom','Studia'].map(n=>'<div>'+n+'</div>').join('')+'</div><div class="snippet">Inspiracje</div></div><div class="column"><h1>Praca</h1><small>Przypięte</small>'+['Weekend w górach','Plan tygodnia','Linki','Zakupy','Notatki ze spotkania'].map((n,i)=>'<div class="snippet"><b>'+n+'</b><small>'+['Na wschód słońca idziemy…','2 z 4 · Sprawdzić makiety','emilkowal.ski','1 z 3 · Kawa','Projekt nowej strony'][i]+'</small></div>').join('')+'</div><div class="sheet"><div class="line muted">'+ic('back')+ic('type')+ic('list')+ic('photo')+'<span class="grow"></span>'+ic('more')+'</div>'+(current===1&&open&&!page?'':article())+'</div></div>'+(open?'<div class="veil"></div>':'')}
 function general(){return '<div class="stack">'+group('<div style="padding:17px 0">'+info()+'</div>')+group('<div style="padding:17px 0">'+storage()+'</div>'+row('Pliki','<small>186</small>'))+'<div class="end">'+signout()+'</div></div>'}
 function appearance(){return '<div class="stack"><div class="box pad copy" style="'+format()+'"><h2>Weekend w górach</h2><p>Idziemy krótszą trasą przez las. Potem śniadanie nad jeziorem.</p></div>'+group(typeRows())+'<div class="end">'+reset()+'</div></div>'}
-function agents(){return '<div class="stack">'+group(shield())+'<div class="spread"><h2>Tokeny</h2>'+btn('new',ic('plus')+'Nowy token','solid')+'</div>'+ (tokens.length?group(tokens.map((t,i)=>btn('edit:'+i,'<span class="keyname">'+esc(t.name.charAt(0).toUpperCase())+'</span><span class="grow">'+esc(t.name)+'</span><small>'+scopes[t.scope]+'</small>'+ic('right'),'go row')).join('')):'<small>Brak aktywnych tokenów</small>')+group(link('ideas','idea','Pomysły'))+'<small>Prywatne strony są zawsze ukryte przed agentami.</small></div>'}
-function form(){
- let f=draft
- return `<div class="stack"><input maxlength="48" autocomplete="off" class="entry" aria-label="Nazwa agenta" placeholder="Nazwa agenta" value="${esc(f.name)}">
- ${seg('scope',f.scope,scopes)}
- ${f.scope===2?'<p class="note">Agent może zmieniać i usuwać foldery i strony bez zatwierdzenia. Prywatne strony pozostają ukryte.</p>':
- group((f.scope===1?row('Zapis',select('approval',approvals,f.approval,'Zapis notatek')):'')+row('Wszystkie foldery',toggle('all','Wszystkie foldery',{all:f.dirs===null}))+(f.dirs===null?'':folders.map((n,i)=>row(n,toggle('dir'+i,n,{['dir'+i]:f.dirs.includes(i)}),'folder')).join('')))+group([['board','Inspiracje'],['feed','Feed'],['panels','Panele']].map(([k,n])=>row(n,toggle(k,n,f))).join(''))}
- <div class="spread">${index<0?btn('back','Anuluj','quiet'):btn('revoke','Unieważnij','quiet danger')}${btn('save',index<0?'Utwórz token':'Zapisz','solid','',!f.name.trim()?'disabled':'')}</div></div>`
+function folderNames(t){
+ if(t.dirs===null)return 'Wszystkie'
+ if(!t.dirs.length)return 'Żaden'
+ if(t.dirs.length===folders.length)return 'Tylko obecne'
+ return t.dirs.map(i=>folders[i]).join(', ')
 }
+function permissionText(t){
+ if(!t.write)return 'Tylko czytanie'
+ if(t.ask)return t.askNew?'Wszystkie notatki do akceptacji':'Edycje do akceptacji'
+ return 'Może zmieniać strony'
+}
+function agents(){
+ const list=tokens.map((t,i)=>btn('edit:'+i,
+   '<span class="keyname">'+esc(t.name.charAt(0).toUpperCase())+'</span>'+
+   '<span class="grow">'+esc(t.name)+'<small>'+permissionText(t)+'</small></span>'+ic('right'),
+   'go row agent')).join('')
+ return `<div class="stack">
+   <div class="spread"><h2>Tokeny</h2>${btn('new',ic('plus')+'Nowy token','solid')}</div>
+   ${list?group(list):'<small>Brak aktywnych tokenów</small>'}
+   ${group(shield())}
+   <small>Prywatne strony są zawsze ukryte przed agentami.</small>
+ </div>`
+}
+let expanded=''
+function reveal(key,icon,title,detail,content){
+ const open=expanded===key
+ return btn('expand:'+key,ic(icon)+'<span class="grow">'+title+'</span><small>'+esc(detail)+'</small>'+ic('right'),
+   'go row reveal','','aria-expanded="'+open+'"')+(open?'<div class="inside options">'+content+'</div>':'')
+}
+function form(){
+ const f=draft
+ const permission=(key,title,icon='')=>row(title,toggle(key,title,f),icon)
+ const foldersPanel=reveal('dirs','folder','Foldery',folderNames(f),
+   row('Wszystkie foldery',toggle('all','Wszystkie foldery',{all:f.dirs===null}))+
+   folders.map((name,i)=>row(name,toggle('dir'+i,name,{['dir'+i]:f.dirs===null||f.dirs.includes(i)}),'folder')).join(''))
+ const extras=[['feed','Feed'],['panels','Panele'],['ideas','Skrzynka sugestii od agenta']]
+ const apiPanel=reveal('api','settings','Dodatkowe API',extras.filter(([key])=>f[key]).map(([,name])=>name).join(', ')||'Brak',
+   extras.map(([key,title])=>permission(key,title)).join('')+
+   '<small>Te funkcje API działają niezależnie od wyboru folderów.</small>')
+ const writes=f.write?
+   permission('ask','Pytaj przed zmianą notatki','shield')+
+   (f.ask?permission('askNew','Pytaj też o nowe notatki','branch'):''):''
+ const hint=f.write&&f.dirs===null?'Agent może też tworzyć, zmieniać i usuwać foldery bez pytania.':''
+ return `<div class="stack permissions">
+   <label class="line agent-name">${ic('key')}<input maxlength="48" autocomplete="off" class="entry" aria-label="Nazwa agenta" placeholder="Nazwa agenta" value="${esc(f.name)}"></label>
+   <div class="stack tight">
+     ${label('Co agent może czytać')}
+     ${group(foldersPanel+permission('board','Inspiracje','grid')+apiPanel)}
+   </div>
+   <div class="stack tight">
+     ${label('Co agent może zmieniać')}
+     ${group(permission('write','Tworzenie, edycja i usuwanie stron','note')+writes)}
+     ${hint?'<small class="caution">'+hint+'</small>':''}
+   </div>
+   <small class="line">${ic('lock')}Prywatne strony są zawsze ukryte.</small>
+   <div class="spread controls">
+     ${index<0?btn('back','Anuluj','quiet'):btn('revoke','Unieważnij','quiet danger')}
+     ${btn('save',index<0?'Utwórz token':'Zapisz','solid','',!f.name.trim()?'disabled':'')}
+   </div>
+ </div>`
+}
+
 const pages={general:['Synchronizacja',general],look:['Wygląd',appearance],agents:['Agenci AI',agents],form:['Nowy token',form],
- ideas:['Pomysły',()=>group(row('Pomysły na wyjazd','<small>Wczoraj</small>','idea')+row('Układ galerii','<small>Poniedziałek</small>','idea'))],
  logout:['Wylogować się?',()=>'<div class="end">'+btn('back','Anuluj','quiet')+btn('exit','Wyloguj','solid red')+'</div>'],
  revoke:['Unieważnić token?',()=>'<div class="stack"><p>'+esc(draft.name)+' straci dostęp do notatek.</p><div class="end">'+btn('back','Anuluj','quiet')+btn('delete','Unieważnij','solid red')+'</div></div>']}
 function detail(){return top(page==='form'&&index>=0?'Edytuj token':pages[page][0],true)+pages[page][1]()}
@@ -415,11 +489,6 @@ function shortcuts(){
 }
 function dashboardResults(){
  if(query.trim())return results()
- const checklist=svg('M3 6l2 2 4-5M13 6h8M3 16l2 2 4-5M13 16h8')
- const setting=(key,title,description,mark)=>btn('toggle:'+key,
-   `<span class="spread">${mark}<span class="toggle" aria-hidden="true"></span></span>
-    <span><strong>${title}</strong><small>${description}</small></span>`,
-   'box preference','','role="switch" aria-checked="'+s[key]+'"')
  return `<div class="stack home">
    <div class="box sync-strip">
      ${btn('general',`<span class="sync">${ic('cloud')}</span>
@@ -435,10 +504,7 @@ function dashboardResults(){
        <div class="spread"><span>Interlinia</span>${gaps()}</div>
      </div>
    </div>
-   <div class="pair">
-     ${setting('auto','Listy','Ukończone na dole','<span class="mini-list">'+checklist+'</span>')}
-     ${setting('slide','Inspiracje','Automatyczny pokaz zdjęć','<span class="prints">'+art.replace('<svg ', '<svg preserveAspectRatio="xMidYMid slice" ')+'</span>')}
-   </div>
+   ${group(tasks()+slide())}
    <div class="box access">
      ${btn('agents',ic('key')+'<strong class="grow">Agenci AI</strong><small>'+tokenCount()+'</small>'+ic('right'),'go')}
      ${btn('new',ic('plus'),'icon','Nowy token')}
@@ -453,13 +519,13 @@ function studio(){
  return top('Ustawienia')+'<div class="stack">'+tabs([['look','Wygląd','type'],['general','Dane','cloud'],['agents','Agenci AI','key']],key)+(key==='look'?`<div class="split">${article(true)}<div class="stack"><div class="spread">${label('Krój pisma')}${reset()}</div><div class="samples">${fonts.map((n,i)=>btn('set:font:'+i,'<b style="font-family:'+families[i]+'">Aa</b><small>'+n+'</small>','','','aria-pressed="'+(i===s.font)+'"')).join('')}</div>${row('Rozmiar',scale())+row('Interlinia',gaps())+slide()}</div></div>`:pages[key][1]())+'</div>'
 }
 function accordion(){
- const groups=[['look','type','Tekst notatki',fonts[s.font],'#a4c7ff',()=>typeRows()+'<div class="end">'+reset()+'</div>'],['photos','photo','Inspiracje',s.slide?'Pokaz włączony':'Pokaz wyłączony','#e6bb98',slide],['general','cloud','Synchronizacja','2,3 z 9 GB','#8bd6bf',()=>'<div class="stack">'+info()+storage()+'</div>'],['agents','key','Agenci AI',tokens.length,'#c8b7ef',agents]]
+ const groups=[['look','type','Tekst notatki',fonts[s.font],'#a4c7ff',()=>typeRows()+'<div class="end">'+reset()+'</div>'],['photos','grid','Inspiracje',s.slide?'Zmiana zdjęć':'Stałe zdjęcie','#e6bb98',slide],['general','cloud','Synchronizacja','2,3 z 9 GB','#8bd6bf',()=>'<div class="stack">'+info()+storage()+'</div>'],['agents','key','Agenci AI',tokens.length,'#c8b7ef',agents]]
  return top('Ustawienia')+'<div class="stack tight">'+groups.map(([k,n,t,d,c,fn])=>'<div class="group">'+btn('section:'+k,glyph(n,c)+'<h2 class="grow">'+t+'</h2><small>'+d+'</small>'+ic('right'),'fold','','aria-expanded="'+(section===k)+'"')+(section===k?'<div class="inside">'+fn()+'</div>':'')+'</div>').join('')+'</div><div class="spread tail"><span class="status">'+statusText()+'</span>'+signout()+'</div>'
 }
 const norm=v=>v.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replaceAll('ł','l')
 function results(){
- const list=[['wygląd tekst czcionka font krój pisma',row('Krój pisma',select('font',fonts),'type')],['wygląd rozmiar tekst wielkość',row('Rozmiar tekstu',scale(),'text')],['wygląd interlinia odstępy',row('Interlinia',gaps(),'line')],['inspiracje zdjęcia zdjęć pokaz automatyczny przewijanie slajdy',row('Pokaz zdjęć w Inspiracjach',toggle('slide','Pokaz zdjęć w Inspiracjach'),'photo')],['lista listy zadania ukończone zaznaczone automatycznie kolejność na dół dole sortowanie koniec',row('Ukończone na dole listy',toggle('auto','Ukończone na dole listy'),'list')],['agenci ai agent klucze klucz ukrywaj hasła prywatność hasło',shield()],['agenci ai agent tokeny dostęp uprawnienia',navAgents()],['dane pliki pamięć synchronizacja',link('general','cloud','Synchronizacja','2,3 z 9 GB')],['wyloguj konto',link('logout','logout','Wyloguj')]]
- if(query.trim())list.push(['wygląd podgląd tekstu notatki',link('look','type','Wygląd')],['pomysły',link('ideas','idea','Pomysły')],['agenci agent nowy token dodaj utwórz',link('new','plus','Nowy token')],['wygląd przywróć domyślne',link('reset','undo','Przywróć wygląd tekstu')],...tokens.map((t,i)=>[t.name,link('edit:'+i,'key',esc(t.name))]))
+ const list=[['wygląd tekst czcionka font krój pisma',row('Krój pisma',select('font',fonts),'type')],['wygląd rozmiar tekst wielkość',row('Rozmiar tekstu',scale(),'text')],['wygląd interlinia odstępy',row('Interlinia',gaps(),'line')],['inspiracje zdjęcia zdjęć pokaz automatyczny przewijanie slajdy',slide()],['lista listy zadania ukończone zaznaczone automatycznie kolejność na dół dole sortowanie koniec',tasks()],['agenci ai agent klucze klucz ukrywaj hasła prywatność hasło',shield()],['agenci ai agent tokeny dostęp uprawnienia',navAgents()],['dane pliki pamięć synchronizacja',link('general','cloud','Synchronizacja','2,3 z 9 GB')],['wyloguj konto',link('logout','logout','Wyloguj')]]
+ if(query.trim())list.push(['wygląd podgląd tekstu notatki',link('look','type','Wygląd')],['agenci agent nowy token dodaj utwórz',link('new','plus','Nowy token')],['wygląd przywróć domyślne',link('reset','undo','Przywróć wygląd tekstu')],...tokens.map((t,i)=>[t.name,link('edit:'+i,'key',esc(t.name))]))
  return list.filter(([str])=>norm(query).trim().split(/\s+/).every(w=>norm(str).includes(w))).map(([,html])=>'<div class="result">'+html+'</div>').join('')||'<div class="stack tail">Brak takich ustawień'+btn('clear','Pokaż wszystkie','quiet')+'</div>'
 }
 function palette(){return '<div class="find">'+ic('search')+'<input autocomplete="off" aria-label="Szukaj w ustawieniach" placeholder="Szukaj w ustawieniach" value="'+esc(query)+'">'+X()+'</div><div id="results">'+results()+'</div>'}
@@ -476,7 +542,7 @@ function draw(){
 }
 function paint(keep=false){let y=keep?stage.querySelector('.win')?.scrollTop:0;stage.innerHTML=draw();let w=stage.querySelector('.win');if(w)w.scrollTop=y||0}
 function toast(t){stage.querySelector('.flash')?.remove();const el=document.createElement('div');el.className='flash';el.setAttribute('role','status');el.textContent=t;stage.append(el);clearTimeout(timer);timer=setTimeout(()=>el.remove(),1800)}
-function back(){page=page==='revoke'?'form':page==='form'||page==='ideas'?previous:page==='logout'&&previous==='general'?'general':''}
+function back(){page=page==='revoke'?'form':page==='form'?previous:page==='logout'&&previous==='general'?'general':''}
 const variants=screens.map(()=>()=>{page=section=query=previous='';logged=true;return draw()})
 // `variants` is an array of render functions, one per variant, in picker order.
 const stage = document.getElementById('stage');
@@ -533,7 +599,7 @@ setActive(requested >= 1 && requested <= variants.length ? requested - 1 : 0);
 requestAnimationFrame(() => requestAnimationFrame(() => picker.setAttribute('data-ready', '')));
 stage.addEventListener('change',e=>{
  const k=e.target.dataset.key
- if(k){(k==='approval'?draft:s)[k]=Number(e.target.value);paint(true)}
+ if(k){s[k]=Number(e.target.value);paint(true)}
 })
 stage.addEventListener('input',e=>{
  if(e.target.matches('.entry')){
@@ -568,17 +634,25 @@ stage.addEventListener('click',e=>{
  else if(a==='close')page='closed'
  else if(a==='open')page=''
  else if(a==='back'){back();keep=false}
+ else if(a==='expand')expanded=expanded===k?'':k
  else if(a==='toggle'){
- if(k==='all')draft.dirs=draft.dirs===null?folders.map((_,i)=>i):null
- else if(k.startsWith('dir')){let i=Number(k.slice(3));draft.dirs=draft.dirs.includes(i)?draft.dirs.filter(x=>x!==i):draft.dirs.concat(i)}
+ if(k==='all')draft.dirs=draft.dirs===null?[]:null
+ else if(k.startsWith('dir')){
+   const i=Number(k.slice(3))
+   const selected=draft.dirs??folders.map((_,i)=>i)
+   draft.dirs=selected.includes(i)?selected.filter(x=>x!==i):[...selected,i]
+ }
  else{let obj=page==='form'?draft:s;obj[k]=!obj[k]}
- }else if(a==='set'){(k==='scope'?draft:s)[k]=Number(val)}
+ }else if(a==='set'){s[k]=Number(val)}
  else if(a==='reset'){Object.assign(s,{font:0,space:1,size:1});msg='Przywrócono domyślny tekst'}
  else if(a==='sync'){busy=true;setTimeout(()=>{busy=false;stamp='Teraz';if(page&&page!=='general'||!page&&(current===3||query||stage.querySelector('.find input:focus')))return;paint(true)},920)}
  else if(a==='edit'||a==='new'){
  previous=page;page='form';keep=false;index=a==='new'?-1:Number(k)
- draft=index===-1?{name:'',scope:1,approval:0,dirs:null,board:true,feed:true,panels:true}:structuredClone(tokens[index])
+ expanded=''
+ draft=index===-1?newToken():structuredClone(tokens[index])
  }else if(a==='save'||a==='delete'){
+ if(!draft.write)draft.ask=false
+ if(!draft.ask)draft.askNew=false
  if(a==='delete')tokens.splice(index,1)
  else if(index===-1)tokens.push(draft)
  else tokens[index]=draft
@@ -589,7 +663,18 @@ stage.addEventListener('click',e=>{
  else{if(a!=='revoke')previous=page;page=a;keep=false}
  paint(keep)
  if(a==='clear')stage.querySelector('.find input').focus()
- if(a==='new')stage.querySelector('.entry').focus()
+ if(a==='new')stage.querySelector('.entry').focus({preventScroll:true})
+ if(a==='toggle'||a==='expand'){
+  const control=stage.querySelector('[data-a="'+b.dataset.a+'"]')
+  control?.focus({preventScroll:true})
+  const win=stage.querySelector('.win')
+  if(control&&page==='form'){
+   const rect=control.getBoundingClientRect()
+   const bounds=win.getBoundingClientRect()
+   if(rect.top<bounds.top+75)win.scrollTop-=bounds.top+75-rect.top
+   if(rect.bottom>bounds.bottom-76)win.scrollTop+=rect.bottom-bounds.bottom+76
+  }
+ }
  if(msg)toast(msg)
 })
 })();</script></html>
