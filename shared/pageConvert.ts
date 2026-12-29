@@ -15,7 +15,8 @@ import {
   type PanelsPageCard,
   type PanelsPageColumn,
 } from "./pages.ts";
-import { extractTags, noteTitle, pageContent } from "./text.ts";
+import { LINK_RE } from "./links.ts";
+import { extractTags, noteTitle, pageContent, plainLines } from "./text.ts";
 import {
   MAX_CARD_DESC,
   MAX_CARD_TITLE,
@@ -67,6 +68,7 @@ const HEADING_RE = /^\s*(#{1,6})\s+(.*)$/;
 const IMAGE_RE = /!\[([^\]]*)\]\(([^)]+)\)/g;
 const MD_LINK_RE = /(?<!!)\[([^\]]+)\]\((https?:\/\/[^)\s]+|\/api\/files\/[^)\s]+)\)/;
 const BARE_URL_RE = /https?:\/\/[^\s<>()]+/i;
+const TASK_URL_RE = /https?:\/\/(?:[^\s<>()]|\([^()\s]*\))+/i;
 const FILE_REF_RE = /\/api\/files\/[A-Za-z0-9._-]+/g;
 const STATUS_HEADER_RE = /^(?:status|stan|gotowe|done|wykonane|przeczytane)$/i;
 const STATUS_DONE_RE = /^(?:☑|✓|✔|x|done|tak|gotowe|zrobione|przeczytane|true)$/i;
@@ -733,58 +735,91 @@ function splitByH2Sections(content: string): ParsedSection[] | null {
 interface ParsedListItem {
   text: string;
   done: boolean;
-  isTask: boolean;
+  depth: number;
+  headings: string[];
+  following: string[];
 }
 
-function extractListItems(content: string): { items: ParsedListItem[]; leftover: string[] } {
+// Keep blocks in reading order. Headings introduce the next task, while images,
+// code and continuation paragraphs stay with the task that precedes them.
+function extractListItems(content: string) {
   const items: ParsedListItem[] = [];
-  const leftover: string[] = [];
-  const lines = content.split("\n");
-  let inFence = false;
-  let fenceBuf: string[] = [];
-
-  for (const line of lines) {
-    if (FENCE_RE.test(line)) {
-      if (!inFence) {
-        inFence = true;
-        fenceBuf = [line];
-      } else {
-        fenceBuf.push(line);
-        leftover.push(fenceBuf.join("\n"));
-        fenceBuf = [];
-        inFence = false;
+  const intro: string[] = [];
+  let headings: string[] = [];
+  let fence = "";
+  let onlyList = true;
+  const indents: number[] = [];
+  for (const line of content.split("\n")) {
+    const marker = FENCE_RE.exec(line)?.[1];
+    if (marker) fence = !fence ? marker : marker === fence ? "" : fence;
+    if (!marker && !fence) {
+      if (HEADING_RE.test(line)) {
+        headings.push(line.trim());
+        indents.length = 0;
+        continue;
       }
-      continue;
+      const task = TASK_RE.exec(line);
+      const match = task ?? BULLET_RE.exec(line) ?? ORDERED_RE.exec(line);
+      if (match) {
+        const text = (task ? task[3] ?? "" : match[2]!).trim();
+        if (!text) continue;
+        const indent = match[1]!.replace(/\t/g, "  ").length;
+        while (indents.length && indents.at(-1)! >= indent) indents.pop();
+        items.push({ text, done: !!task && task[2] !== " ", depth: indents.length, headings, following: [] });
+        indents.push(indent);
+        headings = [];
+        continue;
+      }
     }
-    if (inFence) {
-      fenceBuf.push(line);
-      continue;
-    }
-    const trimmed = line.trim();
-    if (!trimmed) continue;
-
-    const task = TASK_RE.exec(line);
-    if (task) {
-      const text = (task[3] ?? "").trim();
-      if (text) items.push({ text, done: task[2] !== " ", isTask: true });
-      continue;
-    }
-    const bullet = BULLET_RE.exec(line);
-    if (bullet) {
-      const text = bullet[2]!.trim();
-      if (text) items.push({ text, done: false, isTask: false });
-      continue;
-    }
-    const ordered = ORDERED_RE.exec(line);
-    if (ordered) {
-      const text = ordered[2]!.trim();
-      if (text) items.push({ text, done: false, isTask: false });
-      continue;
-    }
-    leftover.push(trimmed);
+    if (line.trim() && !/^\s*!\[/.test(line)) onlyList = false;
+    const dest = headings.length ? headings : items.at(-1)?.following ?? intro;
+    dest.push(line);
   }
-  if (fenceBuf.length > 0) leftover.push(fenceBuf.join("\n"));
-  return { items, leftover };
+  if (headings.length) (items.at(-1)?.following ?? intro).push(headings.join("\n"));
+  return { items, onlyList, intro: intro.join("\n").trim() };
+}
+
+// Feed titles are plain text. Rich task text belongs in the Markdown summary,
+// with only a short, readable preview in the title.
+function taskPreview(text: string, limit: number): string {
+  const plain = plainLines(text, 1)[0] || extractImages(text)[0]?.alt || "Załącznik";
+  const label = singleLine(plain
+    .replace(LINK_RE, (_, target, alias) => alias || target)
+    .replace(TASK_URL_RE, raw => {
+      const url = stripTrailingPunctuation(raw);
+      return urlFallbackTitle(url) + raw.slice(url.length);
+    }));
+  return label.length <= limit ? label : label.slice(0, limit - 1).replace(/[\uD800-\uDBFF]$/, "").trimEnd() + "…";
+}
+
+function listFeedEntry(item: ParsedListItem, now: number): FeedPageEntry {
+  const { text, depth, headings, following } = item;
+  const tags = dedupeTags(extractTags([text, ...headings, ...following].join("\n")));
+  const prefix = "↳ ".repeat(Math.min(depth, 10));
+  const limit = MAX_FEED_TITLE - prefix.length;
+  // Move only trailing tags that fit in the feed fields. Inline hashtags,
+  // fragments, excess tags and punctuation must stay in the sentence.
+  const line = text.replace(/(?:\s+#[\p{L}\p{N}_-]+)+$/u, suffix =>
+    suffix.trim().split(/\s+/).every(t => tags.includes(t.slice(1).toLowerCase())) ? "" : suffix,
+  );
+  const url = removeImages(line).match(TASK_URL_RE)?.[0];
+  const link = /^\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)(?: — (.+))?$/.exec(line);
+  let title = taskPreview(line, limit);
+  const indent = "  ".repeat(depth + 1);
+  const continuation = following.map(l => l.startsWith(indent) ? l.slice(indent.length) : l).join("\n").trim();
+  let detail = title === line && !(headings.length && continuation) ? "" : line;
+  if (link && !headings.length && taskPreview(link[1]!, limit) === link[1]) {
+    title = link[1];
+    detail = link[3] ?? "";
+  }
+  return makeFeedEntry({
+    title: prefix + title,
+    url: link?.[2] ?? (url ? stripTrailingPunctuation(url) : null),
+    summary: [headings.join("\n").trim(), detail, continuation].filter(Boolean).join("\n\n"),
+    tags,
+    read: item.done,
+    createdAt: now,
+  });
 }
 
 function splitIntoBlocks(content: string): string[] {
@@ -951,6 +986,19 @@ function convertMarkdownToFeed(fromType: "note" | "list" | "table", cleanBody: s
   const content = title ? rest : cleanBody;
   const pageTitle = title || "Feed";
   const sections = splitByH2Sections(content);
+  const list = extractListItems(content);
+  if (list.items.length && (fromType === "list" || (!sections && list.items.length >= 2 && list.onlyList))) {
+    const items = list.items.map(item => listFeedEntry(item, now));
+    if (list.intro) {
+      items.unshift(makeFeedEntry({
+        title: taskPreview(list.intro, MAX_FEED_TITLE),
+        summary: list.intro,
+        tags: extractTags(list.intro),
+        createdAt: now,
+      }));
+    }
+    return serializeFeedPage({ title: pageTitle, items });
+  }
 
   if (sections && sections.length > 0) {
     const items: FeedPageEntry[] = sections.map((sec) => {
@@ -965,46 +1013,6 @@ function convertMarkdownToFeed(fromType: "note" | "list" | "table", cleanBody: s
       });
     });
     return serializeFeedPage({ title: pageTitle, items });
-  }
-
-  const { items: listItems, leftover } = extractListItems(content);
-  const useItemList =
-    fromType === "list" ||
-    (listItems.length >= 2 && leftover.every((l) => /^!\[/.test(l) || HEADING_RE.test(l)));
-
-  if (useItemList && listItems.length > 0) {
-    const entries: FeedPageEntry[] = listItems.map((item) => {
-      const parsed = parseLinkAndText(item.text);
-      const imgs = extractImages(item.text).map((i) => i.raw).join("\n");
-      const summary = [parsed.detail, imgs].filter(Boolean).join("\n\n");
-      return makeFeedEntry({
-        title: parsed.title || item.text,
-        url: parsed.url,
-        summary,
-        tags: parsed.tags,
-        read: item.done,
-        createdAt: now,
-      });
-    });
-    if (leftover.length > 0) {
-      const extraText = leftover.join("\n\n");
-      if (entries.length > 0 && leftover.every((l) => /^!\[/.test(l))) {
-        const last = entries[entries.length - 1]!;
-        last.summary = [last.summary, extraText].filter(Boolean).join("\n\n");
-      } else {
-        const parsed = parseLinkAndText(extraText);
-        entries.push(
-          makeFeedEntry({
-            title: noteTitle(extraText) || "Załączniki",
-            url: parsed.url,
-            summary: extraText,
-            tags: parsed.tags,
-            createdAt: now,
-          }),
-        );
-      }
-    }
-    return serializeFeedPage({ title: pageTitle, items: entries });
   }
 
   // Prose note -> single FeedPageEntry preserving full Markdown (images & formatting)
@@ -1325,6 +1333,61 @@ function formatTitleLink(title: string, url: string | null): string {
   return title;
 }
 
+function feedToList(title: string, items: FeedPageEntry[]): string {
+  const lines = [title, ""];
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i]!;
+    let summary = item.summary;
+    // Only rejoin consecutive overflow parts that still match the original
+    // split and have the same editable fields, including the read state.
+    while (i + 1 < items.length) {
+      const prev = items[i]!;
+      const next = items[i + 1]!;
+      if (prev.summary.length + next.summary.length <= MAX_FEED_SUMMARY ||
+          prev.title !== next.title || prev.url !== next.url || prev.read !== next.read ||
+          prev.createdAt !== next.createdAt || prev.updatedAt !== next.updatedAt ||
+          JSON.stringify(prev.tags) !== JSON.stringify(next.tags) ||
+          splitDetail(prev.summary + next.summary, MAX_FEED_SUMMARY)[0] !== prev.summary) break;
+      summary += next.summary;
+      i++;
+    }
+
+    const prefix = /^(?:↳ )+/.exec(item.title)?.[0] ?? "";
+    const indent = " ".repeat(prefix.length);
+    const label = item.title.slice(prefix.length);
+    const presentTags = extractTags(label + "\n" + summary);
+    const tags = formatTagsMarkdown(item.tags.filter(t => !presentTags.includes(t.toLowerCase())));
+    const url = item.url && !summary.includes(item.url) && !label.includes(item.url) ? item.url : null;
+    const parts = summary.trim() ? summary.trim().split("\n") : [];
+    const matchesTitle = (line: string) => !!line && taskPreview(line, MAX_FEED_TITLE - prefix.length) === label;
+    if (parts[0] && HEADING_RE.test(parts[0])) {
+      // The first task of a section may also carry its introductory paragraphs.
+      const start = parts.findIndex(line => !HEADING_RE.test(line) && matchesTitle(line));
+      const context = parts.splice(0, start < 0 ? parts.length : start).join("\n").trim();
+      if (lines.at(-1)) lines.push("");
+      lines.push(context, "");
+    }
+    const first = parts[0] ?? "";
+    // Older conversions grouped a whole checklist under one section title.
+    if (TASK_RE.test(first)) {
+      if (lines.at(-1)) lines.push("");
+      lines.push(`## ${formatTitleLink(label, url)}${tags ? " " + tags : ""}`, "", ...parts, "");
+      continue;
+    }
+
+    let task = formatTitleLink(label, url);
+    if (matchesTitle(first)) {
+      task = formatTitleLink(parts.shift()!, url);
+    } else if (first && !/^(?:!\[|```|~~~|>|[-*+]\s|\d+[.)]\s)/.test(first)) {
+      task += " — " + parts.shift();
+    }
+    lines.push(`${indent}- [${item.read ? "x" : " "}] ${task}${tags ? " " + tags : ""}`);
+    if (parts[0]) lines.push("");
+    for (const part of parts) lines.push(part ? indent + "  " + part : "");
+  }
+  return lines.join("\n").trimEnd();
+}
+
 function convertFeedToMarkdown(cleanBody: string, target: "note" | "list" | "table"): string {
   const data = parseFeedPage(cleanBody);
   if (target === "note") {
@@ -1342,20 +1405,7 @@ function convertFeedToMarkdown(cleanBody: string, target: "note" | "list" | "tab
     return parts.join("\n\n");
   }
 
-  if (target === "list") {
-    const taskLines: string[] = [];
-    const belowBlocks: string[] = [];
-    for (const item of data.items) {
-      const imgs = extractImages(item.summary);
-      for (const img of imgs) belowBlocks.push(img.raw);
-      const summaryText = singleLine(removeImages(item.summary));
-      const tagsStr = formatTagsMarkdown(item.tags);
-      const label = formatTitleLink(item.title, item.url);
-      const details = [summaryText, tagsStr].filter(Boolean).join(" ");
-      taskLines.push(`- [${item.read ? "x" : " "}] ${label}${details ? ` — ${details}` : ""}`);
-    }
-    return [data.title, taskLines.join("\n"), ...belowBlocks].filter(Boolean).join("\n\n");
-  }
+  if (target === "list") return feedToList(data.title, data.items);
 
   // table
   const belowImages: string[] = [];

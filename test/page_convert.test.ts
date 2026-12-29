@@ -20,7 +20,7 @@ import {
   serializePanelsPage,
 } from "../shared/pages.ts";
 import { contentWarnings, privateBody } from "../shared/text.ts";
-import { MAX_CARD_DESC, type NoteKind, type NoteRecord } from "../shared/types.ts";
+import { MAX_CARD_DESC, MAX_FEED_SUMMARY, MAX_FEED_TITLE, type NoteKind, type NoteRecord } from "../shared/types.ts";
 import { fromServer, mergeNote, type LocalNote } from "../src/lib/db.ts";
 import { STARTER_TABLE } from "../src/lib/pagePreview.ts";
 import { Store, type Sql } from "../worker/store.ts";
@@ -272,6 +272,80 @@ test("markdown -> feed handles prose, lists, sections and tables cleanly", () =>
   assert.equal(tableData.items[0]!.read, true);
   assert.equal(tableData.items[1]!.title, "Hono");
   assert.equal(tableData.items[1]!.read, false);
+});
+
+test("list -> feed keeps individual tasks in order across sections, edits and nested checkboxes", () => {
+  const body = [
+    "Weekend", "", "## Dom", "", "Na sobotę", "",
+    "- [ ] **Zakupy**: mleko, sól — sprawdzić!",
+    "  - [x] Pieczywo (2 szt.)",
+    "    - [ ] Bułki",
+    "  - [ ] Warzywa #targ",
+    "", "## Praca", "",
+    "- [x] Zajrzeć do `src/lib` i [[Projekt|planu]].",
+  ].join("\n");
+  const feed = parseFeedPage(convertPageContent("list", body, "feed").body);
+  assert.deepEqual(feed.items.map(i => i.read), [false, true, false, false, true]);
+  assert.equal(feed.items[0]!.title, "Zakupy: mleko, sól — sprawdzić!");
+  assert.equal(feed.items[4]!.title.includes("`"), false);
+  assert.deepEqual(feed.items[3]!.tags, ["targ"]);
+  feed.items[1]!.read = false;
+  feed.items[2]!.title = feed.items[2]!.title.replace("Bułki", "Kajzerki");
+  const list = convertPageContent("feed", serializeFeedPage(feed), "list");
+  assert.equal(list.body, body.replace("[x] Pieczywo", "[ ] Pieczywo").replace("Bułki", "Kajzerki"));
+});
+
+test("list -> feed -> list keeps links, punctuation, attachments and code with the right task", () => {
+  const body = [
+    "Przegląd", "",
+    "- [ ] Zobacz [tekst](https://example.com/a), potem https://example.com/b.",
+    "- [x] [React](https://react.dev) — dokumentacja #frontend",
+    `- [ ] **Widok** ![Okno](${FILE_URL_1}) i [plik](${FILE_URL_2})`,
+    "", "  ```md", "  - [x] przykład", "  ## w kodzie", "  ```",
+    "- [ ] Czy działa https://example.com/wiki/Test_(a)?",
+    "- [ ] Koniec.",
+  ].join("\n");
+  const feed = parseFeedPage(convertPageContent("list", body, "feed").body);
+  assert.equal(feed.items.length, 5);
+  assert.equal(feed.items[0]!.url, "https://example.com/a");
+  assert.equal(feed.items[1]!.title, "React");
+  assert.equal(feed.items[2]!.title, "Widok i plik");
+  assert.ok(feed.items[2]!.summary.includes(FILE_URL_1));
+  assert.ok(feed.items[2]!.summary.includes(FILE_URL_2));
+  assert.equal(feed.items[3]!.url, "https://example.com/wiki/Test_(a)");
+  assert.equal(convertPageContent("feed", serializeFeedPage(feed), "list").body, body);
+});
+
+test("feed -> list preserves edited Markdown, old checklist sections and existing links and tags", () => {
+  const feed = parseFeedPage(convertPageContent("list", "Zadania\n\n- [ ] Opis\n- [ ] Dom\n- [ ] Koniec", "feed").body);
+  const url = "https://example.com/a";
+  Object.assign(feed.items[0]!, {
+    title: "Zmiana",
+    url,
+    summary: `Zobacz [brief](${url}) #ważne\n\n![Plan](${FILE_URL_1})`,
+    tags: ["ważne", "nowe"],
+    read: true,
+  });
+  feed.items[1]!.summary = "- [x] Stół\n  - [ ] Krzesła";
+  assert.equal(convertPageContent("feed", serializeFeedPage(feed), "list").body, [
+    "Zadania", "",
+    `- [x] Zmiana — Zobacz [brief](${url}) #ważne #nowe`, "",
+    `  ![Plan](${FILE_URL_1})`, "",
+    "## Dom", "", "- [x] Stół", "  - [ ] Krzesła", "",
+    "- [ ] Koniec",
+  ].join("\n"));
+});
+
+test("long task previews never become part of the task text", () => {
+  for (const size of [MAX_FEED_TITLE, MAX_FEED_SUMMARY + 100]) {
+    const text = "Początek " + "📌".repeat(size) + " koniec!";
+    const body = `Lista\n\n- [x] ${text}\n- [ ] Drugie`;
+    const feed = parseFeedPage(convertPageContent("list", body, "feed").body);
+    assert.ok(feed.items.every(i => i.title.length <= MAX_FEED_TITLE && i.title.isWellFormed()));
+    assert.ok(feed.items.every(i => i.summary.length <= MAX_FEED_SUMMARY && i.summary.isWellFormed()));
+    assert.equal(feed.items.map(i => i.summary).join(""), text);
+    assert.equal(convertPageContent("feed", serializeFeedPage(feed), "list").body, body);
+  }
 });
 
 test("markdown -> panels creates board columns from H2 headings and preserves R2 file refs", () => {
