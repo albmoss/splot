@@ -8,7 +8,7 @@ import {
   createStarterPanelsBody,
   isStructuredKind,
 } from "../../shared/pages.ts";
-import { extractTags, MAX_BODY, pageContent, privateBody, noteTitle, shareText } from "../../shared/text.ts";
+import { extractTags, MAX_BODY, pageContent, privateBody, noteTitle, shareText, taskProgress } from "../../shared/text.ts";
 import { db, mergeNote, type LocalNote } from "../lib/db.ts";
 import { hasDraft, writeDraft } from "../lib/draft.ts";
 import { fullDate } from "../lib/format.ts";
@@ -35,6 +35,7 @@ import {
   MaximizeIcon,
   MinimizeIcon,
   MoreIcon,
+  OrderIcon,
   PanelsIcon,
   PasteIcon,
   PinIcon,
@@ -205,6 +206,7 @@ export function NotePane({
   const [focused, setFocused] = useState(false);
   const [liveBody, setLiveBody] = useState("");
   const [lossy, setLossy] = useState<string | null>(null);
+  const tasks = useMemo(() => taskProgress(structured ? "" : liveBody), [structured, liveBody]);
   const [unlocked, setUnlocked] = useState<string | null>(null);
   const [viewer, setViewer] = useState<{ src: string; alt: string } | null>(null);
   const [toast, setToast] = useState(0);
@@ -702,9 +704,23 @@ export function NotePane({
             {historyAction}
             <hr />
             {privacyAction}
-            {!structured && (note?.kind === "list" || /^[ \t]*[-*+][ \t]+\[[ xX]\]/m.test(liveBody || note?.body || "")) && (
+            {!structured && !locked && (note?.kind === "list" || tasks.total > 0) && (
               <>
-                <div className="menu-section-title">Po zaznaczeniu zadania</div>
+                <div className="menu-section-title">Ukończone zadania</div>
+                {editor && tasks.done > 0 && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      closeMenu();
+                      const moved = moveCheckedDown(editor);
+                      onToast?.(moved ? "Przeniesiono ukończone zadania na dół" : "Ukończone zadania są już na dole");
+                    }}
+                  >
+                    <OrderIcon />
+                    <span>Przenieś teraz na dół</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   role="menuitemcheckbox"
@@ -716,7 +732,10 @@ export function NotePane({
                   }}
                 >
                   <ChecklistIcon />
-                  <span>Przenieś na koniec</span>
+                  <span className="task-sort-label">
+                    Automatycznie na dół
+                    <small>Na wszystkich listach</small>
+                  </span>
                   <span className="menu-switch" aria-hidden="true" />
                 </button>
               </>

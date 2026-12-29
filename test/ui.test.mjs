@@ -411,7 +411,7 @@ def check_wide_features(page, browser_name):
     assert abs(page.locator('.folder-view .large-title').bounding_box()['y'] - page.locator('.list-view .large-title').bounding_box()['y']) < 1
     page.click('.folder-reveal')
     page.click('.note-toolbar .more-button')
-    switch = page.get_by_role("menuitemcheckbox", name="Przenieś na koniec")
+    switch = page.get_by_role("menuitemcheckbox", name="Automatycznie na dół")
     assert switch.is_checked()
     assert page.locator('#note-menu .menu-tiles button').all_inner_texts() == ["Przypnij", "Kopiuj", "Przenieś"]
     assert not page.locator('#note-menu :text("Uporządkuj teraz")').count()
@@ -437,6 +437,13 @@ def check_wide_features(page, browser_name):
     page.click('.note-toolbar .more-button')
     page.click('#note-menu [role="menuitemcheckbox"][aria-checked="true"]', timeout=5000)
     page.wait_for_selector('.row[aria-current="true"] [aria-label="Prywatne"]', state="detached", timeout=5000)
+    page.click('.note-toolbar .more-button')
+    assert not switch.is_checked()
+    page.get_by_role("menuitem", name="Przenieś teraz na dół").click()
+    assert not tasks.first.locator('input').is_checked()
+    assert tasks.last.locator('input').is_checked()
+    tasks.last.locator('label').click()
+    tasks.first.locator('label').click()
     page.click('.note-toolbar .more-button')
     assert not switch.is_checked()
     switch.click()
@@ -644,6 +651,31 @@ def check_desktop_new_features(page, browser_name):
     page.locator('.all-folders-pill').click()
     page.wait_for_function("() => !document.documentElement.hasAttribute('data-vt')")
     page.wait_for_timeout(100)
+
+    check_legacy_tasks(page, browser_name)
+
+
+def check_legacy_tasks(page, browser_name):
+    # Older notes can have a separate task list node for each checkbox.
+    title = f"Zadania z odstępami {browser_name}"
+    body = title + "\n\n- [x] A\n\n- [ ] B\n\n- [x] C\n\n## Jutro\n\n- [ ] D"
+    now = int(time() * 1000)
+    change = {"id": f"legacy-tasks-{browser_name}", "kind": "note", "body": body, "baseRev": 0,
+              "createdAt": now, "editedAt": now, "updatedAt": now, "deletedAt": None, "pinned": False}
+    assert page.evaluate("""async change => (await fetch('/api/sync', {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({lastRev: 0, changes: [change]})
+    })).ok""", change)
+    page.locator('.row-title', has_text=title).first.click(timeout=8000)
+    tasks = page.locator('.note-content ul[data-type="taskList"] > li')
+    tasks.nth(3).wait_for(timeout=5000)
+    page.click('.note-toolbar .more-button')
+    page.get_by_role("menuitem", name="Przenieś teraz na dół").click()
+    labels = tasks.locator(':scope > div')
+    assert labels.all_inner_texts() == ["B", "A", "C", "D"]
+    tasks.first.locator('label').click()
+    assert labels.all_inner_texts() == ["A", "C", "B", "D"]
+    page.click('.note-pane button[aria-label="Zamknij stronę"]')
 
 BOARD_DOCK_CARDS = 8
 

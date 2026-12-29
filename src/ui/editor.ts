@@ -15,22 +15,48 @@ import type { NoteKind } from "../../shared/types.ts";
 import { cachedFileUrl, fileId, resolveFileUrl } from "../lib/files.ts";
 import { moveCheckedEnabled } from "../lib/prefs.ts";
 
-function sortTasks(tr: Transaction, start: number) {
-  const list = tr.doc.resolve(start).parent;
-  const items = [...list.content.content].sort((a, b) => Number(a.attrs.checked) - Number(b.attrs.checked));
-  if (items.some((child, i) => child !== list.child(i))) {
-    tr.replaceWith(start, start + list.content.size, items);
+// Blank lines in older Markdown can produce several adjacent taskList nodes.
+function sortTasks(tr: Transaction, listPos: number, last?: PMNode) {
+  let start = listPos;
+  for (;;) {
+    const before = tr.doc.resolve(start).nodeBefore;
+    if (before?.type.name !== "taskList") break;
+    start -= before.nodeSize;
   }
+  const lists: PMNode[] = [];
+  let end = start;
+  while (end < tr.doc.content.size) {
+    const next = tr.doc.resolve(end).nodeAfter;
+    if (next?.type.name !== "taskList") break;
+    lists.push(next);
+    end += next.nodeSize;
+  }
+
+  const items = lists.flatMap((list) => list.content.content);
+  const rank = (item: PMNode) => item === last ? 2 : Number(item.attrs.checked);
+  const sorted = [...items].sort((a, b) => rank(a) - rank(b));
+  if (sorted.every((item, i) => item === items[i])) return;
+
+  // Preserve the original block boundaries and keep subtasks attached to their parent.
+  let offset = 0;
+  tr.replaceWith(start, end, lists.map((list) => {
+    const children = sorted.slice(offset, offset + list.childCount);
+    offset += list.childCount;
+    return list.type.create(list.attrs, children, list.marks);
+  }));
 }
 
 export function moveCheckedDown(editor: Editor) {
   const tr = editor.state.tr;
   const starts: number[] = [];
-  tr.doc.descendants((node, pos) => {
-    if (node.type.name === "taskList") starts.push(pos + 1);
+  tr.doc.descendants((node, pos, parent, index) => {
+    if (node.type.name === "taskList" && (!index || parent?.child(index - 1).type.name !== "taskList")) {
+      starts.push(pos);
+    }
   });
   for (const start of starts.reverse()) sortTasks(tr, start);
   if (tr.docChanged) editor.view.dispatch(tr);
+  return tr.docChanged;
 }
 
 function toggleTask(view: EditorView, event: Event) {
@@ -49,7 +75,8 @@ function toggleTask(view: EditorView, event: Event) {
     if (node.type.name !== "taskItem") continue;
     const tr = view.state.tr.setNodeMarkup($pos.before(depth), undefined, { ...node.attrs, checked: input.checked });
     if (moveCheckedEnabled()) {
-      sortTasks(tr, $pos.start(depth - 1));
+      const last = input.checked ? tr.doc.nodeAt($pos.before(depth)) : null;
+      sortTasks(tr, $pos.before(depth - 1), last ?? undefined);
     }
     view.dispatch(tr);
     return;
