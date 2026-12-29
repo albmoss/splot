@@ -483,63 +483,55 @@ export function NotePane({
   const convertPage = useCallback(
     async (target: PageTargetType, announce = true) => {
       if (!noteId || !note || trash || note.kind === "inspiration" || locked) return;
-      let freshKind: NoteKind = note.kind;
-      let sourceBody: string;
       if (isStructuredKind(note.kind)) {
         flushTitleRef.current?.();
         await pendingStructured.current;
-        const fresh = await db.notes.get(noteId);
-        freshKind = fresh?.kind ?? note.kind;
-        if (freshKind === "inspiration") return;
-        sourceBody = fresh ? fresh.body : note.body;
       } else {
         clearTimeout(timer.current);
         timer.current = undefined;
         await flushDraft();
-        sourceBody = editor && !editor.isDestroyed ? editor.getMarkdown() : liveBody;
       }
 
-      if (currentPageType({ kind: freshKind, body: sourceBody }) === target) return;
-
-      const converted = convertPageContent(freshKind, sourceBody, target);
-      if ((isPrivate ? privateBody(converted.body) : converted.body).length > MAX_BODY) {
+      const fresh = await db.notes.get(noteId);
+      if (!fresh || fresh.deletedAt || fresh.kind !== note.kind || currentPageType(fresh) === target) return;
+      const converted = convertPageContent(fresh.kind, fresh.body, target);
+      // An inline privacy tag can move inside a JSON fence, where tag extraction ignores it.
+      const body = fresh.tags.includes("prywatne") ? privateBody(converted.body) : converted.body;
+      if (body.length > MAX_BODY) {
         onToast?.("Brak miejsca na stronie");
         return;
       }
 
-      if (isStructuredKind(converted.kind)) {
-        loadedId.current = null;
-        await change(noteId, () => ({
+      let stale = false;
+      await change(noteId, current => {
+        stale = !!current.deletedAt || current.kind !== fresh.kind || current.body !== fresh.body || hasDraft(noteId);
+        return stale ? null : {
           kind: converted.kind,
-          body: converted.body,
-          tags: extractTags(converted.body),
+          body,
+          tags: extractTags(body),
           editedAt: Date.now(),
-        }));
-      } else {
-        const wasStructured = isStructuredKind(freshKind);
-        await change(noteId, () => ({
-          kind: converted.kind,
-          body: converted.body,
-          tags: extractTags(converted.body),
-          editedAt: Date.now(),
-        }));
-        if (!wasStructured) {
-          kind.current = converted.kind;
-          lastBody.current = converted.body;
-          setLiveKind(converted.kind);
-          setLiveBody(converted.body);
-          if (editor && !editor.isDestroyed) {
-            setEditorKind(editor, converted.kind);
-            loadDocument(editor, converted.body);
-            setLossy(markdownSignature(editor.getMarkdown()) === markdownSignature(converted.body) ? null : noteId);
-            editor.commands.focus("end", { scrollIntoView: false });
-          }
+        };
+      });
+      if (stale) {
+        onToast?.("Treść strony się zmieniła. Spróbuj ponownie.");
+        return;
+      }
+      if (!isStructuredKind(converted.kind) && !isStructuredKind(fresh.kind) && loadedId.current === noteId) {
+        kind.current = converted.kind;
+        lastBody.current = converted.body;
+        setLiveKind(converted.kind);
+        setLiveBody(converted.body);
+        if (editor && !editor.isDestroyed) {
+          setEditorKind(editor, converted.kind);
+          loadDocument(editor, converted.body);
+          setLossy(markdownSignature(editor.getMarkdown()) === markdownSignature(converted.body) ? null : noteId);
+          editor.commands.focus("end", { scrollIntoView: false });
         }
       }
 
       if (announce) onToast?.(`Zmieniono na: ${PAGE_TYPE_LABELS[target]}`);
     },
-    [noteId, note, trash, locked, editor, liveBody, isPrivate, onToast],
+    [noteId, note, trash, locked, editor, onToast],
   );
 
   const isStarterState = Boolean(!trash && note && note.kind === "note" && isStarterBody(liveBody));

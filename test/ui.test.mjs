@@ -386,6 +386,7 @@ def check_wide_features(page, browser_name):
     page.locator('.all-folders-pill').click()
     page.click('.list-pane button[aria-label="Nowa strona"]')
     page.click('.page-starter button:has-text("Lista")')
+    page.wait_for_selector('.page-type-trigger:has-text("Lista")', timeout=5000)
     page.wait_for_selector('.note-content .ProseMirror', timeout=5000)
     page.focus('.note-content .ProseMirror')
     page.keyboard.type("Lista zakupów")
@@ -517,6 +518,16 @@ def check_wide_features(page, browser_name):
     page.wait_for_selector('.note-content', timeout=5000)
     page.wait_for_selector('.page-type-trigger:has-text("Notatka")', timeout=5000)
     assert "mleko" in page.locator('.note-content').inner_text()
+
+    # A tag typed into the body must keep protecting the page outside the JSON fence.
+    page.locator('.note-content .ProseMirror').focus()
+    page.keyboard.press('Control+End')
+    page.keyboard.insert_text(" #prywatne zakupy")
+    page.click('.page-type-trigger')
+    page.locator('#page-type-menu button', has_text="Feed").click()
+    page.wait_for_selector('.note-pane[data-structured="feed"]', timeout=5000)
+    row.locator('[aria-label="Prywatne"]').wait_for(timeout=5000)
+    assert "mleko" in page.locator('.note-pane').inner_text()
 
     # Verify list-pane scrollbar stability (no horizontal squeeze/jump when overflow toggles)
     search_input = page.locator('.list-header .search input')

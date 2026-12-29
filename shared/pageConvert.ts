@@ -6,9 +6,9 @@ import {
   parseFeedPage,
   parseGalleryPage,
   parsePanelsPage,
-  serializeFeedPage,
-  serializeGalleryPage,
-  serializePanelsPage,
+  serializeFeedPage as writeFeed,
+  serializeGalleryPage as writeGallery,
+  serializePanelsPage as writePanels,
   type FeedPageEntry,
   type GalleryPageItem,
   type PanelsPageCard,
@@ -121,18 +121,54 @@ function stripInlineTags(text: string): string {
   return cleaned || text.trim();
 }
 
-function truncatePreservingFiles(text: string, max: number): string {
-  const trimmed = text.trim();
-  if (trimmed.length <= max) return trimmed;
-  const refs = extractFileRefs(trimmed);
-  let cut = `${trimmed.slice(0, Math.max(0, max - 1)).trimEnd()}…`;
-  const missing = refs.filter((ref) => !cut.includes(ref));
-  if (missing.length === 0) return cut;
-  const suffix = `\n${missing.join(" ")}`;
-  if (suffix.length >= max) return suffix.trim().slice(0, max);
-  const avail = max - suffix.length - 1;
-  cut = avail > 0 ? `${trimmed.slice(0, avail).trimEnd()}…${suffix}` : suffix.trim();
-  return cut.slice(0, max);
+// Keep long paragraphs in the detail field and split overflow into editable items.
+function fitTitle(raw: string, detail: string, limit: number) {
+  const title = singleLine(raw) || "Bez tytułu";
+  if (title.length <= limit) return { title, detail: detail.trim() };
+  const preview = title.slice(0, limit - 1).replace(/[\uD800-\uDBFF]$/, "").trimEnd();
+  return {
+    title: preview + "…",
+    detail: detail.includes(raw) ? detail.trim() : [raw, detail].filter(Boolean).join("\n\n").trim(),
+  };
+}
+
+function splitDetail(text: string, limit: number): string[] {
+  const parts: string[] = [];
+  let start = 0;
+  while (text.length - start > limit) {
+    const chunk = text.slice(start, start + limit);
+    const boundary = Math.max(chunk.lastIndexOf("\n"), chunk.lastIndexOf(" "));
+    let end = start + (boundary >= limit / 2 ? boundary + 1 : limit);
+    const nearEnd = text.slice(end - 100, end + 12);
+    const file = nearEnd.lastIndexOf("/api/files/", 99);
+    if (file >= 0 && !/[\s)]/.test(nearEnd.slice(file, 100))) end -= 100 - file;
+    if (/[\uD800-\uDBFF]/.test(text[end - 1]!)) end--;
+    parts.push(text.slice(start, end));
+    start = end;
+  }
+  parts.push(text.slice(start));
+  return parts;
+}
+
+function serializePanelsPage(data: Parameters<typeof writePanels>[0]) {
+  const cards = data.cards.flatMap(card => splitDetail(card.description, MAX_CARD_DESC).map((description, i) => ({
+    ...card, id: i ? crypto.randomUUID() : card.id, description,
+  })));
+  return writePanels({ ...data, cards });
+}
+
+function serializeFeedPage(data: Parameters<typeof writeFeed>[0]) {
+  const items = data.items.flatMap(item => splitDetail(item.summary, MAX_FEED_SUMMARY).map((summary, i) => ({
+    ...item, id: i ? crypto.randomUUID() : item.id, summary,
+  })));
+  return writeFeed({ ...data, items });
+}
+
+function serializeGalleryPage(data: Parameters<typeof writeGallery>[0]) {
+  const items = data.items.flatMap(item => splitDetail(item.note, 1000).map((note, i) => ({
+    ...item, id: i ? crypto.randomUUID() : item.id, note,
+  })));
+  return writeGallery({ ...data, items });
 }
 
 function singleLine(text: string): string {
@@ -255,8 +291,8 @@ function splitMarkdownTitle(body: string): { title: string; titleRaw: string; re
     BARE_URL_RE.test(first) ||
     extractFileRefs(first).length > 0,
   );
-  if (!rest && hasRichInline) {
-    return { title: "", titleRaw: "", rest: first };
+  if (first.length > 120 || (!rest && hasRichInline)) {
+    return { title: "", titleRaw: "", rest: body.trim() };
   }
 
   const cleanTitle = first.replace(/^#\s+/, "").trim();
@@ -815,11 +851,12 @@ function makeFeedEntry(opts: {
   createdAt?: number;
 }): FeedPageEntry {
   const now = opts.createdAt ?? Date.now();
+  const { title, detail } = fitTitle(opts.title, opts.summary ?? "", MAX_FEED_TITLE);
   return {
     id: crypto.randomUUID(),
-    title: (singleLine(opts.title) || "Bez tytułu").slice(0, MAX_FEED_TITLE),
+    title,
     url: opts.url?.trim() || null,
-    summary: truncatePreservingFiles(opts.summary ?? "", MAX_FEED_SUMMARY),
+    summary: detail,
     tags: dedupeTags(opts.tags ?? []),
     read: opts.read === true,
     readAt: opts.read === true ? now : null,
@@ -957,10 +994,8 @@ function convertMarkdownToFeed(fromType: "note" | "list" | "table", cleanBody: s
     if (leftover.length > 0) {
       const extraText = leftover.join("\n\n");
       if (entries.length > 0 && leftover.every((l) => /^!\[/.test(l))) {
-        entries[entries.length - 1]!.summary = truncatePreservingFiles(
-          [entries[entries.length - 1]!.summary, extraText].filter(Boolean).join("\n\n"),
-          MAX_FEED_SUMMARY,
-        );
+        const last = entries[entries.length - 1]!;
+        last.summary = [last.summary, extraText].filter(Boolean).join("\n\n");
       } else {
         const parsed = parseLinkAndText(extraText);
         entries.push(
@@ -999,12 +1034,13 @@ function makePanelCard(opts: {
   tags?: string[];
   createdAt?: number;
 }): PanelsPageCard {
+  const { title, detail } = fitTitle(opts.title, opts.description ?? "", MAX_CARD_TITLE);
   return {
     id: crypto.randomUUID(),
     columnId: opts.columnId,
-    title: (singleLine(opts.title) || "Bez tytułu").slice(0, MAX_CARD_TITLE),
+    title,
     url: opts.url?.trim() || null,
-    description: truncatePreservingFiles(opts.description ?? "", MAX_CARD_DESC),
+    description: detail,
     subcategory: (opts.subcategory ?? "").trim().slice(0, MAX_SUBCATEGORY),
     tags: dedupeTags(opts.tags ?? []),
     sourceFeedNoteId: null,
@@ -1054,7 +1090,7 @@ function ensureR2RefsInPanelCards(cleanBody: string, cards: PanelsPageCard[], fa
   const refsMarkdown = missing.map((ref) => `![załącznik](${ref})`).join("\n");
   if (cards.length > 0) {
     const last = cards[cards.length - 1]!;
-    last.description = truncatePreservingFiles([last.description, refsMarkdown].filter(Boolean).join("\n\n"), MAX_CARD_DESC);
+    last.description = [last.description, refsMarkdown].filter(Boolean).join("\n\n");
   } else {
     cards.push(
       makePanelCard({
@@ -1162,12 +1198,13 @@ function makeGalleryItem(opts: {
   createdAt?: number;
 }): GalleryPageItem {
   const tag = (opts.tag ?? "").trim().replace(/^#+/, "").toLowerCase();
+  const { title, detail } = fitTitle(opts.title, opts.note ?? "", 160);
   return {
     id: crypto.randomUUID(),
-    title: (singleLine(opts.title) || "Bez tytułu").slice(0, 160),
+    title,
     url: opts.url?.trim() || null,
     image: opts.image?.trim() || null,
-    note: (opts.note ?? "").trim(),
+    note: detail,
     tag: tag === "prywatne" ? "" : tag,
     createdAt: opts.createdAt ?? Date.now(),
   };

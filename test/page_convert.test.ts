@@ -302,6 +302,19 @@ test("markdown -> panels creates board columns from H2 headings and preserves R2
   }
 });
 
+test("long paragraphs survive title limits and overflow into editable items", () => {
+  const paragraph = "a".repeat(1999) + "📌" + "b".repeat(42000) + " koniec";
+  const feed = parseFeedPage(convertPageContent("note", paragraph, "feed").body).items;
+  const gallery = parseGalleryPage(convertPageContent("note", paragraph, "gallery").body).items;
+  const cards = parsePanelsPage(convertPageContent("note", paragraph, "panels").body).cards;
+  assert.equal(feed.map(i => i.summary).join(""), paragraph);
+  assert.equal(gallery.map(i => i.note).join(""), paragraph);
+  assert.equal(cards.map(c => c.description).join(""), paragraph);
+  assert.equal(new Set(cards.map(c => c.id)).size, cards.length);
+  assert.ok(cards.every(c => c.description.length <= MAX_CARD_DESC && c.description.isWellFormed()));
+  assert.ok(gallery.every(i => i.note.length <= 1000 && i.note.isWellFormed()));
+});
+
 test("markdown -> gallery turns images into gallery items with image src and keeps text items", () => {
   const body = [
     "Inspiracje",
