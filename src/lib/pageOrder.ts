@@ -1,4 +1,7 @@
+import { pageType } from "../../shared/pages.ts";
 import type { NoteRecord } from "../../shared/types.ts";
+
+export { pageType };
 
 export type OrderMode = "date" | "type" | "manual";
 export interface PageOrder {
@@ -11,13 +14,6 @@ export const defaultOrder: PageOrder = { mode: "date", ids: [] };
 export const orderLabels = { date: "Data edycji", type: "Typ strony", manual: "Ręcznie" };
 const groups = { note: "Notatki", list: "Listy", table: "Tabele", panels: "Panele", feed: "Feedy", gallery: "Galerie", inspiration: "Inspiracje" };
 const types = Object.keys(groups);
-
-export function pageType(note: Pick<NoteRecord, "kind" | "body">) {
-  if (note.kind !== "note") return note.kind;
-  const start = note.body.trimStart().split(/\r?\n/, 5).filter((line) => line.trim());
-  const header = start[0]?.startsWith("|") ? 0 : 1;
-  return start[header]?.startsWith("|") && /^\|(?:\s*:?-+:?\s*\|)+\s*$/.test(start[header + 1] ?? "") ? "table" : "note";
-}
 
 export function typeLabel(note: NoteRecord) {
   return groups[pageType(note)];

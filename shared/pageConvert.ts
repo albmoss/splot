@@ -3,6 +3,7 @@ import {
   createEmptyGalleryBody,
   createStarterPanelsBody,
   DEFAULT_LINK_COLUMNS,
+  pageType,
   parseFeedPage,
   parseGalleryPage,
   parsePanelsPage,
@@ -72,14 +73,8 @@ const STATUS_DONE_RE = /^(?:☑|✓|✔|x|done|tak|gotowe|zrobione|przeczytane|t
 const STATUS_TODO_RE = /^(?:☐|nie|todo|do zrobienia|false|pending|-)$/i;
 
 export function currentPageType(note: Pick<NoteRecord, "kind" | "body">): PageTargetType {
-  if (note.kind !== "note") {
-    return note.kind === "inspiration" ? "note" : note.kind;
-  }
-  const start = note.body.trimStart().split(/\r?\n/, 5).filter((line) => line.trim());
-  const header = start[0]?.startsWith("|") ? 0 : 1;
-  return start[header]?.startsWith("|") && TABLE_SEP_RE.test(start[header + 1] ?? "")
-    ? "table"
-    : "note";
+  const type = pageType(note);
+  return type === "inspiration" ? "note" : type;
 }
 
 function stripTrailingPunctuation(url: string): string {

@@ -522,8 +522,26 @@ test("mergeNote performs 3-way kind merge and avoids corrupting JSON across stru
   assert.doesNotThrow(() => parseFeedPage(mergedStructConflict.body));
 });
 
-test("Store.restoreVersion infers kind from restored version body", () => {
+test("sync snapshots rapid page conversions and restores the original list even when the text did not change", () => {
   const store = makeStore();
+  const list = record("Zakupy\n\n- [ ] chleb", "list");
+  const push = (kind: NoteKind, body: string, baseRev: number) => {
+    const change = { ...list, baseRev, kind, body, updatedAt: baseRev + 1 };
+    return store.sync({ since: baseRev, changes: [change] }, "user", baseRev + 1).rev;
+  };
+  const rev = push("list", list.body, 0);
+  const noteRev = push("note", list.body, rev);
+  const tableRev = push("note", STARTER_TABLE, noteRev);
+  push("gallery", createEmptyGalleryBody(), tableRev);
+  const versions = store.listVersions(list.id);
+  assert.deepEqual(versions.map(v => v.body), [STARTER_TABLE, list.body, list.body]);
+  assert.equal(store.restoreVersion(list.id, versions[2]!.id, "user", 10)?.kind, "list");
+  assert.equal(store.restoreVersion(list.id, versions[1]!.id, "user", 11)?.kind, "note");
+});
+
+test("legacy versions survive migration and restore their structured type", () => {
+  const db = new DatabaseSync(":memory:");
+  const store = makeStore(db);
   const id = "note-restore-1";
   const t0 = 1_000_000;
 
@@ -536,6 +554,9 @@ test("Store.restoreVersion infers kind from restored version body", () => {
   const galleryBody = convertPageContent("feed", feedBody, "gallery").body;
   store.updateNote(id, { body: galleryBody, kind: "gallery" }, "user", t0 + 2_000);
 
+  db.exec("ALTER TABLE note_versions DROP COLUMN kind");
+  makeStore(db);
+  makeStore(db);
   const versions = store.listVersions(id);
   assert.equal(versions.length, 2);
   const feedVersion = versions.find((v) => v.body.includes("```splot-feed"))!;

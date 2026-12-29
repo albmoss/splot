@@ -3,6 +3,7 @@ import { linkKey, linkTargets } from "../shared/links.ts";
 import { mergeText } from "../shared/merge.ts";
 import {
   isStructuredKind,
+  isTableBody,
   parseFeedPage,
   parsePanelsPage,
   serializeFeedPage,
@@ -97,6 +98,7 @@ const SCHEMA = [
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     note_id TEXT NOT NULL,
     body TEXT NOT NULL,
+    kind TEXT,
     saved_at INTEGER NOT NULL,
     created_at INTEGER NOT NULL,
     reason TEXT NOT NULL,
@@ -283,6 +285,7 @@ interface VersionRow {
   id: number;
   note_id: string;
   body: string;
+  kind: NoteKind | null;
   saved_at: number;
   created_at: number;
   reason: VersionReason;
@@ -928,6 +931,8 @@ export class Store {
     const columns = new Set(sql.all<{ name: string }>("PRAGMA table_info(notes)").map((column) => column.name));
     if (!columns.has("folder_id")) sql.run("ALTER TABLE notes ADD COLUMN folder_id TEXT");
     if (!columns.has("kind")) sql.run("ALTER TABLE notes ADD COLUMN kind TEXT NOT NULL DEFAULT 'note'");
+    const versionColumns = sql.all<{ name: string }>("PRAGMA table_info(note_versions)");
+    if (!versionColumns.some(column => column.name === "kind")) sql.run("ALTER TABLE note_versions ADD COLUMN kind TEXT");
     const tokenColumns = new Set(sql.all<{ name: string }>("PRAGMA table_info(api_tokens)").map((column) => column.name));
     if (!tokenColumns.has("folders")) sql.run("ALTER TABLE api_tokens ADD COLUMN folders TEXT");
     if (!tokenColumns.has("board")) sql.run("ALTER TABLE api_tokens ADD COLUMN board INTEGER NOT NULL DEFAULT 1");
@@ -954,23 +959,24 @@ export class Store {
     return this.sql.all("SELECT 1 FROM tombstones WHERE id = ?", id).length > 0;
   }
 
-  private addVersion(noteId: string, body: string, savedAt: number, reason: VersionReason, author: string, now: number) {
-    if (!body.trim()) return;
+  private addVersion(row: Pick<NoteRow, "id" | "body" | "kind" | "edited_at" | "updated_by">, reason: VersionReason, now: number) {
+    if (!row.body.trim()) return;
     this.sql.run(
-      "INSERT INTO note_versions (note_id, body, saved_at, created_at, reason, author) VALUES (?, ?, ?, ?, ?, ?)",
-      noteId,
-      body,
-      savedAt,
+      "INSERT INTO note_versions (note_id, body, kind, saved_at, created_at, reason, author) VALUES (?, ?, ?, ?, ?, ?, ?)",
+      row.id,
+      row.body,
+      row.kind,
+      row.edited_at,
       now,
       reason,
-      author,
+      row.updated_by,
     );
     this.sql.run(
       `DELETE FROM note_versions WHERE note_id = ? AND id <= (
          SELECT id FROM note_versions WHERE note_id = ? ORDER BY id DESC LIMIT 1 OFFSET ?
        )`,
-      noteId,
-      noteId,
+      row.id,
+      row.id,
       MAX_VERSIONS,
     );
   }
@@ -982,7 +988,7 @@ export class Store {
     )[0];
     const reference = last?.created_at ?? existing.created_at;
     if (existing.updated_by !== author || now - reference >= SNAPSHOT_GAP_MS) {
-      this.addVersion(existing.id, existing.body, existing.edited_at, "auto", existing.updated_by, now);
+      this.addVersion(existing, "auto", now);
     }
   }
 
@@ -1072,9 +1078,12 @@ export class Store {
     const fastForward = c.baseRev === existing.rev;
     if (merge && !fastForward) return false;
     if (fastForward || next.updated_at > existing.updated_at) {
-      if (c.body !== existing.body) {
-        if (fastForward) this.maybeSnapshot(existing, author, now);
-        else this.addVersion(existing.id, existing.body, existing.edited_at, "conflict", existing.updated_by, now);
+      if (c.body !== existing.body || next.kind !== existing.kind) {
+        if (!fastForward) this.addVersion(existing, "conflict", now);
+        else if (next.kind !== existing.kind || (next.kind === "note" && isTableBody(existing.body) !== isTableBody(next.body))) {
+          this.addVersion(existing, "auto", now);
+        }
+        else this.maybeSnapshot(existing, author, now);
       }
       this.write({
         ...next,
@@ -1083,7 +1092,7 @@ export class Store {
       });
       return true;
     }
-    if (c.body !== existing.body) this.addVersion(c.id, c.body, next.edited_at, "conflict", author, now);
+    if (c.body !== existing.body || next.kind !== existing.kind) this.addVersion(next, "conflict", now);
     return false;
   }
 
@@ -1406,8 +1415,8 @@ export class Store {
       ) {
         return toRecord(existing);
       }
-      if (bodyChanged) {
-        this.addVersion(existing.id, existing.body, existing.edited_at, "agent", existing.updated_by, now);
+      if (bodyChanged || kind !== existing.kind) {
+        this.addVersion(existing, "agent", now);
       }
       return toRecord(
         this.write({
@@ -1441,16 +1450,10 @@ export class Store {
         noteId,
       )[0];
       if (!existing || !version) return null;
-      this.addVersion(existing.id, existing.body, existing.edited_at, "restore", existing.updated_by, now);
-      const restoredKind = /```splot-feed\s*\n[\s\S]*?\n```/.test(version.body)
-        ? "feed"
-        : /```splot-panels\s*\n[\s\S]*?\n```/.test(version.body)
-          ? "panels"
-          : /```splot-gallery\s*\n[\s\S]*?\n```/.test(version.body)
-            ? "gallery"
-            : isStructuredKind(existing.kind)
-              ? "note"
-              : existing.kind;
+      this.addVersion(existing, "restore", now);
+      // Versions saved before page conversion had no kind column.
+      const legacyKind = /```splot-(feed|panels|gallery)\s*\n[\s\S]*?\n```/.exec(version.body)?.[1];
+      const restoredKind = version.kind ?? (isNoteKind(legacyKind) ? legacyKind : isStructuredKind(existing.kind) ? "note" : existing.kind);
       return toRecord(
         this.write({
           id: noteId,

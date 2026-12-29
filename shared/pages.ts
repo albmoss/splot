@@ -2,6 +2,7 @@ import {
   isPanelCardStyle,
   isPanelColor,
   isPanelLayout,
+  type NoteRecord,
   type PanelCardStyle,
   type PanelColor,
   type PanelLayout,
@@ -81,6 +82,17 @@ export const DEFAULT_LINK_COLUMNS: readonly { name: string; color: PanelColor }[
 
 export function isStructuredKind(kind: string): kind is "feed" | "panels" | "gallery" {
   return kind === "feed" || kind === "panels" || kind === "gallery";
+}
+
+export function pageType(note: Pick<NoteRecord, "kind" | "body">) {
+  if (note.kind !== "note") return note.kind;
+  return isTableBody(note.body) ? "table" : "note";
+}
+
+export function isTableBody(body: string): boolean {
+  const start = body.trimStart().split(/\r?\n/, 5).filter((line) => line.trim());
+  const header = start[0]?.startsWith("|") ? 0 : 1;
+  return !!start[header]?.startsWith("|") && /^\|(?:\s*:?-+:?\s*\|)+\s*$/.test(start[header + 1] ?? "");
 }
 
 function firstTitleLine(body: string, fallback: string): string {
