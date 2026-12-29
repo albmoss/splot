@@ -365,21 +365,11 @@ export function GalleryPage({ note, readOnly, backButton, toolbarEnd, typeSwitch
               }}
             />
             {tags.length > 0 && (
-              <div className="page-filter-chips" role="tablist" aria-label="Tagi">
-                <button
-                  type="button"
-                  role="tab"
-                  className="chip"
-                  aria-pressed={tagFilter === null}
-                  onClick={() => setTagFilter(null)}
-                >
-                  Wszystkie
-                </button>
+              <div className="page-filter-chips" role="group" aria-label="Tagi">
                 {tags.map(([tag]) => (
                   <button
                     key={tag}
                     type="button"
-                    role="tab"
                     className="chip"
                     aria-pressed={tagFilter === tag}
                     onClick={() => setTagFilter((cur) => (cur === tag ? null : tag))}
@@ -414,45 +404,35 @@ export function GalleryPage({ note, readOnly, backButton, toolbarEnd, typeSwitch
                           onOpen={() => setViewer({ src: item.image!, alt: item.title })}
                         />
                       ) : (
-                        <div className="gallery-cover-placeholder" data-tone={ph.tone}>
+                        <div className="gallery-cover-placeholder" data-tone={ph.tone} aria-hidden="true">
                           <span className="gallery-cover-mono">{ph.letters}</span>
-                          {host && <span className="gallery-cover-domain">{host}</span>}
                         </div>
                       )}
-                      <div className="gallery-card-actions">
-                        {item.url && (
-                          <a
-                            className="gallery-icon-btn"
-                            href={item.url}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            aria-label="Otwórz link"
-                            title="Otwórz link"
-                          >
-                            <ExternalLinkIcon />
-                          </a>
-                        )}
-                        {!readOnly && (
+                      {!readOnly && (
+                        <div className="gallery-card-actions" title="Opcje elementu">
                           <ItemActions wide={wide} className="gallery-icon-btn" label="Opcje elementu" onEdit={() => openEdit(item)} onDelete={() => removeItem(item)} />
-                        )}
-                      </div>
+                        </div>
+                      )}
                     </div>
 
                     <div className="gallery-card-body">
                       {item.url ? (
-                        <a className="gallery-card-title" href={item.url} target="_blank" rel="noopener noreferrer">
-                          {item.title}
+                        <a className="gallery-card-title" href={item.url} target="_blank" rel="noopener noreferrer" title={item.url}>
+                          {item.title} <ExternalLinkIcon />
                         </a>
                       ) : (
                         <div className="gallery-card-title">{item.title}</div>
                       )}
-                      {host && <div className="gallery-card-host">{host}</div>}
+                      {host && host !== item.title.trim().toLowerCase().replace(/^(https?:\/\/)?(www\.)?|\/$/g, "") && (
+                        <div className="gallery-card-host">{host}</div>
+                      )}
                       {item.note && <p className="gallery-card-note">{item.note}</p>}
                       {item.tag && (
                         <div className="gallery-card-foot">
                           <button
                             type="button"
                             className="panel-subcat-pill"
+                            aria-pressed={tagFilter === item.tag}
                             onClick={() => setTagFilter((cur) => (cur === item.tag ? null : item.tag))}
                           >
                             {item.tag}

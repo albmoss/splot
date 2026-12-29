@@ -18,16 +18,14 @@ import { db, type LocalNote } from "../lib/db.ts";
 import { fullDate, rowDate } from "../lib/format.ts";
 import { change, createNote } from "../lib/notes.ts";
 import {
-  ArrowLeftIcon,
+  BulletListIcon,
   BookmarkPlusIcon,
   CheckCircleIcon,
   CheckIcon,
   CloseIcon,
-  EditIcon,
   ExternalLinkIcon,
   PlusIcon,
   SearchIcon,
-  TrashIcon,
 } from "./icons.tsx";
 import { MarkdownView } from "./MarkdownView.tsx";
 import { Modal } from "./Modal.tsx";
@@ -107,14 +105,27 @@ export function FeedPage({ note, showAllInitially, readOnly, backButton, toolbar
   const [promotingId, setPromotingId] = useState<string | null>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const scrollerRef = useRef<HTMLDivElement>(null);
+  const listScroll = useRef(0);
+  const readerBackRef = useRef<HTMLButtonElement>(null);
 
-  useEffect(() => {
+  const openReader = (id: string) => {
+    listScroll.current = scrollerRef.current?.scrollTop ?? 0;
+    setReadingId(id);
+    requestAnimationFrame(() => {
+      scrollerRef.current?.scrollTo({ top: 0, behavior: "instant" });
+      readerBackRef.current?.focus({ preventScroll: true });
+    });
+  };
+
+  const closeReader = () => {
     setReadingId(null);
-    setTagFilter(null);
-    setSessionToggled(new Set());
-    setQuery("");
-    setSearchOpen(false);
-  }, [note.id]);
+    requestAnimationFrame(() => {
+      const scroller = scrollerRef.current;
+      if (!scroller) return;
+      scroller.scrollTop = listScroll.current;
+      scroller.querySelector<HTMLButtonElement>(`[data-entry-id="${CSS.escape(readingId ?? "")}"]`)?.focus({ preventScroll: true });
+    });
+  };
 
   useEffect(() => {
     if (!titleFocused.current) setTitle(data.title);
@@ -402,67 +413,104 @@ export function FeedPage({ note, showAllInitially, readOnly, backButton, toolbar
     <>
       <header className="note-toolbar page-toolbar">
         {backButton}
-        <div className="page-toolbar-left">
-          <div className="page-segmented" role="tablist" aria-label="Status wpisów">
-            {READ_TABS.map((t) => (
-              <button
-                key={t.id}
-                type="button"
-                role="tab"
-                className="page-segmented-btn"
-                aria-selected={tab === t.id}
-                onClick={() => switchTab(t.id)}
-              >
-                <span>{t.label}</span>
-                <span className="page-segmented-count">{counts[t.id]}</span>
-              </button>
-            ))}
-          </div>
-          {!readOnly && (
-            <button type="button" className="icon-button page-tool-btn" aria-label="Dodaj wpis" title="Dodaj wpis" onClick={openCreate}>
-              <PlusIcon />
-            </button>
-          )}
-          {searchOpen ? (
-            <label className="page-search-inline">
-              <SearchIcon />
-              <input
-                ref={searchInputRef}
-                type="search"
-                placeholder="Szukaj"
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Escape") {
-                    e.stopPropagation();
-                    setQuery("");
-                    setSearchOpen(false);
-                  }
-                }}
-                aria-label="Szukaj w Feedzie"
-              />
-              <button
-                type="button"
-                className="page-search-clear"
-                aria-label="Zamknij wyszukiwanie"
-                title="Zamknij"
-                onClick={toggleSearch}
-              >
-                <CloseIcon />
-              </button>
-            </label>
-          ) : (
+        {readingEntry ? (
+          <div className="page-toolbar-left feed-reader-tools">
             <button
               type="button"
               className="icon-button page-tool-btn"
-              aria-label="Szukaj"
-              title="Szukaj"
-              onClick={toggleSearch}
+              ref={readerBackRef}
+              aria-label="Wróć do listy"
+              title="Wróć do listy"
+              onClick={closeReader}
             >
-              <SearchIcon />
+              <BulletListIcon />
             </button>
-          )}
-        </div>
+            {!readOnly && <button
+              type="button"
+              className="icon-button page-tool-btn"
+              data-active={readingEntry.read || undefined}
+              aria-pressed={readingEntry.read}
+              aria-label={readingEntry.read ? "Oznacz jako nieprzeczytane" : "Oznacz jako przeczytane"}
+              title={readingEntry.read ? "Oznacz jako nieprzeczytane" : "Oznacz jako przeczytane"}
+              onClick={() => toggleRead(readingEntry)}
+            >
+              <CheckCircleIcon />
+            </button>}
+            {(!readOnly || readingEntry.promotedNoteId) && <button
+              type="button"
+              className="icon-button page-tool-btn"
+              data-promoted={Boolean(readingEntry.promotedNoteId) || undefined}
+              aria-label={readingEntry.promotedNoteId ? "Otwórz w panelu" : "Zapisz w panelu"}
+              title={readingEntry.promotedNoteId ? "Otwórz w panelu" : "Zapisz w panelu"}
+              disabled={promotingId === readingEntry.id}
+              onClick={() => void promoteEntry(readingEntry)}
+            >
+              <BookmarkPlusIcon />
+            </button>}
+          </div>
+        ) : (
+          <div className="page-toolbar-left">
+            <div className="page-segmented" role="tablist" aria-label="Status wpisów">
+              {READ_TABS.map((t) => (
+                <button
+                  key={t.id}
+                  type="button"
+                  role="tab"
+                  className="page-segmented-btn"
+                  aria-selected={tab === t.id}
+                  onClick={() => switchTab(t.id)}
+                >
+                  <span>{t.label}</span>
+                  <span className="page-segmented-count">{counts[t.id]}</span>
+                </button>
+              ))}
+            </div>
+            {!readOnly && (
+              <button type="button" className="icon-button page-tool-btn" aria-label="Dodaj wpis" title="Dodaj wpis" onClick={openCreate}>
+                <PlusIcon />
+              </button>
+            )}
+            {searchOpen ? (
+              <label className="page-search-inline">
+                <SearchIcon />
+                <input
+                  ref={searchInputRef}
+                  type="search"
+                  placeholder="Szukaj"
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Escape") {
+                      e.stopPropagation();
+                      setQuery("");
+                      setSearchOpen(false);
+                    }
+                  }}
+                  aria-label="Szukaj w Feedzie"
+                />
+                <button
+                  type="button"
+                  className="page-search-clear"
+                  aria-label="Zamknij wyszukiwanie"
+                  title="Zamknij"
+                  onClick={toggleSearch}
+                >
+                  <CloseIcon />
+                </button>
+              </label>
+            ) : (
+              <button
+                type="button"
+                className="icon-button page-tool-btn"
+                aria-label="Szukaj"
+                title="Szukaj"
+                onClick={toggleSearch}
+              >
+                <SearchIcon />
+              </button>
+            )}
+          </div>
+        )}
         {toolbarEnd}
       </header>
 
@@ -470,83 +518,20 @@ export function FeedPage({ note, showAllInitially, readOnly, backButton, toolbar
         <div className="page-feed-canvas">
           {readingEntry ? (
             <article className="feed-reader">
-              <div className="feed-reader-bar">
-                <button
-                  type="button"
-                  className="icon-button page-tool-btn"
-                  aria-label="Wróć do listy"
-                  title="Wróć do listy"
-                  onClick={() => setReadingId(null)}
-                >
-                  <ArrowLeftIcon />
-                </button>
-                <div className="feed-reader-actions">
-                  <button
-                    type="button"
-                    className="icon-button page-tool-btn"
-                    data-active={readingEntry.read || undefined}
-                    aria-pressed={readingEntry.read}
-                    aria-label={readingEntry.read ? "Oznacz jako nieprzeczytane" : "Oznacz jako przeczytane"}
-                    title={readingEntry.read ? "Nieprzeczytane" : "Przeczytane"}
-                    disabled={readOnly}
-                    onClick={() => toggleRead(readingEntry)}
-                  >
-                    <CheckCircleIcon />
-                  </button>
-                  <button
-                    type="button"
-                    className="icon-button page-tool-btn"
-                    data-promoted={Boolean(readingEntry.promotedNoteId) || undefined}
-                    aria-label={readingEntry.promotedNoteId ? "Otwórz w panelu" : "Zapisz w panelu"}
-                    title={readingEntry.promotedNoteId ? "Otwórz w panelu" : "Zapisz w panelu"}
-                    disabled={promotingId === readingEntry.id}
-                    onClick={() => void promoteEntry(readingEntry)}
-                  >
-                    <BookmarkPlusIcon />
-                  </button>
-                  {readingEntry.url && (
-                    <a
-                      className="icon-button page-tool-btn"
-                      href={readingEntry.url}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      aria-label="Otwórz link"
-                      title="Otwórz link"
-                    >
-                      <ExternalLinkIcon />
-                    </a>
-                  )}
+              <header className="feed-reader-head">
+                <div className="feed-reader-heading">
+                  <h1 className="feed-reader-title">{readingEntry.title}</h1>
                   {!readOnly && (
-                    <>
-                      <button
-                        type="button"
-                        className="icon-button page-tool-btn"
-                        aria-label="Edytuj"
-                        title="Edytuj"
-                        onClick={() => openEdit(readingEntry)}
-                      >
-                        <EditIcon />
-                      </button>
-                      <button
-                        type="button"
-                        className="icon-button page-tool-btn danger"
-                        aria-label="Usuń"
-                        title="Usuń"
-                        onClick={() => removeEntry(readingEntry)}
-                      >
-                        <TrashIcon />
-                      </button>
-                    </>
+                    <div className="feed-entry-actions" title="Opcje wpisu">
+                      <ItemActions wide={wide} className="page-row-icon-btn" label="Opcje wpisu"
+                        onEdit={() => openEdit(readingEntry)} onDelete={() => removeEntry(readingEntry)} />
+                    </div>
                   )}
                 </div>
-              </div>
-
-              <header className="feed-reader-head">
-                <h1 className="feed-reader-title">{readingEntry.title}</h1>
                 <div className="feed-reader-meta">
                   {readingEntry.url && (
-                    <a className="feed-reader-host" href={readingEntry.url} target="_blank" rel="noopener noreferrer">
-                      {hostOf(readingEntry.url)}
+                    <a className="feed-reader-host" href={readingEntry.url} target="_blank" rel="noopener noreferrer" title={readingEntry.url}>
+                      {hostOf(readingEntry.url)} <ExternalLinkIcon />
                     </a>
                   )}
                   <span>{fullDate(readingEntry.createdAt)}</span>
@@ -555,6 +540,7 @@ export function FeedPage({ note, showAllInitially, readOnly, backButton, toolbar
                       key={tag}
                       type="button"
                       className="page-inline-tag"
+                      aria-pressed={tagFilter === tag}
                       onClick={() => {
                         setReadingId(null);
                         setTagFilter((cur) => (cur === tag ? null : tag));
@@ -600,21 +586,11 @@ export function FeedPage({ note, showAllInitially, readOnly, backButton, toolbar
                   }}
                 />
                 {allTags.length > 0 && (
-                  <div className="page-filter-chips" role="tablist" aria-label="Tagi">
-                    <button
-                      type="button"
-                      role="tab"
-                      className="chip"
-                      aria-pressed={tagFilter === null}
-                      onClick={() => setTagFilter(null)}
-                    >
-                      Wszystkie
-                    </button>
+                  <div className="page-filter-chips" role="group" aria-label="Tagi">
                     {allTags.map(([tag]) => (
                       <button
                         key={tag}
                         type="button"
-                        role="tab"
                         className="chip"
                         aria-pressed={tagFilter === tag}
                         onClick={() => setTagFilter((cur) => (cur === tag ? null : tag))}
@@ -636,42 +612,35 @@ export function FeedPage({ note, showAllInitially, readOnly, backButton, toolbar
                 <ul className="feed-entry-list">
                   {visible.map((entry) => (
                     <li key={entry.id} className="feed-entry-item">
-                      <div
-                        className="feed-entry-row"
-                        data-read={entry.read || undefined}
-                        role="button"
-                        tabIndex={0}
-                        onClick={() => {
-                          setReadingId(entry.id);
-                          scrollerRef.current?.scrollTo({ top: 0, behavior: "instant" });
-                        }}
-                        onKeyDown={(e) => {
-                          if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
-                            e.preventDefault();
-                            setReadingId(entry.id);
-                          }
-                        }}
-                      >
+                      <div className="feed-entry-row" data-read={entry.read || undefined}>
                         <button
                           type="button"
                           className="feed-circle-check"
                           role="checkbox"
                           aria-checked={entry.read}
                           aria-label={entry.read ? "Oznacz jako nieprzeczytane" : "Oznacz jako przeczytane"}
-                          title={entry.read ? "Nieprzeczytane" : "Przeczytane"}
+                          title={entry.read ? "Oznacz jako nieprzeczytane" : "Oznacz jako przeczytane"}
                           disabled={readOnly}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            toggleRead(entry);
-                          }}
+                          onClick={() => toggleRead(entry)}
                         >
                           {entry.read && <CheckIcon />}
                         </button>
 
                         <div className="feed-entry-main">
-                          <div className="feed-entry-title">{entry.title}</div>
+                          <button
+                            type="button"
+                            className="feed-entry-title"
+                            data-entry-id={entry.id}
+                            onClick={() => openReader(entry.id)}
+                          >
+                            {entry.title}
+                          </button>
                           <div className="feed-entry-meta">
-                            {entry.url && <span className="feed-entry-host">{hostOf(entry.url)}</span>}
+                            {entry.url && (
+                              <a className="feed-entry-host" href={entry.url} target="_blank" rel="noopener noreferrer" title={entry.url}>
+                                {hostOf(entry.url)} <ExternalLinkIcon />
+                              </a>
+                            )}
                             <span className="feed-entry-date">{rowDate(entry.createdAt)}</span>
                             {entry.tags.slice(0, 3).map((tag) => (
                               <span key={tag} className="feed-entry-tag">
@@ -684,19 +653,7 @@ export function FeedPage({ note, showAllInitially, readOnly, backButton, toolbar
                           </div>
                         </div>
 
-                        <div className="feed-entry-actions" onClick={(e) => e.stopPropagation()}>
-                          {entry.url && (
-                            <a
-                              className="page-row-icon-btn"
-                              href={entry.url}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              aria-label="Otwórz link"
-                              title="Otwórz link"
-                            >
-                              <ExternalLinkIcon />
-                            </a>
-                          )}
+                        {(!readOnly || entry.promotedNoteId) && <div className="feed-entry-actions" title="Opcje wpisu">
                           <button
                             type="button"
                             className="page-row-icon-btn"
@@ -711,7 +668,7 @@ export function FeedPage({ note, showAllInitially, readOnly, backButton, toolbar
                           {!readOnly && (
                             <ItemActions wide={wide} className="page-row-icon-btn" label="Opcje wpisu" onEdit={() => openEdit(entry)} onDelete={() => removeEntry(entry)} />
                           )}
-                        </div>
+                        </div>}
                       </div>
                     </li>
                   ))}

@@ -483,37 +483,23 @@ export function PanelsPage({ note, readOnly, backButton, toolbarEnd, typeSwitche
         onDragOver={draggable ? (e) => onCardDragOver(e, col.id, card.id) : undefined}
         onDrop={draggable ? (e) => onColumnDrop(e, col.id, card.id) : undefined}
       >
-        <div className="panel-card-top">
-          <span className="panel-card-host" title={host ?? undefined}>
-            {host ?? "Notatka"}
-          </span>
-          <div className="panel-card-actions">
-            {card.url && (
-              <a
-                className="panel-card-icon-btn"
-                href={card.url}
-                target="_blank"
-                rel="noopener noreferrer"
-                aria-label="Otwórz link"
-                title="Otwórz link"
-                onClick={(e) => e.stopPropagation()}
-              >
-                <ExternalLinkIcon />
+        <div className="panel-card-main">
+          <div className="panel-card-top">
+            {card.url ? (
+              <a className="panel-card-title" href={card.url} target="_blank" rel="noopener noreferrer" title={card.url}>
+                {card.title} <ExternalLinkIcon />
               </a>
+            ) : (
+              <div className="panel-card-title">{card.title}</div>
             )}
             {!readOnly && (
-              <ItemActions wide={wide} card className="panel-card-icon-btn" label="Opcje karty" onEdit={() => openEditCard(card)} onDelete={() => deleteCard(card)} />
+              <div className="panel-card-actions" title="Opcje karty">
+                <ItemActions wide={wide} card className="panel-card-icon-btn" label="Opcje karty" onEdit={() => openEditCard(card)} onDelete={() => deleteCard(card)} />
+              </div>
             )}
           </div>
-        </div>
-
-        <div className="panel-card-main">
-          {card.url ? (
-            <a className="panel-card-title" href={card.url} target="_blank" rel="noopener noreferrer">
-              {card.title}
-            </a>
-          ) : (
-            <div className="panel-card-title">{card.title}</div>
+          {host && host !== card.title.trim().toLowerCase().replace(/^(https?:\/\/)?(www\.)?|\/$/g, "") && (
+            <span className="panel-card-host" title={host}>{host}</span>
           )}
           {card.description && <p className="panel-card-desc">{card.description}</p>}
         </div>
@@ -524,6 +510,7 @@ export function PanelsPage({ note, readOnly, backButton, toolbarEnd, typeSwitche
               <button
                 type="button"
                 className="panel-subcat-pill"
+                aria-pressed={subcategory === card.subcategory}
                 onClick={() => setSubcategory((cur) => (cur === card.subcategory ? null : card.subcategory))}
               >
                 {card.subcategory}
@@ -680,21 +667,11 @@ export function PanelsPage({ note, readOnly, backButton, toolbarEnd, typeSwitche
             }}
           />
           {subcategories.length > 0 && (
-            <div className="page-filter-chips" role="tablist" aria-label="Podkategorie">
-              <button
-                type="button"
-                role="tab"
-                className="chip"
-                aria-pressed={subcategory === null}
-                onClick={() => setSubcategory(null)}
-              >
-                Wszystkie
-              </button>
+            <div className="page-filter-chips" role="group" aria-label="Podkategorie">
               {subcategories.map(([sub]) => (
                 <button
                   key={sub}
                   type="button"
-                  role="tab"
                   className="chip"
                   aria-pressed={subcategory === sub}
                   onClick={() => setSubcategory((cur) => (cur === sub ? null : sub))}
@@ -753,17 +730,6 @@ export function PanelsPage({ note, readOnly, backButton, toolbarEnd, typeSwitche
                     </header>
                     <div className="panel-col-cards">
                       {cards.map((card) => renderCard(card, col, !readOnly))}
-                      {cards.length === 0 && !readOnly && (
-                        <button
-                          type="button"
-                          className="panel-col-empty"
-                          aria-label={`Dodaj kartę do ${col.name}`}
-                          title="Dodaj kartę"
-                          onClick={() => openCreateCard(col.id)}
-                        >
-                          <PlusIcon />
-                        </button>
-                      )}
                     </div>
                   </section>
                 );
@@ -777,7 +743,7 @@ export function PanelsPage({ note, readOnly, backButton, toolbarEnd, typeSwitche
               if ((query.trim() || subcategory) && cards.length === 0) return null;
               return (
                 <section key={col.id} className="panel-grid-section">
-                  <header className="panel-grid-head">
+                  {data.columns.length > 0 && <header className="panel-grid-head">
                     <span className="panel-col-dot" data-color={col.color} aria-hidden="true" />
                     <h2 className="panel-col-title">{col.name}</h2>
                     <span className="panel-col-count">{cards.length}</span>
@@ -803,7 +769,7 @@ export function PanelsPage({ note, readOnly, backButton, toolbarEnd, typeSwitche
                         </button>}
                       </div>
                     )}
-                  </header>
+                  </header>}
                   <div className="panel-cards-grid" data-style={data.cardStyle}>
                     {cards.map((card) => renderCard(card, col, false))}
                   </div>
