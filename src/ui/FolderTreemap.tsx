@@ -60,8 +60,8 @@ function sidebarMap(folders: TreemapFolder[], folded: boolean) {
     weight: Math.pow(folder.count, 0.85),
   })).sort((a, b) => b.weight - a.weight);
   const sum = sorted.reduce((total, node) => total + node.weight, 0);
-  const minimum = folded ? 66 : 24;
-  const extra = folded ? 142 : 184;
+  const minimum = folded ? 50 : 24;
+  const extra = 208 - minimum;
   const height = extra + minimum * sorted.length;
   const nodes = sorted.map((node) => ({
     ...node,

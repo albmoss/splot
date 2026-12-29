@@ -403,6 +403,12 @@ def check_wide_features(page, browser_name):
     assert items == [{"text": "mleko", "checked": False}, {"text": "chleb", "checked": True}], f"{browser_name}: unexpected list order {items}"
     assert page.locator('.row[aria-current="true"] .tile-progress > span').evaluate("e => e.style.width") == "50%"
 
+    heights = page.locator('.app[data-folded] .treemap-tile').evaluate_all("""tiles => tiles.map(tile => ({
+        count: Number(tile.querySelector('.treemap-count').textContent),
+        height: tile.getBoundingClientRect().height,
+    }))""")
+    assert len(heights) >= 2 and heights[0]['count'] > 0 and heights[-1]['count'] == 0, heights
+    assert heights[-1]['height'] >= 43 and heights[0]['height'] > 2 * heights[-1]['height'], heights
     assert page.locator('.folder-view .board-shortcut').is_visible()
     assert page.locator('.folder-view .folder-tools').is_visible()
     for selector in ('.folder-view', '.list-view'):
