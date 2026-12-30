@@ -414,17 +414,21 @@ def check_wide_features(page, browser_name):
     assert items == [{"text": "mleko", "checked": False}, {"text": "chleb", "checked": True}], f"{browser_name}: unexpected list order {items}"
     assert page.locator('.row[aria-current="true"] .tile-progress > span').evaluate("e => e.style.width") == "50%"
 
-    tiles = page.locator('.app[data-folded] .treemap-tile').evaluate_all("""tiles => tiles.map(tile => ({
-        count: Number(tile.querySelector('.treemap-count').textContent),
-        height: tile.getBoundingClientRect().height,
-        nameLeft: tile.querySelector('.treemap-name').getBoundingClientRect().left,
-    }))""")
+    def folder_tiles():
+        return page.locator('.folder-view .treemap-tile').evaluate_all("""tiles => tiles.map(tile => ({
+            count: Number(tile.querySelector('.treemap-count').textContent),
+            height: tile.getBoundingClientRect().height,
+            top: tile.getBoundingClientRect().top,
+            font: getComputedStyle(tile.querySelector('.treemap-name')).fontSize,
+            nameLeft: tile.querySelector('.treemap-name').getBoundingClientRect().left,
+        }))""")
+    tiles = folder_tiles()
+    folded_width = page.locator('.app[data-folded] .folder-view').bounding_box()['width']
     assert len(tiles) >= 2 and tiles[0]['count'] > 0 and tiles[-1]['count'] == 0, tiles
-    assert 43 <= tiles[-1]['height'] < tiles[0]['height'] <= 73, tiles
+    assert tiles[-1]['height'] < tiles[0]['height'], tiles
     if len(tiles) == 2:
+        assert tiles[0]['height'] >= 160, tiles
         assert abs(tiles[0]['nameLeft'] - tiles[1]['nameLeft']) < 1, tiles
-    else:
-        assert tiles[-1]['nameLeft'] > tiles[-2]['nameLeft'] + 60, tiles
     for label in ('Inspiracje', 'Kosz', 'Ustawienia'):
         shortcut = page.locator('.app[data-folded] .folder-view').get_by_role('button', name=re.compile('^' + label))
         assert shortcut.is_visible() and shortcut.locator('svg').is_visible()
@@ -443,6 +447,14 @@ def check_wide_features(page, browser_name):
         assert title.evaluate("el => el.scrollWidth <= el.clientWidth")
     assert abs(page.locator('.folder-view .large-title').bounding_box()['y'] - page.locator('.list-view .large-title').bounding_box()['y']) < 1
     page.click('.folder-reveal')
+    page.wait_for_function("() => !document.querySelector('.stack').getAnimations().length")
+    expanded_width = page.locator('.folder-view').bounding_box()['width']
+    assert 0.8 * expanded_width <= folded_width < expanded_width, (folded_width, expanded_width)
+    expanded_tiles = folder_tiles()
+    assert len(tiles) == len(expanded_tiles)
+    for small, large in zip(tiles, expanded_tiles):
+        assert small['count'] == large['count'] and small['font'] == large['font'], (small, large)
+        assert abs(small['height'] - large['height']) < 1 and abs(small['top'] - large['top']) < 1, (small, large)
     page.click('.note-toolbar .more-button')
     switch = page.get_by_role("menuitemcheckbox", name="Automatycznie na dół")
     privacy_switch = page.get_by_role("menuitemcheckbox", name="Prywatne")

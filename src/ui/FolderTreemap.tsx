@@ -28,23 +28,18 @@ interface TreemapTile {
   areaPct: number;
 }
 
-function compactMap(folders: TreemapFolder[], folded: boolean) {
+function mobileMap(folders: TreemapFolder[]) {
   const sorted = folders.map((folder, tone) => ({ folder, tone: tone % 6 }))
     .sort((a, b) => b.folder.count - a.folder.count);
   const max = Math.max(1, sorted[0]?.folder.count ?? 0);
   const tiles: TreemapTile[] = [];
   let height = 0;
   for (let i = 0; i < sorted.length;) {
-    // Keep two full-width rows for two folders. Larger folded maps end in pairs
-    // so the smallest folder never takes twice the width of its neighbours.
-    const lead = i === 0 && (!folded || sorted.length === 2 || sorted.length % 2 === 1);
+    const lead = i === 0;
     const row = sorted.slice(i, i + (lead ? 1 : 2));
     const count = row[0].folder.count;
-    const size = folded
-      ? 50 + Math.round(28 * count / max)
-      : lead ? 128 : row.length === 1 ? 64 : 90 + 28 * Math.sqrt(count / max);
-    const other = row[1]?.folder.count ?? 0;
-    const width = row.length === 1 ? 100 : 50 + 7 * (count - other) / (folded ? Math.max(1, count + other) : max);
+    const size = lead ? 128 : row.length === 1 ? 64 : 90 + 28 * Math.sqrt(count / max);
+    const width = row.length === 1 ? 100 : 50 + 7 * (count - row[1].folder.count) / max;
     row.forEach(({ folder, tone }, index) => {
       tiles.push({ folder, tone, left: index ? width : 0, width: index ? 100 - width : width,
         top: height, height: size, areaPct: lead ? 30 : 15 });
@@ -119,11 +114,8 @@ function sidebarMap(folders: TreemapFolder[]) {
   return { tiles, height };
 }
 
-export function FolderTreemap({ folders, editing, sidebar, folded }: { folders: TreemapFolder[]; editing?: boolean; sidebar: boolean; folded: boolean }) {
-  const { tiles, height } = useMemo(() => {
-    if (sidebar && !folded) return sidebarMap(folders);
-    return compactMap(folders, folded);
-  }, [folders, sidebar, folded]);
+export function FolderTreemap({ folders, editing, sidebar }: { folders: TreemapFolder[]; editing?: boolean; sidebar: boolean }) {
+  const { tiles, height } = useMemo(() => sidebar ? sidebarMap(folders) : mobileMap(folders), [folders, sidebar]);
 
   return (
     <div className="folder-treemap" style={{ blockSize: `${height}px` }} role="list" aria-label="Foldery">
@@ -131,7 +123,7 @@ export function FolderTreemap({ folders, editing, sidebar, folded }: { folders: 
         const { folder } = tile;
         const pxH = (tile.height / 100) * height;
         const size = tile.areaPct > 22 ? "lg" : tile.areaPct < 10 ? "sm" : "md";
-        const compact = !folded && pxH < (sidebar ? 61 : 70);
+        const compact = pxH < (sidebar ? 61 : 70);
         return (
           <div
             key={folder.id ?? "__default__"}

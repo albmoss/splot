@@ -266,7 +266,7 @@ export function FolderList(props: FolderListProps) {
                 <span className="all-folders-count">{props.allCount}</span>
               </button>
             )}
-            <FolderTreemap folders={treemapFolders} editing={isEditing} sidebar={sidebar} folded={folded} />
+            <FolderTreemap folders={treemapFolders} editing={isEditing} sidebar={sidebar} />
             {folded && (
               <button
                 type="button"

@@ -428,7 +428,7 @@
 }
 
 .folder-view .treemap-tile[data-compact] {
-  padding-inline: 8px;
+  padding-inline: 11px;
   gap: 4px;
 }
 
@@ -968,7 +968,7 @@
 }
 
 .app[data-sidebar][data-folded] {
-  --folded-width: 184px;
+  --folded-width: clamp(184px, 17vw, 240px);
 }
 
 .app[data-sidebar][data-folded] .stack {
@@ -985,32 +985,8 @@
   grid-template-columns: var(--folded-width) minmax(0, 1fr);
 }
 
-[data-folded] .folder-pane .list-toolbar {
-  padding-inline: 3px 0;
-  margin-inline-end: -6px;
-}
-
 [data-folded] .folder-pane .folder-reveal {
   color: var(--tool);
-}
-
-[data-folded] .folder-pane .treemap-tile {
-  padding: 7px 8px;
-  border-radius: 11px;
-}
-
-[data-folded] .folder-pane .treemap-count {
-  margin: 0;
-}
-
-[data-folded] .folder-pane .treemap-tile .treemap-name {
-  font: 600 13px/1.2 var(--font);
-}
-
-[data-folded] .folder-pane .all-folders-pill {
-  padding-inline: 8px;
-  font-size: 13.5px;
-  gap: 8px;
 }
 
 [data-folded] .treemap-add-folder {
